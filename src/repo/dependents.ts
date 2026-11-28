@@ -386,7 +386,7 @@ export function selectPacketDependents(trace: DependentTrace, hunkIds: string[])
   const counts: Record<"preCap" | "attached" | "omitted", Record<string, number>> = { preCap: {}, attached: {}, omitted: {} };
   const candidates: CandidateDependent[] = [];
   for (const lead of ranked) {
-    const key = `${lead.hunkId}:${lead.contract}:${lead.path}:${lead.lineRange.join(":")}`;
+    const key = JSON.stringify([lead.contract, lead.path, lead.lineRange]);
     if (seen.has(key)) continue;
     seen.add(key);
     const kind = `${lead.relation}:${lead.match}`;

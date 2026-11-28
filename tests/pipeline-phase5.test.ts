@@ -132,11 +132,20 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
       const off = createPromptBuilder(fakeLensRegistry(), { toolSurface, traceDependents: "off" }).buildPacketReviewPrompt({ packet: input, skills: [] });
       expect(off).toEqual(baseline);
       const options = { toolSurface, traceDependents: DEFAULT_TRACE_DEPENDENTS } as const;
-      const lead = createPromptBuilder(fakeLensRegistry(), options).buildPacketReviewPrompt({ packet: input, skills: [] });
+      const builder = createPromptBuilder(fakeLensRegistry(), options);
+      for (const packet of [withoutLeads, { ...withoutLeads, candidateDependents: [] }]) {
+        const noLeads = builder.buildPacketReviewPrompt({ packet, skills: [] });
+        expect(noLeads).toEqual(off);
+        expect(sha256Hex(noLeads.prompt)).toBe(sha256Hex(off.prompt));
+      }
+      const lead = builder.buildPacketReviewPrompt({ packet: input, skills: [] });
       expect(lead.templateVersion).toBe(baseline.templateVersion + "-dep.1");
-      expect(lead.prompt).toContain("candidateDependents are unverified harness matches");
-      expect(lead.prompt).toContain("guard.ts");
-      expect(lead.prompt).toContain("after you establish from source that it depends on the changed contract");
+      expect(lead.prompt).toContain("candidateDependents are unverified leads");
+      const packetBlock = lead.prompt.match(/````untrusted-data label=review-packet\n([\s\S]+?)\n````/u)![1]!;
+      expect(JSON.parse(packetBlock).candidateDependents).toEqual([{
+        path: "guard.ts", lineRange: [3, 5], contract: "ReviewStage",
+        text: packet.candidateDependents![0]!.text
+      }]);
       enabled[`${toolSurface}:${shortened}`] = sha256Hex(JSON.stringify(lead));
     }
   }
@@ -148,7 +157,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"a57cf8189b3ec0ad71e2fcbcf8cb67f13e2b7332245b142fe7e9b2ec751383dd"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"8016eb3a4e9bddb2e64a3e66592748414e9237da4d0fd24637f98f4087b461ae"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {

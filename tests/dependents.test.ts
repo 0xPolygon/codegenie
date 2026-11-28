@@ -6,7 +6,7 @@ import { selectPacketDependents, traceDependents } from "../src/repo/dependents.
 import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
 import { buildRepositoryIndex } from "../src/repo/repository-index.js";
 import { TreeSitterService } from "../src/repo/tree-sitter/tree-sitter-service.js";
-import type { CodegenieConfig, DiffFile, ResolvedReviewInput } from "../src/types.js";
+import type { CandidateDependent, CodegenieConfig, DiffFile, ResolvedReviewInput } from "../src/types.js";
 import { git, nullTelemetry } from "./helpers/git.js";
 import { textRepository } from "./helpers/text-repository.js";
 
@@ -46,6 +46,24 @@ async function trace(repo: Awaited<ReturnType<typeof fixture>>, files = repo.fil
 function allHunks(files: DiffFile[]): string[] {
   return files.flatMap(file => file.hunks.map(hunk => hunk.id));
 }
+
+it("counts the same dependent site for the same contract once across hunks", () => {
+  const lead: Omit<CandidateDependent, "hunkId"> = {
+    path: "guard.ts", lineRange: [2, 4], text: "return value >= 1 && value <= 3;",
+    contract: "ReviewStage", contractPath: "types.ts", relation: "value_set", match: "lexical"
+  };
+  const otherContract = { ...lead, contract: "BudgetStage" };
+  const byHunk = new Map([["h1", [lead]], ["h2", [lead, otherContract]]]);
+  const telemetry = {
+    contracts: {}, queries: 0, filesParsed: 0, elapsedMs: 0, scanLimitedQueries: 0,
+    failures: 0, failureReasons: {}, caps: [], contractsOmitted: 0
+  };
+
+  expect(selectPacketDependents({ byHunk, telemetry }, ["h1", "h2"])).toEqual({
+    candidates: [{ ...lead, hunkId: "h1" }, { ...otherContract, hunkId: "h2" }],
+    counts: { preCap: { "value_set:lexical": 2 }, attached: { "value_set:lexical": 2 }, omitted: {} }
+  });
+});
 
 describe("Stage 6 dependent leads", () => {
   it("finds stale guard bodies and keeps unrelated bounds lexical", async () => {

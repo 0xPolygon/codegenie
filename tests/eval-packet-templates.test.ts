@@ -17,13 +17,21 @@ it('derives the full and shortened template families with dependent tracing off'
   expect(() => validatePacketTemplates(retired, ['ordinary', 'shortened'])).toThrow('binding mismatch');
 });
 
-it('uses dependent trace template bindings by default for both packet shapes', () => {
-  const packets = [packet('ordinary', false), packet('shortened', true)];
+it('uses dependent trace template bindings only for packets with attached leads', () => {
+  const candidateDependents = [{ path: 'consumer.ts', lineRange: [1, 3], contract: 'Status', text: 'unchanged consumer' }];
+  const packets = [
+    packet('ordinary', false),
+    { ...packet('shortened', true), candidateDependents: [] },
+    { ...packet('ordinary-with-lead', false), candidateDependents },
+    { ...packet('shortened-with-lead', true), candidateDependents }
+  ];
   const bindings = derivePacketTemplatesForConfig(packets, { review: {} });
   expect(bindings).toEqual(derivePacketTemplatesForConfig(packets, { review: { traceDependents: 'leads' } }));
-  expect(expectedPacketTemplate(bindings, 'ordinary', 'initial')).toBe('p7.20-dep.1');
-  expect(expectedPacketTemplate(bindings, 'shortened', 'initial')).toBe('p7.21-dep.1');
-  const ids = ['ordinary', 'shortened'];
+  expect(expectedPacketTemplate(bindings, 'ordinary', 'initial')).toBe('p7.20');
+  expect(expectedPacketTemplate(bindings, 'shortened', 'initial')).toBe('p7.21');
+  expect(expectedPacketTemplate(bindings, 'ordinary-with-lead', 'initial')).toBe('p7.20-dep.1');
+  expect(expectedPacketTemplate(bindings, 'shortened-with-lead', 'initial')).toBe('p7.21-dep.1');
+  const ids = packets.map(({ id }) => id);
   expect(() => validatePacketTemplates(bindings, ids, { traceDependents: 'leads' })).not.toThrow();
   expect(() => validatePacketTemplates(bindings, ids, { traceDependents: 'off' })).toThrow('binding mismatch');
 });
