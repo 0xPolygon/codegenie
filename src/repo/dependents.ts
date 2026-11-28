@@ -1,9 +1,9 @@
-import type { CandidateDependent, DiffFile, DiffHunk, ParsedFile, RepositoryTools, SearchResult, SymbolInfo } from "../types.js";
+import type { CandidateDependent, DiffFile, DiffHunk, HunkSymbolFacts, ParsedFile, SearchResult, SymbolInfo } from "../types.js";
 import { credentialSafeCut } from "../telemetry/redaction.js";
 import { isRepositoryTestPath, isProsePath } from "../util/path-roles.js";
 import { stableJson } from "../util/json.js";
 import { isLineInside, lineRange, treeFromParsed, type LanguageAdapterRegistry } from "./language-adapter.js";
-import { valueContracts, type ContractMember, type ValueContract } from "./dependent-values.js";
+import { supportsValueSetExtraction, valueContracts, type ContractMember, type ValueContract } from "./dependent-values.js";
 import type { SourceResolver } from "./source-resolver.js";
 
 const MAX_CONTRACTS = 20;
@@ -16,17 +16,14 @@ const MAX_PACKET_CHARS = 3_000;
 const MAX_DECLARATION_LINES = 12;
 const MAX_LINE_CHARS = 200;
 
-type Relation = CandidateDependent["relation"];
 type Range = [number, number];
 type Side = "base" | "head";
-type ContractSide = { name: string; kind?: SymbolInfo["kind"]; members?: ContractMember[] };
-type Contract = { path: string; hunks: Set<string>; before?: ContractSide; after?: ContractSide };
+type Contract = { path: string; hunks: Set<string>; before: ValueContract; after: ValueContract };
 type FileView = { file: ParsedFile; symbols: SymbolInfo[]; lines: string[] };
+type ConsumerReader = <T>(path: string, inspect: (head: FileView) => T) => Promise<T | undefined>;
 type Lead = Omit<CandidateDependent, "hunkId">;
-type Hit = { path: string; line: number; range?: Range; enclosing?: string };
-type Counts = Partial<Record<Relation, number>>;
 type Caps = "contracts" | "queries" | "files" | "time" | "aborted";
-type Failure = "read_failed" | "parse_failed" | "grep_failed" | "usage_failed";
+type Failure = "read_failed" | "parse_failed" | "grep_failed";
 
 class TraceLimit extends Error {}
 class TraceFailure extends Error {
@@ -36,7 +33,7 @@ class TraceFailure extends Error {
 export type DependentTrace = {
   byHunk: Map<string, Lead[]>;
   telemetry: {
-    contracts: Counts;
+    contracts: number;
     queries: number;
     filesParsed: number;
     elapsedMs: number;
@@ -51,9 +48,8 @@ export type DependentTrace = {
 type TraceInput = {
   resolver: SourceResolver;
   registry: LanguageAdapterRegistry;
-  tools: Pick<RepositoryTools, "findUsages">;
   files: DiffFile[];
-  symbolFacts?: readonly Pick<import("../types.js").HunkSymbolFacts, "path" | "symbolKind">[];
+  symbolFacts?: readonly Pick<HunkSymbolFacts, "path" | "symbolKind">[];
   changedFiles: DiffFile[];
   skipsPath: (path: string) => boolean;
   signal?: AbortSignal;
@@ -66,7 +62,7 @@ export async function traceDependents(input: TraceInput): Promise<DependentTrace
   const caps = new Set<Caps>();
   const byHunk = new Map<string, Lead[]>();
   const telemetry: DependentTrace["telemetry"] = {
-    contracts: {}, queries: 0, filesParsed: 0, elapsedMs: 0, scanLimitedQueries: 0, failures: 0, failureReasons: {}, caps: [], contractsOmitted: 0
+    contracts: 0, queries: 0, filesParsed: 0, elapsedMs: 0, scanLimitedQueries: 0, failures: 0, failureReasons: {}, caps: [], contractsOmitted: 0
   };
   let filesScanned = 0;
   const changed = new Map(input.changedFiles.map(file => [file.path, file.hunks]));
@@ -135,14 +131,17 @@ export async function traceDependents(input: TraceInput): Promise<DependentTrace
 
   const contracts: Contract[] = [];
   const valuePaths = new Set(input.symbolFacts?.filter(fact => fact.symbolKind === "type" || fact.symbolKind === "value").map(fact => fact.path));
-  const seeds = input.files.filter(file => acceptsPath(file.path) && !input.skipsPath(file.oldPath ?? file.path))
+  const seeds = input.files.filter(file => supportsValueSetExtraction(file.language)
+      && file.status !== "added" && file.status !== "deleted"
+      && acceptsPath(file.path) && !input.skipsPath(file.oldPath ?? file.path))
     .sort((a, b) => Number(valuePaths.has(b.path)) - Number(valuePaths.has(a.path)));
   for (const [index, file] of seeds.entries()) {
     if (caps.size) break;
     try {
-      const base = file.status === "added" ? undefined : await view(file.oldPath ?? file.path, "base");
-      const head = file.status === "deleted" ? undefined : await view(file.path, "head");
+      const base = await view(file.oldPath ?? file.path, "base");
+      const head = await view(file.path, "head");
       checkTime();
+      if (!base || !head) continue;
       for (const contract of fileContracts(file, base, head, input.registry)) {
         if (contracts.length < MAX_CONTRACTS) contracts.push(contract);
         else telemetry.contractsOmitted++;
@@ -156,73 +155,48 @@ export async function traceDependents(input: TraceInput): Promise<DependentTrace
     }
   }
 
-  const attach = async (hits: Hit[], relation: Relation, contract: Contract, name: string): Promise<Lead[]> => {
-    const leads: Lead[] = [];
-    for (const hit of hits) {
-      if (!acceptsPath(hit.path) || overlaps([hit.line, hit.line], changed.get(hit.path) ?? [])) continue;
-      const head = hit.range ? undefined : await view(hit.path, "head");
-      const declaration = head && enclosingSymbol(head, hit.line);
-      const enclosing = hit.enclosing ?? declaration?.name;
-      const at = hit.range ?? declaration?.lineRange;
-      const range: Range = at && span(at) < MAX_DECLARATION_LINES && !overlaps(at, changed.get(hit.path) ?? [])
-        ? at : [hit.line, hit.line];
-      if (head) assertParsedRange(head.file, range);
-      const lines = head?.lines ?? (await withinTime(input.resolver.readFile(hit.path, { kind: "head" })
-        .catch(() => { throw new TraceFailure("read_failed"); })))?.content.split("\n");
-      if (!lines || range[1] > lines.length) continue;
-      const text = lines.slice(range[0] - 1, range[1])
-        .map(line => line.slice(0, credentialSafeCut(line, MAX_LINE_CHARS))).join("\n");
-      if (!text.trim()) continue;
-      leads.push({ path: hit.path, lineRange: range, text, ...(enclosing ? { enclosing } : {}), relation,
-        match: relation === "caller" || relation === "stale_reference" ? "syntactic_use" : "lexical",
-        contract: name, contractPath: contract.path });
-    }
-    return leads;
-  };
-
   for (const [index, contract] of contracts.entries()) {
     if ([...caps].some(cap => cap !== "contracts")) {
       telemetry.contractsOmitted += contracts.length - index;
       break;
     }
-    const leads: Lead[] = [];
-    const count = (relation: Relation) => { telemetry.contracts[relation] = (telemetry.contracts[relation] ?? 0) + 1; };
-    const name = contract.after?.name ?? contract.before!.name;
+    const failedConsumers = new Set<string>();
+    const readConsumer: ConsumerReader = async (path, inspect) => {
+      if (failedConsumers.has(path)) return;
+      try {
+        const head = await view(path, "head");
+        return head && inspect(head);
+      } catch (error) {
+        if (!(error instanceof TraceFailure) || error.reason !== "parse_failed") throw error;
+        recordFailure(error);
+        failedConsumers.add(path);
+      }
+    };
     try {
-      const before = contract.before?.members;
-      const after = contract.after?.members;
-      if (before && after && before.length >= 2 && differentMembers(before, after)) {
-        count("value_set");
-        const hits = await findValueSetHits(before, after, grep, view);
-        leads.push(...await attach(hits, "value_set", contract, name));
-      }
-      const relation = !contract.after ? "stale_reference"
-        : contract.after.kind === "function" || contract.after.kind === "method" ? "caller" : undefined;
-      if (relation && input.tools.findUsages) {
-        count(relation);
-        query();
-        checkFiles();
-        const { page } = await withinTime(input.tools.findUsages(name, {
-          source: { kind: "head" }, signal, maxFilesScanned: MAX_FILES - filesScanned, acceptsPath
-        }).catch(() => { throw new TraceFailure("usage_failed"); }));
-        filesScanned += page.filesScanned;
-        telemetry.filesParsed += page.filesParsed;
-        if (!page.scanComplete) telemetry.scanLimitedQueries++;
-        if (page.stopReason === "file_scan_limit") caps.add("files");
-        if (page.omissions.length > 0) throw new TraceFailure("parse_failed");
-        const seen = new Set<string>();
-        const hits = page.rows.flatMap((row): Hit[] => {
-          if (overlaps([row.line, row.line], changed.get(row.path) ?? [])) return [];
-          if (relation === "caller" && !["call", "member_call", "construct"].includes(row.role)) return [];
-          const { name: enclosing, lineRange: range } = row.enclosing;
-          const key = `${row.path}:${range[0]}:${range[1]}`;
-          if (seen.has(key)) return [];
-          seen.add(key);
-          return [{ path: row.path, line: row.line, range, ...(enclosing ? { enclosing } : {}) }];
+      telemetry.contracts++;
+      const hits = await findValueSetHits(contract.before.members, contract.after.members, grep, readConsumer);
+      const leads: Lead[] = [];
+      for (const hit of hits) {
+        const lead = await readConsumer(hit.path, head => {
+          const declaration = enclosingSymbol(head, hit.line);
+          const at = declaration?.lineRange;
+          const range: Range = at && span(at) < MAX_DECLARATION_LINES && !overlaps(at, changed.get(hit.path) ?? [])
+            ? at : [hit.line, hit.line];
+          assertParsedRange(head.file, range);
+          if (range[1] > head.lines.length) return;
+          const text = head.lines.slice(range[0] - 1, range[1])
+            .map(line => line.slice(0, credentialSafeCut(line, MAX_LINE_CHARS))).join("\n");
+          if (!text.trim()) return;
+          const enclosing = declaration?.name;
+          return { path: hit.path, lineRange: range, text, ...(enclosing ? { enclosing } : {}),
+            contract: contract.after.name, contractPath: contract.path };
         });
-        leads.push(...await attach(hits, relation, contract, name));
+        if (lead) leads.push(lead);
       }
-      for (const hunk of contract.hunks) byHunk.set(hunk, [...(byHunk.get(hunk) ?? []), ...leads]);
+      const validLeads = leads.filter(lead => !failedConsumers.has(lead.path));
+      for (const hunk of contract.hunks) {
+        byHunk.set(hunk, [...(byHunk.get(hunk) ?? []), ...validLeads]);
+      }
     } catch (error) {
       recordFailure(error);
       telemetry.contractsOmitted++;
@@ -232,43 +206,39 @@ export async function traceDependents(input: TraceInput): Promise<DependentTrace
   return { byHunk, telemetry: { ...telemetry, caps: [...caps], elapsedMs: Math.round(performance.now() - started) } };
 }
 
-function fileContracts(file: DiffFile, base: FileView | undefined, head: FileView | undefined, registry: LanguageAdapterRegistry): Contract[] {
+function fileContracts(file: DiffFile, base: FileView, head: FileView, registry: LanguageAdapterRegistry): Contract[] {
   const byName = new Map<string, Contract>();
   const adapter = registry.forPath(file.path);
-  const add = (key: string, id: string, before?: ContractSide, after?: ContractSide) => {
-    const entry = byName.get(key) ?? { path: file.path, hunks: new Set(), ...(before ? { before } : {}), ...(after ? { after } : {}) };
+  const add = (key: string, id: string, before: ValueContract | undefined, after: ValueContract | undefined) => {
+    if (!before || !after || before.members.length < 2 || !differentMembers(before.members, after.members)) return;
+    assertParsedRange(base.file, before.range);
+    assertParsedRange(head.file, after.range);
+    const entry = byName.get(key) ?? { path: file.path, hunks: new Set(), before, after };
     entry.hunks.add(id);
     byName.set(key, entry);
   };
   const identity = (symbol: SymbolInfo) => `${symbol.ownerType ?? ""}:${symbol.name}`;
-  const baseValues = base && valueContracts(base.file, base.symbols);
-  const headValues = head && valueContracts(head.file, head.symbols);
-  const contractSide = (symbol: SymbolInfo | undefined, sets: Map<string, ValueContract> | undefined): ContractSide | undefined => {
-    if (!symbol) return undefined;
-    const values = sets?.get(`${symbol.name}:${symbol.lineRange[0]}`);
-    return { name: symbol.name, kind: symbol.kind, ...(values ? { members: values.members } : {}) };
-  };
-  const oldByName = new Map(base?.symbols.map(symbol => [identity(symbol), symbol]));
-  const newByName = new Map(head?.symbols.map(symbol => [identity(symbol), symbol]));
+  const baseValues = valueContracts(base.file, base.symbols);
+  const headValues = valueContracts(head.file, head.symbols);
+  const valueFor = (symbol: SymbolInfo | undefined, sets: Map<string, ValueContract>) =>
+    symbol && sets.get(`${symbol.name}:${symbol.lineRange[0]}`);
+  const oldByName = new Map(base.symbols.map(symbol => [identity(symbol), symbol]));
+  const newByName = new Map(head.symbols.map(symbol => [identity(symbol), symbol]));
+  const oldSets = [...baseValues.values()];
+  const newSets = [...headValues.values()];
   for (const hunk of file.hunks) {
     const touched = [
-      ...(base ? adapter.getChangedSymbols(base.file, hunk) : []),
-      ...(head ? adapter.getChangedSymbols(head.file, hunk) : [])
+      ...adapter.getChangedSymbols(base.file, hunk),
+      ...adapter.getChangedSymbols(head.file, hunk)
     ];
     for (const symbol of touched) {
       const key = identity(symbol);
-      const before = oldByName.get(key);
-      const after = newByName.get(key);
-      if (base && before) assertParsedRange(base.file, before.lineRange);
-      if (head && after) assertParsedRange(head.file, after.lineRange);
-      add(key, hunk.id, contractSide(before, baseValues), contractSide(after, headValues));
+      add(key, hunk.id, valueFor(oldByName.get(key), baseValues), valueFor(newByName.get(key), headValues));
     }
 
     // The Go adapter projects each constant as a symbol. A named const
     // block's value set belongs to the shared type rather than one member.
     if (file.language !== "go") continue;
-    const oldSets = baseValues ? [...baseValues.values()] : [];
-    const newSets = headValues ? [...headValues.values()] : [];
     for (const [key, sets, side] of [["old", oldSets, "delete"], ["new", newSets, "add"]] as const) {
       for (const values of sets) {
         if (!hunk.lines.some(line => {
@@ -279,8 +249,6 @@ function fileContracts(file: DiffFile, base: FileView | undefined, head: FileVie
         if (corresponding.length !== 1 || sets.filter(set => set.name === values.name).length !== 1) continue;
         const before = key === "old" ? values : corresponding[0]!;
         const after = key === "new" ? values : corresponding[0]!;
-        if (base) assertParsedRange(base.file, before.range);
-        if (head) assertParsedRange(head.file, after.range);
         add(`const-set:${values.name}`, hunk.id, before, after);
       }
     }
@@ -335,7 +303,7 @@ function memberPattern(member: ContractMember): string {
 
 async function findValueSetHits(
   before: ContractMember[], after: ContractMember[],
-  grep: (pattern: string) => Promise<SearchResult[]>, view: (path: string, side: Side) => Promise<FileView | undefined>
+  grep: (pattern: string) => Promise<SearchResult[]>, readConsumer: ConsumerReader
 ): Promise<SearchResult[]> {
   if (before.every(member => member.number !== undefined) && after.every(member => member.number !== undefined)) {
     const old = [...new Set(before.map(member => member.number!))].sort((a, b) => a - b);
@@ -361,40 +329,34 @@ async function findValueSetHits(
     const candidates: SearchResult[][] = [];
     for (const member of before.slice(0, 3)) candidates.push(await grep(memberPattern(member)));
     for (const hit of candidates.filter(rows => rows.length > 0).sort((a, b) => a.length - b.length)[0] ?? []) {
-      const head = await view(hit.path, "head");
-      if (!head) continue;
-      const outer = enclosingSymbol(head, hit.line);
-      if (!outer) continue;
-      assertParsedRange(head.file, outer.lineRange);
-      const text = head.lines.slice(outer.lineRange[0] - 1, outer.lineRange[1]).join("\n");
-      // POSIX ERE's identifier class is used by Git. The equivalent here
-      // checks member spellings over the bounded candidate declaration.
-      const inText = before.filter(member => new RegExp(memberPattern(member).replaceAll("[:alnum:]", "A-Za-z0-9"), "u").test(text));
-      if (new Set(inText.map(member => member.spelling)).size >= 2) hits.push(hit);
+      const matches = await readConsumer(hit.path, head => {
+        const outer = enclosingSymbol(head, hit.line);
+        if (!outer) return false;
+        assertParsedRange(head.file, outer.lineRange);
+        const text = head.lines.slice(outer.lineRange[0] - 1, outer.lineRange[1]).join("\n");
+        // POSIX ERE's identifier class is used by Git. The equivalent here
+        // checks member spellings over the bounded candidate declaration.
+        const inText = before.filter(member => new RegExp(memberPattern(member).replaceAll("[:alnum:]", "A-Za-z0-9"), "u").test(text));
+        return new Set(inText.map(member => member.spelling)).size >= 2;
+      });
+      if (matches) hits.push(hit);
     }
   }
   return hits;
 }
 
-const ranks: Record<Relation, number> = { value_set: 0, stale_reference: 1, caller: 2 };
-
 export function selectPacketDependents(trace: DependentTrace, hunkIds: string[]) {
   const ranked = hunkIds.flatMap(hunkId => (trace.byHunk.get(hunkId) ?? []).map(lead => ({ ...lead, hunkId })))
-    .sort((a, b) => ranks[a.relation] - ranks[b.relation]
-      || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || a.lineRange[0] - b.lineRange[0]);
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || a.lineRange[0] - b.lineRange[0]);
   const seen = new Set<string>();
-  const counts: Record<"preCap" | "attached" | "omitted", Record<string, number>> = { preCap: {}, attached: {}, omitted: {} };
   const candidates: CandidateDependent[] = [];
   for (const lead of ranked) {
     const key = JSON.stringify([lead.contract, lead.path, lead.lineRange]);
     if (seen.has(key)) continue;
     seen.add(key);
-    const kind = `${lead.relation}:${lead.match}`;
-    counts.preCap[kind] = (counts.preCap[kind] ?? 0) + 1;
-    const fits = candidates.length < MAX_LEADS_PER_PACKET && stableJson([...candidates, lead]).length <= MAX_PACKET_CHARS;
-    const bucket = fits ? counts.attached : counts.omitted;
-    bucket[kind] = (bucket[kind] ?? 0) + 1;
-    if (fits) candidates.push(lead);
+    if (candidates.length < MAX_LEADS_PER_PACKET && stableJson([...candidates, lead]).length <= MAX_PACKET_CHARS) {
+      candidates.push(lead);
+    }
   }
-  return { candidates, counts };
+  return { candidates, counts: { preCap: seen.size, attached: candidates.length, omitted: seen.size - candidates.length } };
 }

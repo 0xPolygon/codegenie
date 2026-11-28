@@ -121,7 +121,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
   const packet: ReviewPacket = { ...fakePacket({ path: "app.ts" }), candidateDependents: [{
     path: "guard.ts", lineRange: [3, 5], text: "function guard(value) {\n  return value >= 1 && value <= 3;\n}",
-    relation: "value_set", match: "lexical", contract: "ReviewStage", contractPath: "app.ts", hunkId: "h1"
+    contract: "ReviewStage", contractPath: "app.ts", hunkId: "h1"
   }] };
   const enabled: Record<string, string> = {};
   for (const toolSurface of ["current", "six"] as const) {

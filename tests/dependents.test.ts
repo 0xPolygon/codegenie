@@ -40,7 +40,7 @@ async function fixture(baseFiles: Record<string, string>, headFiles: Record<stri
 
 async function trace(repo: Awaited<ReturnType<typeof fixture>>, files = repo.files, signal?: AbortSignal) {
   return traceDependents({ resolver: repo.resolver, registry: new LanguageAdapterRegistry(new TreeSitterService()),
-    tools: repo.tools, files, changedFiles: repo.files, skipsPath: path => path.startsWith("skip/"), ...(signal ? { signal } : {}) });
+    files, changedFiles: repo.files, skipsPath: path => path.startsWith("skip/"), ...(signal ? { signal } : {}) });
 }
 
 function allHunks(files: DiffFile[]): string[] {
@@ -50,18 +50,18 @@ function allHunks(files: DiffFile[]): string[] {
 it("counts the same dependent site for the same contract once across hunks", () => {
   const lead: Omit<CandidateDependent, "hunkId"> = {
     path: "guard.ts", lineRange: [2, 4], text: "return value >= 1 && value <= 3;",
-    contract: "ReviewStage", contractPath: "types.ts", relation: "value_set", match: "lexical"
+    contract: "ReviewStage", contractPath: "types.ts"
   };
   const otherContract = { ...lead, contract: "BudgetStage" };
   const byHunk = new Map([["h1", [lead]], ["h2", [lead, otherContract]]]);
   const telemetry = {
-    contracts: {}, queries: 0, filesParsed: 0, elapsedMs: 0, scanLimitedQueries: 0,
+    contracts: 0, queries: 0, filesParsed: 0, elapsedMs: 0, scanLimitedQueries: 0,
     failures: 0, failureReasons: {}, caps: [], contractsOmitted: 0
   };
 
   expect(selectPacketDependents({ byHunk, telemetry }, ["h1", "h2"])).toEqual({
     candidates: [{ ...lead, hunkId: "h1" }, { ...otherContract, hunkId: "h2" }],
-    counts: { preCap: { "value_set:lexical": 2 }, attached: { "value_set:lexical": 2 }, omitted: {} }
+    counts: { preCap: 2, attached: 2, omitted: 0 }
   });
 });
 
@@ -72,14 +72,13 @@ describe("Stage 6 dependent leads", () => {
       const result = await trace(repo);
       const { candidates, counts } = selectPacketDependents(result, allHunks(repo.files));
       expect(candidates).toEqual([
-        expect.objectContaining({ relation: "value_set", enclosing: "isReviewStage", match: "lexical",
+        expect.objectContaining({ enclosing: "isReviewStage",
           lineRange: [1, 3], text: expect.stringContaining("value >= 1 && value <= 3") }),
-        expect.objectContaining({ relation: "value_set", enclosing: "checkBudget", match: "lexical",
+        expect.objectContaining({ enclosing: "checkBudget",
           lineRange: [4, 6], text: expect.stringContaining("value < 1 || value > 3") }),
-        expect.objectContaining({ relation: "value_set", enclosing: "checkLength", match: "lexical" })
+        expect.objectContaining({ enclosing: "checkLength" })
       ]);
-      expect(counts).toEqual({ preCap: { "value_set:lexical": 3 },
-        attached: { "value_set:lexical": 3 }, omitted: {} });
+      expect(counts).toEqual({ preCap: 3, attached: 3, omitted: 0 });
       expect(result.telemetry.failures).toBe(0);
     } finally { repo.dispose(); }
   });
@@ -92,13 +91,13 @@ describe("Stage 6 dependent leads", () => {
     try {
       const result = await trace(repo);
       expect(selectPacketDependents(result, allHunks(repo.files))).toEqual({
-        candidates: [], counts: { preCap: {}, attached: {}, omitted: {} }
+        candidates: [], counts: { preCap: 0, attached: 0, omitted: 0 }
       });
-      expect(result.telemetry.contracts).toEqual({ value_set: 1 });
+      expect(result.telemetry.contracts).toBe(1);
     } finally { repo.dispose(); }
   });
 
-  it("finds the old closed switch after adding an enum member and tracks only linked callers and stale names", async () => {
+  it("finds the old closed switch and ignores direct calls to edited or removed functions", async () => {
     const repo = await fixture({
       "contracts.ts": "export enum StatusCode { Ready, Done }\nexport function runJob() { return 1; }\nexport function oldEntry() { return 1; }\n",
       "usage.ts": "import { StatusCode, runJob, oldEntry } from './contracts';\n" +
@@ -109,18 +108,15 @@ describe("Stage 6 dependent leads", () => {
     try {
       const result = await trace(repo);
       const { candidates } = selectPacketDependents(result, allHunks(repo.files));
-      expect(candidates).toEqual(expect.arrayContaining([
-        expect.objectContaining({ path: "usage.ts", relation: "value_set", enclosing: "decode", match: "lexical",
-          text: expect.stringContaining("case StatusCode.Done") }),
-        expect.objectContaining({ path: "usage.ts", relation: "caller", enclosing: "caller", match: "syntactic_use" }),
-        expect.objectContaining({ path: "usage.ts", relation: "stale_reference", contract: "oldEntry", enclosing: "stillCallsOld" })
-      ]));
-      expect(candidates.every(candidate => candidate.path === "usage.ts")).toBe(true);
+      expect(candidates).toEqual([
+        expect.objectContaining({ path: "usage.ts", contract: "StatusCode", enclosing: "decode",
+          text: expect.stringContaining("case StatusCode.Done") })
+      ]);
       expect(result.telemetry.failures).toBe(0);
     } finally { repo.dispose(); }
   });
 
-  it("matches named Go const sets and syntactic caller leads", async () => {
+  it("matches named Go const sets", async () => {
     const repo = await fixture({
       "contract.go": "package sample\ntype Mode int\nconst (\n  Open Mode = 1\n  Half Mode = 2\n  Closed Mode = 3\n)\nfunc changeMode() Mode { return Open }\n",
       "usage.go": "package sample\nfunc modeOK(v Mode) bool { return v >= 1 && v <= 3 }\nfunc call() Mode { return changeMode() }\n"
@@ -128,10 +124,9 @@ describe("Stage 6 dependent leads", () => {
     try {
       const result = await trace(repo);
       const { candidates } = selectPacketDependents(result, allHunks(repo.files));
-      expect(candidates).toEqual(expect.arrayContaining([
-        expect.objectContaining({ relation: "value_set", contract: "Mode", enclosing: "modeOK" }),
-        expect.objectContaining({ relation: "caller", contract: "changeMode", enclosing: "call" })
-      ]));
+      expect(candidates).toEqual([
+        expect.objectContaining({ contract: "Mode", enclosing: "modeOK" })
+      ]);
     } finally { repo.dispose(); }
   });
 
@@ -150,11 +145,11 @@ describe("Stage 6 dependent leads", () => {
         coverage: file!.hunks.map(hunk => ({ hunkId: hunk.id, path: file!.path, coverage: "normal" as const,
           lenses: ["core/code-review"], surroundingContextHints: [], reason: "fixture" })) };
       const [packet] = await buildReviewPackets(plan, repo.files, [], index, telemetry, options);
-      expect(packet?.candidateDependents ?? []).not.toContainEqual(expect.objectContaining({ relation: "value_set" }));
+      expect(packet?.candidateDependents).toBeUndefined();
       expect(emit).toHaveBeenCalledWith(expect.objectContaining({ message: "dependents_traced",
         data: expect.objectContaining({ perPacket: [
           expect.objectContaining({ packetId: packet?.id, language: "rust", valueSetCoverage: "unsupported_language",
-            preCap: {}, attached: {} })
+            preCap: 0, attached: 0 })
         ] }) }));
     } finally { repo.dispose(); }
   });
@@ -169,15 +164,33 @@ describe("Stage 6 dependent leads", () => {
     } finally { repo.dispose(); }
   });
 
-  it("omits the whole contract when a matching consumer cannot be parsed", async () => {
+  it("skips a matching consumer file with a parse error and keeps other matches for the value set", async () => {
     const repo = await fixture({
       ...stageFixture,
-      "broken.ts": "export function broken(value: number) { return value >= 1 && value <= 3;\n"
+      "broken.ts": "export function valid(value: number) { return value >= 1 && value <= 3; }\n"
+        + "export function broken(value: number) { return value >= 1 && value <= 3;\n"
     }, head);
     try {
       const result = await trace(repo);
-      expect(result.byHunk.size).toBe(0);
-      expect(result.telemetry).toMatchObject({ failures: 1, failureReasons: { parse_failed: 1 }, contractsOmitted: 1 });
+      const { candidates } = selectPacketDependents(result, allHunks(repo.files));
+      expect(candidates).toHaveLength(3);
+      expect(candidates.every(lead => lead.path === "runtime.ts")).toBe(true);
+      expect(result.telemetry).toMatchObject({ failures: 1, failureReasons: { parse_failed: 1 }, contractsOmitted: 0 });
+    } finally { repo.dispose(); }
+  });
+
+  it("continues checking other consumers after a parse error during enum expansion", async () => {
+    const repo = await fixture({
+      "contract.ts": "export enum Status { Ready, Done }\n",
+      "broken.ts": "export function broken(s: Status) { return s === Status.Ready || s === Status.Done;\n",
+      "consumer.ts": "export function works(s: Status) { return s === Status.Ready || s === Status.Done; }\n"
+    }, { "contract.ts": "export enum Status { Ready, Done, Error }\n" });
+    try {
+      const result = await trace(repo);
+      expect(selectPacketDependents(result, allHunks(repo.files)).candidates).toEqual([
+        expect.objectContaining({ path: "consumer.ts", contract: "Status" })
+      ]);
+      expect(result.telemetry).toMatchObject({ failures: 1, failureReasons: { parse_failed: 1 }, contractsOmitted: 0 });
     } finally { repo.dispose(); }
   });
 
@@ -189,7 +202,7 @@ describe("Stage 6 dependent leads", () => {
     try {
       const result = await trace(repo);
       expect(selectPacketDependents(result, allHunks(repo.files)).candidates).toContainEqual(
-        expect.objectContaining({ lineRange: [1, 3], enclosing: "isReviewStage", relation: "value_set" })
+        expect.objectContaining({ lineRange: [1, 3], enclosing: "isReviewStage" })
       );
       expect(result.telemetry.failures).toBe(0);
     } finally { repo.dispose(); }
@@ -209,7 +222,7 @@ describe("Stage 6 dependent leads", () => {
       const result = await trace(repo);
       const { candidates } = selectPacketDependents(result, allHunks(repo.files));
       expect(candidates).toEqual([expect.objectContaining({ path: "consumer.ts", lineRange: [14, 14],
-        text: '  return state === "open" || state === "done";', relation: "value_set" })]);
+        text: '  return state === "open" || state === "done";' })]);
     } finally { repo.dispose(); }
   });
 
@@ -252,7 +265,7 @@ describe("Stage 6 dependent leads", () => {
       expect(candidates.length).toBeLessThan(6);
       expect(JSON.stringify(candidates).length).toBeLessThanOrEqual(3_000);
       expect(candidates.every(candidate => candidate.text.split("\n").every(line => line.length <= 200))).toBe(true);
-      expect(counts.omitted["value_set:lexical"]).toBeGreaterThan(0);
+      expect(counts.omitted).toBeGreaterThan(0);
     } finally { wide.dispose(); }
   }, 15_000);
 
@@ -297,10 +310,9 @@ describe("Stage 6 dependent leads", () => {
       const fn = packets.find(packet => packet.path === "mode.ts")!;
       expect(stage.candidateDependents).toHaveLength(6);
       expect(stage.candidateDependents!.every(lead => lead.contractPath === "types.ts")).toBe(true);
-      expect(fn.candidateDependents).toEqual([expect.objectContaining({ path: "caller.ts", contractPath: "mode.ts", relation: "caller" })]);
+      expect(fn.candidateDependents).toBeUndefined();
       expect(emit).toHaveBeenCalledWith(expect.objectContaining({ message: "dependents_traced",
-        data: expect.objectContaining({ preCap: expect.objectContaining({ "value_set:lexical": 13 }),
-          attached: expect.any(Object), omitted: expect.any(Object),
+        data: expect.objectContaining({ preCap: 13, attached: 6, omitted: 7,
           perPacket: expect.arrayContaining([expect.objectContaining({ packetId: stage.id,
             language: "typescript", valueSetCoverage: "supported" })]) }) }));
       emit.mockClear();

@@ -261,9 +261,9 @@ Set `toolSurface = "current"` or remove the setting to return to the default. In
 
 ### Dependent tracing
 
-`review.traceDependents` defaults to `"leads"`, which attaches bounded snippets from unchanged code that may depend on a changed declaration. Stage 7 checks those leads for failures introduced or made reachable by the change. To disable dependent tracing, set `traceDependents = "off"` in the `[review]` table of your user config at `~/.codegenie/config.toml`.
+`review.traceDependents` defaults to `"leads"`, which attaches bounded snippets of unchanged code that may still accept or encode the old values of a changed enum, literal union, or constant set. Stage 7 checks those leads for failures introduced or made reachable by the change. To disable dependent tracing, set `traceDependents = "off"` in the `[review]` table of your user config at `~/.codegenie/config.toml`.
 
-Value-set extraction covers TypeScript, TSX, JavaScript and Go. For packets in other languages, Stage 6 records `valueSetCoverage: "unsupported_language"` and can still attach other kinds of leads.
+Value-set extraction covers TypeScript, TSX, JavaScript and Go. For packets in other languages, Stage 6 records `valueSetCoverage: "unsupported_language"`.
 
 ### Advanced: per-stage models
 
