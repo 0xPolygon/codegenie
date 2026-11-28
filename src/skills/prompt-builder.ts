@@ -95,7 +95,7 @@ export const TEST_COVERAGE_GUIDANCE = "A missing test for a new branch alone is 
 
 const DOCUMENTATION_IMPACT_GUIDANCE = "For documentation findings, identify the specific instruction or decision the reader would get wrong and the concrete consequence supported by inspected evidence. Read the surrounding example and corrective instructions before treating an isolated wording or arithmetic inconsistency as a defect. A possible future misunderstanding or hypothetical monitoring/implementation mistake alone does not establish material impact. Do not promote wording-only corrections as findings; retain documentation findings that demonstrably prescribe an unsafe action or violate an established requirement.";
 
-const STAGE7_CANDIDATE_DEPENDENTS = "candidateDependents are unverified harness matches: unchanged code that may rely on or encode a changed contract. `lexical` entries matched text only and may be coincidences; `syntactic_use` entries use the exact name but may bind elsewhere. They are leads to inspect, not evidence. Report one only after you establish from source that it depends on the changed contract and that this change newly causes or makes reachable a concrete failure there. Otherwise ignore it.";
+const STAGE7_CANDIDATE_DEPENDENTS = "candidateDependents are unverified leads. Confirm in source that they depend on the changed contract. Report only a concrete failure this change causes or makes reachable.";
 
 // #504 replaces #405's free-text assignedEffects with a submitted attempt and traceable source.
 
@@ -296,7 +296,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
     },
     buildPacketReviewPrompt: ({ packet, skills, changeDirectory }) => {
       const projection = projectSkills(skills, 7, options);
-      const traceLeads = options.traceDependents === "leads";
+      const hasDependentLeads = options.traceDependents === "leads" && Boolean(packet.candidateDependents?.length);
       const shortenedPatch = packet.hunks.some(hunk => hunk.truncated);
       const missingChangedRows = packet.hunks.some(hunk => (hunk.omittedChangedLineCount ?? 0) > 0);
       const patchNotice = shortenedPatch ? [
@@ -309,7 +309,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
       const blocks = [
         fenceUntrusted(packet.prSummary, "pr-summary"),
         packet.intentText ? fenceUntrusted(packet.intentText, "declared-intent") : "",
-        fenceUntrusted(renderPacket(packet, traceLeads), "review-packet")
+        fenceUntrusted(renderPacket(packet, hasDependentLeads), "review-packet")
       ].filter(Boolean);
       const guidance = [
         "You are codegenie, a senior code reviewer reviewing one packet of a pull request. Find every real defect that this change introduces or makes reachable, and report each one as a finding.",
@@ -325,7 +325,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
         "Confidence is high when the failure follows from code you read, medium when it is concrete but one fact is unconfirmed, and low when it depends on unknown intent or reachability. Severity follows impact and reach.",
         "A finding may point to another changed file or hunk in this PR when that is where the defect is. Use exact file, side, line and hunk coordinates from diff evidence you inspected; omit an anchor you cannot establish.",
         "Packet attentionNotes, relatedChangedContext and staticSignals are harness leads to inspect, not findings or proof.",
-        ...(traceLeads ? [STAGE7_CANDIDATE_DEPENDENTS] : []),
+        ...(hasDependentLeads ? [STAGE7_CANDIDATE_DEPENDENTS] : []),
         (six ? "Use read_change with a hunkId and context \"function\" to compare the enclosing function. Use read_definition with source {kind:\"base\"} for a declaration removed from head. Use find_usages for caller leads or scope \"tests\" for test leads. Tool budgets are targets; hard limits still apply." : "Use repository tools to read callers, definitions, tests and the base side of changed code when the packet is not enough; read_symbol and find_definition with source {kind:\"auto\"} search head and fall back to base. Tool budgets are targets; hard limits still apply."),
         ...(!packetHasRepositoryTools(packet) ? ["This packet has no repository tools; decide from the packet text."] : []),
         "Skill guidance:\n" + projection.text
@@ -338,7 +338,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
         "Finish by calling submit_review with schema-valid arguments only. Do not include extra properties, XML tags, <parameter> blocks, or markdown wrappers.",
         SUBMIT_REVIEW_SHAPE_GUIDANCE
       ], projection, blocks.length + Number(Boolean(changeDirectory)));
-      const suffix = traceLeads ? "-dep.1" : "";
+      const suffix = hasDependentLeads ? "-dep.1" : "";
       if (shortenedPatch) {
         const version = six ? SIX_SHORTENED_PATCH_PROMPT_VERSION : SHORTENED_PATCH_PROMPT_VERSION;
         return { ...built, templateVersion: version + suffix };
@@ -764,7 +764,7 @@ function renderLensList(lenses: LensDescriptor[]): string {
   return `Available lenses:\n${lines.join("\n") || "- none"}`;
 }
 
-function renderPacket(packet: ReviewPacket, traceLeads: boolean): string {
+function renderPacket(packet: ReviewPacket, hasDependentLeads: boolean): string {
   return stableJson({
     id: packet.id,
     kind: packet.kind,
@@ -782,7 +782,11 @@ function renderPacket(packet: ReviewPacket, traceLeads: boolean): string {
     attentionNotes: packet.attentionNotes,
     contextText: packet.contextText,
     relatedChangedContext: packet.relatedChangedContext,
-    ...(traceLeads && packet.candidateDependents ? { candidateDependents: packet.candidateDependents } : {}),
+    ...(hasDependentLeads ? {
+      candidateDependents: packet.candidateDependents?.map(({ path, lineRange, contract, text }) => ({
+        path, lineRange, contract, text
+      }))
+    } : {}),
     testCoverageDelta: packet.testCoverageDelta,
     intentSignals: packet.intentSignals,
     relevantTests: packet.relevantTests,
