@@ -166,11 +166,11 @@ export async function buildRepositoryIndex(
       traceDependents: (files: DiffFile[], signal?: AbortSignal) => {
         const changed = new Map(diff.files.map(file => [file.path, file]));
         const skipped = new Set(facts.filter(fact => fact.processingMode === "skip").map(fact => fact.path));
-        return tools.withToolCallContext({ stage: 6, initiator: "harness" }, () => traceDependents({
-          resolver, registry, tools, files, symbolFacts, changedFiles: diff.files,
+        return traceDependents({
+          resolver, registry, files, symbolFacts, changedFiles: diff.files,
           skipsPath: path => skipped.has(path) || effectiveConfiguredSkip(changed.get(path) ?? { path }, config.classification.pathRules) !== undefined,
           ...(signal ? { signal } : {})
-        }));
+        });
       }
     } : {})
   };

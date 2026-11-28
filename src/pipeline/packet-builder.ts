@@ -226,11 +226,11 @@ export async function buildReviewPackets(
   }
 
   if (trace) {
-    const totals = { preCap: {} as Record<string, number>, attached: {} as Record<string, number>, omitted: {} as Record<string, number> };
+    const totals = { preCap: 0, attached: 0, omitted: 0 };
     for (const packet of perPacket) {
-      for (const key of ["preCap", "attached", "omitted"] as const) {
-        for (const [kind, count] of Object.entries(packet[key])) totals[key][kind] = (totals[key][kind] ?? 0) + count;
-      }
+      totals.preCap += packet.preCap;
+      totals.attached += packet.attached;
+      totals.omitted += packet.omitted;
     }
     telemetry.event({ stage: 6, level: "info", message: "dependents_traced", data: { ...trace.telemetry, ...totals, perPacket } });
   }
