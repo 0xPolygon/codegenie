@@ -1,10 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
+
+### Changed
+
+- Stage 7 uses shorter review instructions and skill guidance. Reviewers can continue examining a packet after repository tool calls without the former early close-out instruction. [#515](https://github.com/0xPolygon/codegenie/issues/515) · [PR #516](https://github.com/0xPolygon/codegenie/pull/516) · [PR #520](https://github.com/0xPolygon/codegenie/pull/520)
+- Reviews now attach bounded value-set dependent leads by default when changed values may affect unchanged repository code. Set `review.traceDependents = "off"` to disable them. Leads are context for checking failures caused or made reachable by the change. [#514](https://github.com/0xPolygon/codegenie/issues/514) · [PR #525](https://github.com/0xPolygon/codegenie/pull/525) · [PR #530](https://github.com/0xPolygon/codegenie/pull/530) · [PR #531](https://github.com/0xPolygon/codegenie/pull/531)
+- Updated `@earendil-works/pi-ai` to 1.7.0 and refreshed the model catalog. [PR #523](https://github.com/0xPolygon/codegenie/pull/523)
+
+### Fixed
+
+- Stage 9 can make one additional same-request attempt after two consecutive whitespace stream-guard aborts, subject to the existing deadline, admission and budget limits. Other stream cutoffs keep their existing retry behavior. [#475](https://github.com/0xPolygon/codegenie/issues/475) · [PR #528](https://github.com/0xPolygon/codegenie/pull/528)
 
 ### Removed
 
 - Removed the experimental `review.adaptiveThinking` toggle and its CLI flags. Dynamic effort remains in use. Existing configuration files with the key still load and ignore its value. [#485](https://github.com/0xPolygon/codegenie/issues/485)
+- Removed the experimental `review.stage7Instructions` and `review.changeChecks` options. Stored `stage7Instructions = "v1"` and `changeChecks = false` are ignored; `stage7Instructions = "v2"` and `changeChecks = true` produce a retired-option error. [#503](https://github.com/0xPolygon/codegenie/issues/503) · [PR #513](https://github.com/0xPolygon/codegenie/pull/513) · [#504](https://github.com/0xPolygon/codegenie/issues/504) · [PR #521](https://github.com/0xPolygon/codegenie/pull/521)
+
+### Development
+
+- The development-only eval runner supports per-case stage model selections and evidence-based blind scoring, including optional findings and unavailable historical studies. The npm package excludes `evals/`. [#487](https://github.com/0xPolygon/codegenie/issues/487) · [PR #497](https://github.com/0xPolygon/codegenie/pull/497) · [#502](https://github.com/0xPolygon/codegenie/issues/502) · [PR #509](https://github.com/0xPolygon/codegenie/pull/509) · [PR #510](https://github.com/0xPolygon/codegenie/pull/510)
+- Blind exports refuse registered slot identifiers in projected sheets, including short IDs. Offline provider fixtures were updated for Pi 1.6.1, and review request plumbing was simplified. [PR #492](https://github.com/0xPolygon/codegenie/pull/492) · [PR #489](https://github.com/0xPolygon/codegenie/pull/489) · [PR #490](https://github.com/0xPolygon/codegenie/pull/490)
+- Removed unused experiment and provider code and refreshed the project documentation. [PR #534](https://github.com/0xPolygon/codegenie/pull/534)
 
 ## 0.9.8
 
