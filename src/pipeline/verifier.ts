@@ -198,7 +198,7 @@ export async function verifyFindings(
   let lowConfidenceEvidenceEligible = 0;
 
   for (const candidate of inputCandidates) {
-    const preGated = preGateAnchor(candidate, packetsById.get(candidate.producedBy.packetId), opts.diff, telemetry);
+    const preGated = preGateAnchor(candidate, opts.diff, telemetry);
     if (preGated.anchorStripped) {
       anchorStripped.add(candidate.id);
     }
@@ -451,14 +451,13 @@ export async function verifyFindings(
 
 function preGateAnchor(
   candidate: CandidateFinding,
-  packet: ReviewPacket | undefined,
   diff: UnifiedDiff | undefined,
   telemetry: TelemetryRecorder
 ): { candidate: CandidateFinding; anchorStripped: boolean } {
   if (!candidate.anchor) {
     return { candidate: candidate, anchorStripped: false };
   }
-  const anchor = normalizeAnchor(candidate.anchor, packet, diff);
+  const anchor = validateAnchorForDiff(candidate.anchor, diff);
   if (!anchor) {
     const { anchor: _invalidAnchor, anchorSource: _invalidSource, ...withoutAnchor } = candidate;
     telemetry.event({
@@ -616,7 +615,7 @@ async function verifyCandidate(
   });
   const prompt = opts.promptBuilder.buildVerifierPrompt({
     candidate,
-    originContext: verificationOriginContext(candidate, packet),
+    originContext: verificationOriginContext(packet),
     collectedSourceEvidence: selectVerifierSourceEvidence(candidate, packetResults),
     hunksText: findingDiffContext(opts.diff, [candidate.anchor?.path ?? candidate.path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
     ...(packet?.intentSignals !== undefined ? { intentSignals: packet.intentSignals } : {}),
@@ -627,9 +626,9 @@ async function verifyCandidate(
   const normalized = normalizeSubmittedVerdict(candidate, submitted, telemetry);
   const submittedFinalFinding = normalized.finalFinding;
   const revised = submittedFinalFinding !== undefined
-    ? revisedFinding(candidate, submittedFinalFinding, packet, opts.diff)
+    ? revisedFinding(candidate, submittedFinalFinding, opts.diff)
     : undefined;
-  const revisedAnchor = normalizeAnchor(normalized.revisedAnchor, packet, opts.diff);
+  const revisedAnchor = validateAnchorForDiff(normalized.revisedAnchor, opts.diff);
   const verificationIncomplete = normalized.reason.startsWith("verification incomplete:");
   const verdict: VerificationVerdict = {
     candidateId: candidate.id,
@@ -716,7 +715,7 @@ function candidateLanguageFromDiff(candidate: CandidateFinding, diff: UnifiedDif
   return languages.size === 1 ? [...languages][0] : undefined;
 }
 
-function verificationOriginContext(candidate: CandidateFinding, packet: ReviewPacket | undefined): string {
+function verificationOriginContext(packet: ReviewPacket | undefined): string {
   if (!packet) {
     return "";
   }
@@ -1299,13 +1298,12 @@ function safeStringify(input: unknown): string {
 function revisedFinding(
   original: CandidateFinding,
   submitted: SubmitVerificationVerdict["finalFinding"],
-  packet: ReviewPacket | undefined,
   diff: UnifiedDiff | undefined
 ): CandidateFinding | undefined {
   if (!submitted) {
     return undefined;
   }
-  const submittedAnchor = normalizeAnchor(submitted.anchor, packet, diff);
+  const submittedAnchor = validateAnchorForDiff(submitted.anchor, diff);
   const originalAnchor = validateAnchorForDiff(original.anchor, diff);
   const anchor = submittedAnchor ?? originalAnchor;
   // Anchor provenance survives revision: a verifier-supplied anchor is
@@ -1370,14 +1368,6 @@ function pathFromAnchor(anchor: CandidateFinding["anchor"], fallbackPath: string
     return fallbackPath;
   }
   return anchor.path;
-}
-
-function normalizeAnchor(
-  anchor: CandidateFinding["anchor"],
-  packet: ReviewPacket | undefined,
-  diff: UnifiedDiff | undefined
-): CandidateFinding["anchor"] {
-  return validateAnchorForDiff(anchor, diff);
 }
 
 function gateCandidate(candidate: CandidateFinding, config: CodegenieConfig): CandidateGateDecision {

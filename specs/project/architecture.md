@@ -1747,7 +1747,7 @@ type EvalCase = {
     maxElapsedSeconds?: number
     maxModelCalls?: number
     maxToolCalls?: number
-    maxPromptCharsByStage?: Record<ReviewStage | string, number> // keys are numeric stage ids
+    maxPromptCharsByStage?: Record<ReviewStage | string, number> // keys are active stage IDs: 1–7 and 9–11
   }
   should_find?: EvalFindingExpectation[]
   should_find_candidate?: EvalFindingExpectation[]

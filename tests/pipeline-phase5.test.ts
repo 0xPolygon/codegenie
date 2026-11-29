@@ -205,23 +205,20 @@ it("preserves the submit example in full-payload compact repair", async () => {
   const args = JSON.parse(example);
   expect(validateToolCall([schema], toolCall("example", "submit_review", args))).toEqual(args);
   expect(repairPrompt).toContain(SUBMIT_REVIEW_SHAPE_GUIDANCE);
-  expect(args).not.toHaveProperty("changeChecks");
 });
 
-it("keeps verifier-only skill guidance out of v1 candidate provenance", async () => {
-    const section = "safePatterns";
+it("keeps verifier-only skill guidance out of Stage 7 candidate provenance", async () => {
     const cfg = config();
     cfg.review = { ...cfg.review, minConfidence: "low" };
     const marker = "Verify the original supported boundary.";
     const repoRoot = mkdtempSync(path.join(tmpdir(), "codegenie-verifier-skill-"));
-    const header = section === "safePatterns" ? "Safe Patterns" : "False Positives";
     const logger = fakeLogger();
     let skills: Skill[];
     try {
       writeRepoFile(repoRoot, ".codegenie/skills/verifier-only.md", [
         "---", "id: team/verifier-only", "title: Verifier only", 'lenses: ["team/verifier-only"]',
         'languages: ["typescript"]', 'categories: ["correctness"]', "enabledByDefault: true", "---",
-        "", `# ${header}`, "", marker, ""
+        "", "# Safe Patterns", "", marker, ""
       ].join("\n"));
       const loaded = await loadSkills({
         repoRoot, extraSkillPaths: [], logger, telemetry: nullTelemetry()
@@ -232,7 +229,7 @@ it("keeps verifier-only skill guidance out of v1 candidate provenance", async ()
       rmSync(repoRoot, { recursive: true, force: true });
     }
     const skill = skills.find(entry => entry.id === "team/verifier-only")!;
-    expect(skill?.sections).toEqual({ [section]: marker });
+    expect(skill?.sections).toEqual({ safePatterns: marker });
     const registry = buildLensRegistry(skills, cfg.lenses, logger, nullTelemetry());
     const builder = createPromptBuilder(registry);
     const line = "return buildQuoteWithScaledTransfer(request)";

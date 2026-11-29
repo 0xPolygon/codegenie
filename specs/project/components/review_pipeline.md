@@ -518,7 +518,7 @@ The worker runner (`src/pipeline/worker-runner.ts`) is the shared execution subs
 
 Scheduling:
 
-- A priority queue ordered by: task priority (`critical > high > normal > low`), then coverage level for packet tasks (`deep > normal > light`), then lexicographic `dispatchRank` when both tasks carry one, then stable insertion order. Both initial and adaptive Stage-7 packet tasks copy the packet rank. Stage 9 tasks omit it and therefore retain their previous byte-identical ordering. Packet task priority derives from the packet's max configured `reviewPriority` across its hunks' files.
+- A priority queue orders tasks by priority (`critical > high > normal > low`), then coverage for packet tasks (`deep > normal > light`), then lexicographic `dispatchRank` when both tasks carry one, then stable insertion order. Stage 7 tasks copy the packet rank. Stage 9 tasks omit it. Packet task priority derives from the maximum configured `reviewPriority` across the packet's hunks.
 - Bounded concurrency via `p-limit` at `review.concurrency`; LLM provider calls are additionally capped by `llm.maxConcurrentCalls` inside the LLM runner.
 - Before each dispatch, the runner calls the budget ledger checkpoint. On exhaustion it stops dispatching: remaining queued tasks settle as `not_dispatched` and the stage records them per the budget ladder (Stage 7: hunks not reviewed, partial disclosure; Stage 9: reserved-slice rules apply).
 - Under budget pressure, higher-priority tasks dispatch first — this is the priority queue's only job in v1; there are no planner scheduling groups (Future Considerations).

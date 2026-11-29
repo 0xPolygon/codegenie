@@ -12,7 +12,6 @@ import type {
   AnchorSource,
   CandidateFinding,
   CodegenieConfig,
-  DiffAnchor,
   PacketReviewResult,
   RepositoryTools,
   RepositoryEvidence,
@@ -23,7 +22,7 @@ import type {
 } from "../types.js";
 import { createWorkerRunner, type WorkerTask } from "./worker-runner.js";
 import { inferAnchorFromChangedCode, isBudgetExhaustedError, isRunFatalLlmError, isRecoverableWorkerError, isSchemaInvalidError, validateAnchorForDiff } from "./pipeline-utils.js";
-import { CodegenieError, isCodegenieError } from "../util/errors.js";
+import { isCodegenieError } from "../util/errors.js";
 import { applySeverityPolicy } from "./severity-policy.js";
 import { isPacketReviewTestPath } from "../util/path-roles.js";
 import { normalizeStage7Submit, stage7RecoverInvalidSubmit } from "../llm/stage7-submit-repair.js";
@@ -588,7 +587,7 @@ function stampFinding(
   telemetry: TelemetryRecorder,
   diff: UnifiedDiff | undefined
 ): CandidateFinding {
-  const modelAnchor = normalizeAnchor(submitted.anchor, packet, diff);
+  const modelAnchor = validateAnchorForDiff(submitted.anchor, diff);
   const candidateId = `${packet.id.slice(0, 8)}-f${index + 1}`;
   if (submitted.anchor !== undefined && modelAnchor === undefined) {
     telemetry.event({
@@ -605,7 +604,7 @@ function stampFinding(
   let anchor = modelAnchor;
   let anchorSource: AnchorSource | undefined = modelAnchor !== undefined ? "model" : undefined;
   if (anchor === undefined && submitted.evidence.changedCode.trim().length > 0) {
-    const inferred = normalizeAnchor(inferAnchorFromChangedCode(diff ?? packet, submitted.evidence.changedCode), packet, diff);
+    const inferred = validateAnchorForDiff(inferAnchorFromChangedCode(diff ?? packet, submitted.evidence.changedCode), diff);
     if (inferred !== undefined) {
       anchor = inferred;
       anchorSource = "backfill_changed_code";
@@ -667,14 +666,6 @@ function stampFinding(
       workerId
     }
   };
-}
-
-function normalizeAnchor(
-  anchor: DiffAnchor | undefined,
-  packet: ReviewPacket,
-  diff: UnifiedDiff | undefined
-): DiffAnchor | undefined {
-  return validateAnchorForDiff(anchor, diff);
 }
 
 function packetPriority(packet: ReviewPacket): ReviewPriority {

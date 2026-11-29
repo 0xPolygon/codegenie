@@ -97,8 +97,6 @@ const DOCUMENTATION_IMPACT_GUIDANCE = "For documentation findings, identify the 
 
 const STAGE7_CANDIDATE_DEPENDENTS = "candidateDependents are unverified leads. Confirm in source that they depend on the changed contract. Report only a concrete failure this change causes or makes reachable.";
 
-// #504 replaces #405's free-text assignedEffects with a submitted attempt and traceable source.
-
 type PromptLedgerEntry = {
   surface: string;
   reason: string;
