@@ -17,16 +17,16 @@ When a new trial is decided, add its entry here.
 
 | Change | Evidence | Result |
 |---|---|---|
-| Lean Stage 7 instructions, with the close-out nudge removed (#515, #516, #520) | dev-20 paired; then held-out against the prior baseline | dev-20 11 → 19/36 at about +21% cost (accepted). Held-out 13 → 15/28 with E2/E3 unchanged. **The largest recall gain to date came from deleting instructions.** |
+| New baseline, one combined build: lean Stage 7 instructions, close-out nudge removed, pi-ai 1.7.0 (#515, #516, #520, #523) | dev-20 paired against the prior build; then held-out against the prior baseline ([#515 comment](https://github.com/0xPolygon/codegenie/issues/515#issuecomment-7255813158)) | dev-20 11 → 19/36 at about +21% cost (accepted). Held-out 13 → 15/28 with E2/E3 unchanged. The largest recall gain to date, but the run compares combined builds and cannot attribute the gain to any one of the three changes. A 15-packet pilot showed no stable-miss gain (2/27 in both arms). |
 | Dynamic Stage 7 effort, with the fixed-effort toggle deleted (#485) | dev-20 paired, 80 reviews | 11 vs 10/36, and B made one false clean-control claim. Keep dynamic; don't re-propose fixed effort. |
-| Dependent tracing, value-set leads only, default on (#514 Part A; #525, #530, #531) | dev-20 paired, 80 reviews | 24 vs 17/36 with E2 clean. Only the value-set leads earned credit, both on one case; the rest of the gain is likely draw noise. Caller leads (316 of 324 attached) earned nothing, and about half pointed at a same-named symbol elsewhere. Callers and stale-reference leads were deleted. Lead guidance is now sent only to packets that have leads. |
+| Dependent tracing, value-set leads only, default on (#514 Part A; #525, #530, #531) | dev-20 paired, 80 reviews ([#514 comment](https://github.com/0xPolygon/codegenie/issues/514#issuecomment-7255812858)) | 24 vs 17/36 with E2 clean. Only the value-set leads earned credit, both on one case; the rest of the gain is likely draw noise. Caller leads were 316 of 324 attached and no published finding traced to one; 45 of 75 unique cross-file caller sites bound to a different same-named symbol. Callers and stale-reference leads were deleted. Lead guidance is now sent only to packets that have leads. |
 | A third Stage 9 attempt after two whitespace stream cutoffs (#528) | Operational: two campaign stops | Kill criterion: delete it if there is no successful third attempt across the next two campaigns. |
 
 ## Removed or not adopted
 
 | Change | Evidence | Why it failed |
 |---|---|---|
-| Blanket Stage 7 ensemble (K=2) | Counterfactual runs | Cost without a recall gain; off. |
+| Blanket Stage 7 ensemble (K>1) | Not re-measured on current builds | Turned off by default, then the K>1 path was deleted because it had been unused since July. No current-build result either way. |
 | Adaptive second pass (#248) | dev-20 paired | +3/36 net, but 0 of the gains came from an adaptive pass: they were draw variance. Deleted. |
 | Six-tool lean surface, "C-lean" (Plan 135, #384) | Dev135; a provider factorial | Worse in one run, tied (9/18 vs 9/18) in the other. Default unchanged. |
 | v2 Stage 7 instruction overhaul (#503) | dev-20 paired | 10 vs 13/36 and cost +10%. Deleted. A Stage 7-only pilot had not predicted the full-review result. |
@@ -40,15 +40,15 @@ When a new trial is decided, add its entry here.
 
 ## What the misses look like now (2026-11-29)
 
-Two independent audits covered all 59 missed required cause-draws in the latest dev-20 and held-out runs:
+Two independent audits covered all 59 missed required cause-draws in the latest dev-20 and held-out runs ([#514 comment](https://github.com/0xPolygon/codegenie/issues/514#issuecomment-7255812858)):
 - **0** misses failed to reach Stage 7, and **0** went unread. Every buggy anchor was delivered to a worker and opened.
 - About **27** were read but never named.
-- About **25** were raised and then dismissed, or written up as a note instead of a finding.
+- About **25** were raised and then dismissed without a finding.
 - About **6–7** became findings that Stage 9 rejected, or the review failed.
 
 ## Lessons that carry forward
 
-1. **Delivery is not the bottleneck; recognition is.** More context, more leads or more re-draws of the same reading have not helped. The one big gain came from removing instructions.
+1. **Delivery is not the bottleneck; recognition is.** More context, more leads or more re-draws of the same reading have not helped. The one big gain came from a combined build that removed instructions and the nudge.
 2. **Requiring a different submitted output from Stage 7 doesn't produce recognition.** Two such levers failed free gates even with strong blinded reviewers. Don't propose another Stage 7 instruction or output lever without new evidence.
 3. **Verifier text edits leak into general behaviour.** Judge any Stage 9 change on paired verdicts over identical input, with true-negative controls.
 4. **Pilots guard against regressions; they don't prove gains.** A Stage 7-only pilot did not predict the full-review outcome.
@@ -57,4 +57,4 @@ Two independent audits covered all 59 missed required cause-draws in the latest 
 
 ## Next
 
-Stage 9 rejections of real Stage 7 findings, the remaining concrete loss (#527, #495). Plan first, with a paired-verdict replay gate.
+Stage 9 was reviewed on 2026-11-29. Of 98 recorded rejects, 51 had the shape "confirmed except one condition", and 46 of those already render as attention questions, so no product lever was recommended. #527 (stale specification prose) and #495 (a lower promotion keep rate) remain unconfirmed observations, not confirmed losses.
