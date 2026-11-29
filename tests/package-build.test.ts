@@ -30,7 +30,7 @@ describe("package build scaffold", () => {
 
     expect(packageJson.bin.codegenie).toBe("./dist/cli/main.js");
     expect(packageJson.scripts.build).toBe(
-      "tsc -p tsconfig.build.json && node scripts/write-version.mjs && node scripts/copy-grammars.mjs"
+      "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/write-version.mjs && node scripts/copy-grammars.mjs"
     );
     expect(buildConfig.compilerOptions.rootDir).toBe("src");
     expect(buildConfig.compilerOptions.outDir).toBe("dist");
