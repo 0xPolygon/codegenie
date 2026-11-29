@@ -14,7 +14,7 @@ import type {
 } from "./llm-runner.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 
-export type Stage7SubmitRepairDecision = {
+type Stage7SubmitRepairDecision = {
   classification: Stage7SchemaInvalidKind;
   compactRepair?: boolean;
   cleanupKind?: "no_findings_shape" | "candidate_payload" | "no_finding_reason_truncated";
@@ -26,7 +26,7 @@ export type Stage7SubmitRepairDecision = {
   truncatedNoFindingReason?: boolean;
 };
 
-export type Stage7SchemaInvalidKind = Extract<LlmSubmitFailureClassification,
+type Stage7SchemaInvalidKind = Extract<LlmSubmitFailureClassification,
   | "xml_parameter_bleed"
   | "extra_finding_properties"
   | "extra_top_level_properties"
@@ -120,7 +120,7 @@ export function normalizeStage7Submit(value: unknown) {
   return { value: normalized, removedFields: ["noFindingReason"], reason: "empty_reason_with_findings" };
 }
 
-export function stage7SubmitRepairDecisionFromParts(
+function stage7SubmitRepairDecisionFromParts(
   submitCall: PiToolCall,
   errorText: string,
   candidateDraftedBeforeSubmit: boolean,
@@ -381,14 +381,6 @@ function cloneRecord(input: Record<string, unknown>): Record<string, unknown> {
 
 function extraStage7TopLevelKeys(args: Record<string, unknown>, schema: TSchema): string[] {
   return Object.keys(args).filter((key) => !Object.hasOwn((schema as { properties: Record<string, unknown> }).properties, key)).sort();
-}
-
-function extraStage7FindingKeys(args: Record<string, unknown>): string[] {
-  const findings = args.findings;
-  if (!Array.isArray(findings)) {
-    return [];
-  }
-  return [...new Set(findings.flatMap((finding) => isRecord(finding) ? extraStage7FindingKeysForFinding(finding) : []))].sort();
 }
 
 function extraStage7FindingKeysForFinding(finding: Record<string, unknown>): string[] {

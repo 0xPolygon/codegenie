@@ -159,33 +159,27 @@ const StructuredUncertaintySchema = Type.Object(
 
 const SUBMIT_PACKET_REVIEW_DESCRIPTION = "Call submit_review with JSON/tool arguments matching this schema exactly. Do not include additional properties, XML tags, <parameter> blocks, or markdown wrappers inside fields.";
 
-function buildSubmitPacketReviewSchema(description: string) {
-  return Type.Object(
-    {
-      reviewStatus: Type.Optional(StringEnum(["findings", "no_findings", "incomplete"] as const, {
-        description
-      })),
-      findings: Type.Array(SubmittedFindingSchema, { maxItems: 20, description: "Array of finding objects, never JSON-encoded strings or fragments. Use [] when there are no findings." }),
-      followUpHints: Type.Array(FollowUpHintSchema, {
-        maxItems: 20,
-        description: "Concrete unresolved predicates only. Do not use broad reminders or essay-style notes."
-      }),
-      uncertainties: Type.Array(StructuredUncertaintySchema, { maxItems: 20 }),
-      noFindingReason: Type.Optional(Type.String({
-        minLength: 1,
-        maxLength: 1000,
-        description: "Short no-finding conclusion, preferably 2-4 sentences. Do not repeat inspected code. Do not include XML, markdown wrappers, or <parameter> tags."
-      }))
-    },
-    {
-      additionalProperties: false,
-      description: SUBMIT_PACKET_REVIEW_DESCRIPTION
-    }
-  );
-}
-
-export const SubmitPacketReviewSchema = buildSubmitPacketReviewSchema(
-  "Use findings when findings are present, no_findings only after concrete local risk is resolved, and incomplete when bounded review could not finish."
+export const SubmitPacketReviewSchema = Type.Object(
+  {
+    reviewStatus: Type.Optional(StringEnum(["findings", "no_findings", "incomplete"] as const, {
+      description: "Use findings when findings are present, no_findings only after concrete local risk is resolved, and incomplete when bounded review could not finish."
+    })),
+    findings: Type.Array(SubmittedFindingSchema, { maxItems: 20, description: "Array of finding objects, never JSON-encoded strings or fragments. Use [] when there are no findings." }),
+    followUpHints: Type.Array(FollowUpHintSchema, {
+      maxItems: 20,
+      description: "Concrete unresolved predicates only. Do not use broad reminders or essay-style notes."
+    }),
+    uncertainties: Type.Array(StructuredUncertaintySchema, { maxItems: 20 }),
+    noFindingReason: Type.Optional(Type.String({
+      minLength: 1,
+      maxLength: 1000,
+      description: "Short no-finding conclusion, preferably 2-4 sentences. Do not repeat inspected code. Do not include XML, markdown wrappers, or <parameter> tags."
+    }))
+  },
+  {
+    additionalProperties: false,
+    description: SUBMIT_PACKET_REVIEW_DESCRIPTION
+  }
 );
 
 export const VERIFIER_REASON_TARGET_CHARS = 2_000;

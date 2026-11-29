@@ -1,5 +1,5 @@
 import { matchRepositoryGlob } from "./path-guard.js";
-import type { SearchResult, SourceSelector, ResolvedReviewInput } from "../types.js";
+import type { SourceSelector, ResolvedReviewInput } from "../types.js";
 import { createGitClient, type GrepPosition, type InternalGitClient } from "../git/git-client.js";
 import { CodegenieError } from "../util/errors.js";
 import { sha256Hex } from "../util/hashing.js";

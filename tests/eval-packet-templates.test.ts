@@ -12,9 +12,11 @@ it('derives the full and shortened template families with dependent tracing off'
   expect(() => validatePacketTemplates(bindings, ['ordinary', 'shortened'])).not.toThrow();
   const bad = structuredClone(bindings); bad[0].templates.repair = 'p7.21';
   expect(() => validatePacketTemplates(bad, ['ordinary', 'shortened'])).toThrow('binding mismatch');
-  const retired = structuredClone(bindings);
-  for (const kind of kinds) retired[0].templates[kind] += '-cc.1';
-  expect(() => validatePacketTemplates(retired, ['ordinary', 'shortened'])).toThrow('binding mismatch');
+  for (const retiredVersion of ['p7.16', 'p7.17', 'p7.20-cc.1']) {
+    const retired = structuredClone(bindings);
+    for (const kind of kinds) retired[0].templates[kind] = retiredVersion;
+    expect(() => validatePacketTemplates(retired, ['ordinary', 'shortened'])).toThrow('binding mismatch');
+  }
 });
 
 it('uses dependent trace template bindings only for packets with attached leads', () => {

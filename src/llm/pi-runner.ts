@@ -72,9 +72,7 @@ import { consumeFinalToolArguments, type RejectedArgumentDiagnostic } from "./fi
 import {
   classifyStage7SchemaInvalid,
   isStage7SchemaInvalidKind,
-  stage7CompactSchemaRepairPrompt,
-  type Stage7SchemaInvalidKind,
-  type Stage7SubmitRepairDecision
+  stage7CompactSchemaRepairPrompt
 } from "./stage7-submit-repair.js";
 
 type ConversationMessage = Record<string, unknown>;

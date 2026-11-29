@@ -3,7 +3,6 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   renameSync,
   writeFileSync
 } from "node:fs";
@@ -2283,10 +2282,6 @@ function canonicalize(input: unknown): unknown {
   }
 
   return input;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isPathInside(parent: string, child: string): boolean {

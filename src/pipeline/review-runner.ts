@@ -28,7 +28,6 @@ import type {
   BudgetSummary,
   BudgetStopReason,
   BudgetUsageByStage,
-  CandidateFinding,
   ContextPressureSummary,
   CodegenieConfig,
   ConfigWarning,

@@ -2523,7 +2523,7 @@ Public eval cases may use fixtures.</p>
 <span id="cb35-36"><a href="#cb35-36" aria-hidden="true" tabindex="-1"></a>    maxElapsedSeconds<span class="op">?:</span> <span class="dt">number</span></span>
 <span id="cb35-37"><a href="#cb35-37" aria-hidden="true" tabindex="-1"></a>    maxModelCalls<span class="op">?:</span> <span class="dt">number</span></span>
 <span id="cb35-38"><a href="#cb35-38" aria-hidden="true" tabindex="-1"></a>    maxToolCalls<span class="op">?:</span> <span class="dt">number</span></span>
-<span id="cb35-39"><a href="#cb35-39" aria-hidden="true" tabindex="-1"></a>    maxPromptCharsByStage<span class="op">?:</span> <span class="bu">Record</span><span class="op">&lt;</span>ReviewStage <span class="op">|</span> <span class="dt">string</span><span class="op">,</span> <span class="dt">number</span><span class="op">&gt;</span> <span class="co">// keys are numeric stage ids</span></span>
+<span id="cb35-39"><a href="#cb35-39" aria-hidden="true" tabindex="-1"></a>    maxPromptCharsByStage<span class="op">?:</span> <span class="bu">Record</span><span class="op">&lt;</span>ReviewStage <span class="op">|</span> <span class="dt">string</span><span class="op">,</span> <span class="dt">number</span><span class="op">&gt;</span> <span class="co">// keys are active stage IDs: 1–7 and 9–11</span></span>
 <span id="cb35-40"><a href="#cb35-40" aria-hidden="true" tabindex="-1"></a>  }</span>
 <span id="cb35-41"><a href="#cb35-41" aria-hidden="true" tabindex="-1"></a>  should_find<span class="op">?:</span> EvalFindingExpectation[]</span>
 <span id="cb35-42"><a href="#cb35-42" aria-hidden="true" tabindex="-1"></a>  should_find_candidate<span class="op">?:</span> EvalFindingExpectation[]</span>

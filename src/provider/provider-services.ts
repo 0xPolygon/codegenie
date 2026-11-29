@@ -1011,36 +1011,6 @@ function formatThinkingLevels(model: ProviderModelInfo): string {
   return model.reasoning ? "reasoning supported" : "no reasoning";
 }
 
-async function providerConfigJson(
-  services: ProviderServices,
-  settings: ProviderSettings,
-  layers: ProviderConfigLayers
-): Promise<Record<string, unknown>> {
-  const provider = layers.effective.config.llm.provider;
-  return {
-    home: services.paths.home,
-    authPath: services.paths.authPath,
-    modelsPath: services.paths.modelsPath,
-    settingsPath: services.paths.settingsPath,
-    configTomlPath: services.paths.configTomlPath,
-    sessionsDir: services.paths.sessionsDir,
-    defaultProvider: configuredDefault(settings.defaultProvider, layers.defaults.config.llm.provider, layers.defaults.sources["llm.provider"]),
-    defaultModel: configuredDefault(settings.defaultModel, layers.defaults.config.llm.model, layers.defaults.sources["llm.model"]),
-    defaultReasoning: configuredDefault(settings.defaultReasoning, layers.defaults.config.llm.reasoning, layers.defaults.sources["llm.reasoning"]),
-    effectiveProvider: layers.effective.config.llm.provider ?? null,
-    effectiveModel: layers.effective.config.llm.model ?? null,
-    effectiveReasoning: layers.effective.config.llm.reasoning ?? "high",
-    auth: provider ? await services.modelRegistry.authStatus(provider) : null
-  };
-}
-
-function configuredDefault<T>(settingsValue: T | undefined, resolvedValue: T | undefined, source: string | undefined): T | null {
-  if (settingsValue !== undefined) {
-    return settingsValue;
-  }
-  return source === "defaults" ? null : resolvedValue ?? null;
-}
-
 function loadResolvedUserConfig(paths: CodegeniePaths, env?: NodeJS.ProcessEnv): ProviderConfigLayers {
   const base = {
     repoRoot: process.cwd(),

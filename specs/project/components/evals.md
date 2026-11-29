@@ -427,7 +427,7 @@ Validation rules (all violations are collected across all case files and reporte
 - `category` must be a valid `FindingCategory`; `severityAtLeast` a valid `Severity`.
 - `titlePattern` / `failureModePattern` must compile as ECMAScript regular expressions; compilation failures are load-time errors.
 - `verifier` and `merge` blocks do not exist in the v1 `EvalCase`; their presence is an unknown-key validation error (verifier/merge expectations are deferred — see architecture.md Future Considerations).
-- `expect.maxPromptCharsByStage` keys must parse as current numeric stage ids (`1`–`7` and `9`–`11`; Stage 8 was deleted in #114; YAML keys are strings, e.g. `"7"`); values must be positive integers. All other `expect.*` values must be positive numbers (`minFindings` may be `0`).
+- `expect.maxPromptCharsByStage` accepts the active stage IDs `1`, `2`, `3`, `4`, `5`, `6`, `7`, `9`, `10`, and `11` as YAML keys such as `"7"`. An entry for the removed Stage 8 fails validation. Values must be positive integers. All other `expect.*` values must be positive numbers (`minFindings` may be `0`).
 - `review.*` values must satisfy the same constraints the config schema applies to the corresponding `CodegenieConfig` fields.
 
 A complete case, illustrating literal key mapping:
@@ -698,7 +698,7 @@ Replay semantics: budget checks measure what actually executed in this eval run.
 
 Artifact replay re-scores a previously captured run against (possibly edited) expectations: saved final findings and candidate findings are loaded and scored, and attribution walks the saved `verification.json`, `final-selection.json`, and hint events. No stages re-run, no LLM calls are made, and no repository is required. Stage-level replay modes — `candidate-recall` re-entering Stage 9 and `merge-only` re-entering Stage 10 — are deferred to Future Considerations (see architecture.md); there is no replay-mode configuration in v1.
 
-The marker-free semantic skill suite under `evals/skill-semantics/` is separate from fake transport fixtures. TypeScript, Python, and Solidity cases pin toolchain versions, require a passing base, buildable feature, exact reproducible positive failure, passing safe control, full packet context, likely-test linkage, exact language-lens isolation, and untruncated Stage-7/8/9 projections. Real-model comparisons are pre-registered at three draws per arm with cache disabled; they are paid and run only with owner authorization. Fake findings, structural tests, and artifact replay cannot substitute for that recall/precision comparison.
+The marker-free semantic skill suite under `evals/skill-semantics/` is separate from fake transport fixtures. TypeScript, Python, and Solidity cases pin toolchain versions, require a passing base, buildable feature, exact reproducible positive failure, passing safe control, full packet context, likely-test linkage, exact language-lens isolation, and untruncated skill projections in Stages 7 and 9. Real-model comparisons are pre-registered at three draws per arm with cache disabled and run only with owner authorization. The recall and precision comparison requires real-model results.
 
 Behavior:
 

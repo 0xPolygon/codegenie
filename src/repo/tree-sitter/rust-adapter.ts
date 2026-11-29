@@ -121,7 +121,7 @@ function locatedSymbolsInContainer(
 ): LocatedSymbol[] {
   const symbols: LocatedSymbol[] = [];
   for (const attributed of attributedChildren(container)) {
-    const { node, attributes } = attributed;
+    const { node } = attributed;
     if (node.type === "trait_item") {
       const trait = declarationSymbol(file, attributed, "interface", "trait");
       if (trait !== undefined) {

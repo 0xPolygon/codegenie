@@ -166,7 +166,7 @@ Behavior:
 - `provider logout [provider]` removes stored credentials for one provider, or all providers after confirmation.
 - `provider auth-status [provider]` reports whether auth is available and where it came from, such as stored credentials, environment variables, runtime override, or model-registry configuration. It must not print secret values.
 - `provider models [provider-or-search] [--all]` lists models from Pi's registry. By default it lists authenticated/available models; `--all` lists every known model. Output should include provider, model id, context window, max output tokens when known, reasoning support, and vision/input capability when known.
-- `provider config` prints user-level effective defaults as JSON, including the codegenie home directory, auth path, models path, settings path, default provider/model, default reasoning override, and effective reasoning.
+- `provider config` displays the effective user-level provider, model, and reasoning, the stored defaults, and the home, auth, and settings paths.
 - `provider config set-provider` sets the user-level default provider after validating that the provider exists.
 - `provider config set-model` validates the model exists for the provider and stores both the default provider and default model.
 - `provider config set-reasoning` stores a user-level reasoning override; `auto` clears the stored override, letting resolution fall through to `~/.codegenie/config.toml` and then the built-in `high` default. Providers with different reasoning scales map onto codegenie's four levels.
@@ -519,6 +519,8 @@ Tool use should remain bounded by the packet coverage and tool budget. Reviewers
 
 Skill and lens prompt content should be projected and capped for the review stage. codegenie should include only the guidance relevant to candidate generation rather than pasting entire large skill files into every packet prompt.
 
+Stage 7 uses lean instructions that ask reviewers to compare old and new behavior on every hunk and report each concrete defect the change introduces or makes reachable. Tool continuations receive budget guidance based on remaining capacity.
+
 After each packet review, codegenie should validate the structured result before sending candidates to verification. It should record schema failures, out-of-hunk anchors, missing evidence, low-confidence findings, tool calls, prompt size, token usage, runtime, and task status in telemetry. Findings outside the changed hunk should not be treated as inline candidates unless they can be re-anchored to a changed line with concrete evidence.
 
 ## Follow-Up Hints
@@ -563,7 +565,7 @@ Pre-clustering in this stage is a verifier scheduling optimization, not final de
 
 Every surviving candidate should be verified by an independent LLM verifier by default. Verification may be disabled only through explicit configuration for faster local experimentation, not as the default v1 behavior.
 
-The verifier receives one candidate at a time, its originating packet context, the relevant changed hunk(s), cited evidence, and the False Positives/Safe Patterns guidance from the exact ordered skill ids recorded by the producing Stage-7/8 item. These ids are pipeline-derived from the actual producing prompt projection. Stage 9 drops unknown or language-incompatible ids and never substitutes current primary-lens membership. An authoritative empty list emits no skill sections, skill headers, or empty guidance label. The verifier also receives the read-only semantic tool suite and should use it only to prove, narrow, or reject the candidate; it must not search for new issues.
+The verifier receives one candidate at a time, its originating packet context, the relevant changed hunks, cited evidence, and the False Positives/Safe Patterns guidance from the exact ordered skill IDs recorded in the candidate's provenance. The IDs come from the Stage 7 prompt projection, including the provenance carried into promoted hints and uncertainties. Stage 9 drops unknown or language-incompatible IDs and never substitutes current primary-lens membership. An authoritative empty list emits no skill guidance. The verifier uses read-only tools to prove, narrow, or reject the candidate.
 
 The verifier may inspect surrounding code, but only to validate the candidate's specific claim. It should not expand into a new review pass or introduce unrelated findings.
 
@@ -599,6 +601,8 @@ Verification failure should be conservative:
 - The final report should disclose verification incompleteness when it affects review coverage or suppressed high-severity candidates.
 
 Verification should run with bounded concurrency and record telemetry for every candidate: pre-gate decision, verifier prompt size, requested/resolved/dropped skill ids, tool calls, token usage, runtime, verdict, revision details, rejection reason, and incomplete-verification reason.
+
+A consecutive-whitespace cutoff in streamed verifier tool arguments can trigger a replacement attempt. Two consecutive whitespace cutoffs allow one additional replacement when the existing attempt cap, deadline, and budget permit it. The rule applies to ordinary verifier calls with provider retries enabled.
 
 The output of this stage is a set of verified, rejected, revised, or incomplete findings with traceable lineage. Stage 9 does not decide the final review shape.
 
@@ -932,7 +936,7 @@ V1 configuration should support:
 - Extra Markdown skill paths.
 - Severity and confidence thresholds, including a minimum severity threshold for reported findings.
 - Maximum findings (the report cap) and soft comment cap (the inline-comment target). Neither cap suppresses verified critical or high-severity findings.
-- LLM runtime options for `@earendil-works/pi-ai`, including shared provider-call concurrency and optional user-scoped model/reasoning selections for plan, review, verify, and compose. Unspecified fields inherit the global settings. Repo `codegenie.toml` must not set provider credentials, model selection, or reasoning effort.
+- LLM runtime options for the pinned `@earendil-works/pi-ai` dependency in `package.json`, including shared provider-call concurrency and optional user-scoped model and reasoning selections for plan, review, verify, and compose. Unspecified fields inherit the global settings. Provider credentials, model selection, and reasoning effort are user-scoped.
 - Runtime and per-pass timeouts.
 - Maximum total token budget for a run.
 - Maximum model calls per run.
@@ -945,7 +949,8 @@ If no config exists, codegenie should run with sensible defaults:
 
 - Core correctness-oriented lenses enabled.
 - Independent verification enabled.
-- Dependent tracing enabled.
+- Value-set dependent tracing enabled.
+- Dynamic reasoning effort. Ordinary Stage 5, 7, and 9 calls use the configured effort. Structured repairs and location clarification use the lowest supported effort. Composition steps down one supported level by default. An explicit composition effort or `compositionReasoningStepDown = false` keeps the configured effort for ordinary composition calls. Provider restrictions still apply.
 - Style/lint lenses disabled.
 - Low-confidence findings suppressed.
 - GitHub posting disabled.
