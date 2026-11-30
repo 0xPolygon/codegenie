@@ -80,6 +80,7 @@ jobs:
 
   stage:
     needs: build
+    environment: npm-release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -11,7 +11,20 @@ Never publish or stage from a local machine.
 
 ## One-time setup (npm package owner)
 
-A repository administrator should restrict creation, update and deletion of `v*` tags to trusted release maintainers using a GitHub tag ruleset. Keep the ruleset in force: the workflow is loaded from the tagged commit, so tag restrictions also protect against a tag that points to a commit without the signature check. Release-signing SSH public keys are maintained in `.github/release-allowed-signers` through the normal reviewed PR process.
+Before enabling the npm trusted publisher, a repository administrator **must**:
+
+1. Create the `npm-release` GitHub environment. Configure the owner as a
+   required reviewer, and restrict deployments to `v*` tags. Verify these
+   protections are enforced and remain in force.
+2. Add an enforced `v*` tag ruleset that restricts creation, updates and
+   deletion to trusted release maintainers. Verify it is active.
+
+The npm trusted publisher must be bound to the protected `npm-release`
+environment. These repository settings are the trust anchor. The workflow and
+its SSH allowed-signers file come from the tagged commit, so signature
+verification is defense in depth: by itself it cannot prevent a tag targeting
+an older or modified workflow. Maintain `.github/release-allowed-signers`
+through the normal reviewed PR process.
 
 Someone with owner/maintainer access to `@0xsequence/codegenie` on npmjs.com
 must connect the package to this repository as a **stage-only** trusted
@@ -22,7 +35,7 @@ publisher:
    - Organization or user: `0xPolygon`
    - Repository: `codegenie`
    - Workflow filename: `release.yml`
-   - Environment: leave empty (the workflow does not use one)
+   - Environment: `npm-release`
 3. Register it **stage-only** (`--allow-stage-publish`, no
    `--allow-publish`), so CI can stage but never publish directly.
 4. Set the package's publishing access to *Require two-factor
