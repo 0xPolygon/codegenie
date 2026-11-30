@@ -148,6 +148,7 @@ describe("forced submits over Amazon Bedrock (#47)", () => {
 // OpenAI-family Responses APIs get the forced choice injected by
 // withToolChoicePayload after Pi's own onPayload hooks, so the request body is
 // captured at a blocked fetch instead (Codex compresses it with zstd).
+// Pin SSE so Codex cannot open a WebSocket outside the mocked fetch.
 describe("forced submits on Responses APIs carry the native tool_choice", () => {
   it.each([
     { provider: "openai", model: "gpt-6-luna" },
@@ -175,7 +176,7 @@ describe("forced submits on Responses APIs carry the native tool_choice", () => 
       await adapter.complete(ref!, {
         messages: [{ role: "user", content: "synthetic", timestamp: 0 }],
         tools: [{ name: "submit_review", description: "Submit", parameters: { type: "object", properties: {} } }]
-      }, { submitToolName: "submit_review", reasoning: "high", maxRetries: 0, toolChoice: { type: "tool", name: "submit_review" } }).catch(() => undefined);
+      }, { submitToolName: "submit_review", reasoning: "high", transport: "sse", maxRetries: 0, toolChoice: { type: "tool", name: "submit_review" } }).catch(() => undefined);
       const bytes = body instanceof Uint8Array ? (body[0] === 0x28 && body[1] === 0xb5 ? zstdDecompressSync(body) : body) : undefined;
       const text = typeof body === "string" ? body : bytes !== undefined ? new TextDecoder().decode(bytes) : undefined;
       expect(text).toBeDefined();
