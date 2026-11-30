@@ -2,7 +2,7 @@
 
 `@0xsequence/codegenie` releases are CI-staged: pushing a version tag makes
 [`.github/workflows/release.yml`](.github/workflows/release.yml) verify the
-tag, typecheck, build, and **stage** the tarball on npm via
+tag, typecheck, build from a clean `dist/`, and **stage** the tarball on npm via
 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers) (OIDC).
 There is no `NPM_TOKEN` secret to manage, and provenance attestations are
 generated automatically. The trusted publisher is **stage-only** — a package
@@ -36,11 +36,11 @@ new package name.
 ## Cutting a release
 
 1. Bump `version` in `package.json` on `master` (via the normal PR flow).
-2. Tag the release commit and push the tag:
+2. Create a signed tag for the release commit and push the tag:
 
    ```bash
    git checkout master && git pull
-   git tag v$(node -p "require('./package.json').version")
+   git tag -s v$(node -p "require('./package.json').version")
    git push origin v$(node -p "require('./package.json').version")
    ```
 
