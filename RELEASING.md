@@ -2,7 +2,7 @@
 
 `@0xsequence/codegenie` releases are CI-staged: pushing a version tag makes
 [`.github/workflows/release.yml`](.github/workflows/release.yml) verify the
-tag, typecheck, build from a clean `dist/`, and **stage** the tarball on npm via
+tag against the committed SSH allowed-signers file, typecheck, build from a clean `dist/`, and **stage** the tarball on npm via
 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers) (OIDC).
 There is no `NPM_TOKEN` secret to manage, and provenance attestations are
 generated automatically. The trusted publisher is **stage-only** — a package
@@ -10,6 +10,8 @@ maintainer must approve the staged release with 2FA before it goes live.
 Never publish or stage from a local machine.
 
 ## One-time setup (npm package owner)
+
+A repository administrator should restrict creation, update and deletion of `v*` tags to trusted release maintainers using a GitHub tag ruleset. Keep the ruleset in force: the workflow is loaded from the tagged commit, so tag restrictions also protect against a tag that points to a commit without the signature check. Release-signing SSH public keys are maintained in `.github/release-allowed-signers` through the normal reviewed PR process.
 
 Someone with owner/maintainer access to `@0xsequence/codegenie` on npmjs.com
 must connect the package to this repository as a **stage-only** trusted
@@ -44,7 +46,7 @@ new package name.
    git push origin v$(node -p "require('./package.json').version")
    ```
 
-3. The `Release` workflow verifies the tag matches `package.json`, builds,
+3. The `Release` workflow verifies the SSH signature against `.github/release-allowed-signers`, checks the tag matches `package.json`, builds,
    and stages the tarball with provenance.
 4. A maintainer inspects and approves the staged release. The `npm stage`
    commands need npm >= 11.15.0 (staged-publishing support) — the same
