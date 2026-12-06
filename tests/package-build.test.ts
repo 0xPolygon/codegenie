@@ -476,26 +476,34 @@ function assertInstalledAgentSkill(consumerDirectory: string, home: string): voi
   // provider subcommands, which have a separate parser from review.
   const cliExamples = Array.from(skill.matchAll(/(?:^|`)codegenie ([^\r\n`]+)/gmu), (match) => match[1]!);
   expect(cliExamples.length).toBeGreaterThan(0);
-  const helpOptions = (help: string) => new Set(Array.from(
-    help.matchAll(/^  (?:-\w, )?(--[a-z][a-z0-9-]*)(?=[\s,]|$)/gmu), (match) => match[1]
-  ));
+  const optionsByCommand = new Map<string, Set<string>>();
+  const helpOptions = (command: string[]) => {
+    const name = command.join(" ");
+    const cached = optionsByCommand.get(name);
+    if (cached) return cached;
+
+    const help = runCli(...command, "--help");
+    const usageCommand = /^Usage: codegenie ([a-z0-9-]+(?: [a-z0-9-]+)*)(?=\s|$)/mu.exec(help)?.[1];
+    expect(usageCommand).toBe(name);
+    const options = new Set(Array.from(
+      help.matchAll(/^  (?:-\w, )?(--[a-z][a-z0-9-]*)(?=[\s,]|$)/gmu), (match) => match[1]!
+    ));
+    optionsByCommand.set(name, options);
+    return options;
+  };
   const checkedFlags = new Set<string>();
   for (const example of cliExamples) {
     const words = example.trim().split(/\s+/u);
     const firstArgument = words.findIndex((word) => /^[-<]/u.test(word));
     const command = firstArgument === -1 ? words : words.slice(0, firstArgument);
-    const help = runCli(...command, "--help");
-    const usageCommand = /^Usage: codegenie ([a-z0-9-]+(?: [a-z0-9-]+)*)(?=\s|$)/mu.exec(help)?.[1];
-    expect(usageCommand, example).toBe(command.join(" "));
-
-    const options = helpOptions(help);
+    const options = helpOptions(command);
     for (const flag of example.match(/--[a-z][a-z0-9-]*/gu) ?? []) {
       expect(options.has(flag), `${flag} in ${example}`).toBe(true);
       checkedFlags.add(flag);
     }
   }
   // Flags mentioned only in the review guidance still need to exist in review help.
-  const reviewOptions = helpOptions(runCli("review", "--help"));
+  const reviewOptions = helpOptions(["review"]);
   for (const flag of new Set(skill.match(/--[a-z][a-z0-9-]*/gu) ?? [])) {
     expect(checkedFlags.has(flag) || reviewOptions.has(flag), flag).toBe(true);
   }
