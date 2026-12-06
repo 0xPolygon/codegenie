@@ -153,6 +153,7 @@ What the change is meant to do, in the requester's words.
   - any other level-1 heading outside a code fence: "unknown --context heading '<text>'; use '# Description' and '# Review hints'";
   - non-whitespace text before the first heading: "--context text must start with '# Description' or '# Review hints'";
   - a heading repeated: "duplicate --context heading '<name>'";
+  - input with no non-whitespace content (an empty file, or stdin that is empty or /dev/null because nothing was piped): "--context received no content". This is an error, never treated as no context. It is checked before heading parsing;
   - both sections empty after trim: "--context has no description or review hints";
   - input over 65,536 bytes: "--context input exceeds 64 KiB";
   - description over 4,000 or hints over 4,000 characters after trim: "--context <section> is N characters; the limit is 4000". No silent truncation of input.
@@ -207,6 +208,8 @@ codegenie review --uncommitted --context - --no-progress <<'EOF'
 EOF
 ```
 
+The quoted `'EOF'` delimiter stops the shell from expanding `$`, backticks or `\` in the text, so it reaches codegenie as written.
+
 Plus three notes:
 - pass context on stdin or from a file outside the worktree; a context file inside the reviewed diff is reviewed as code by every stage;
 - hints lengthen every packet prompt, so on a tight budget more packets can be skipped: check the health line;
@@ -214,8 +217,8 @@ Plus three notes:
 
 ### Steps and proving tests
 
-1. `parseReviewContext` unit tests: both sections; each alone; case-insensitive headings; `## Sub` stays content; `# x` inside backtick and tilde fences stays content; every error above with its message.
-2. `readReviewContext`: a 65,536-byte file is accepted; a 65,537-byte file and an endless pipe both fail with the size error after reading at most 65,537 bytes; `-` with `stdinIsTTY: true` fails.
+1. `parseReviewContext` unit tests: both sections; each alone; case-insensitive headings; `## Sub` stays content; `# x` inside backtick and tilde fences stays content; `""` and whitespace-only text fail with "--context received no content"; every error above with its message.
+2. `readReviewContext`: a 65,536-byte file is accepted; a 65,537-byte file and an endless pipe both fail with the size error after reading at most 65,537 bytes; `-` with `stdinIsTTY: true` fails; an empty file, `-` with empty piped stdin, and `-` with stdin from /dev/null each fail with "--context received no content".
 3. CLI: `--context file` fills `reviewContext`; `--context -` reads piped stdin.
 4. Intent: `buildIntentSignals({ description: "pure refactor, no behavior change" })` gives `refactorLike` and `explicitlyBehaviorPreserving` with source `description`. With 16 PR/commit signals plus a description, all 16 kept signals are the PR/commit ones.
 5. **Invariance (the main "doesn't hurt" gate):** with no `--context`, the Stage 5, 7, 9 and 10 prompts built by the fake-provider pipeline test are byte-identical to master. Capture them as a fixture before the change, including one case with no intent signals at all (local `--uncommitted`, no commits) so the Stage 10 no-signal text is covered.
