@@ -39,6 +39,9 @@ export async function captureLocalReview(
     throw new CodegenieError("invalid_args", "set TMPDIR (TEMP on Windows) to a directory outside the repository and the review runs directory");
   }
   if (head.length === 0) {
+    if (target.baseRef !== undefined) {
+      throw new CodegenieError("invalid_args", "--base needs a HEAD commit; this branch has no commits");
+    }
     const symbolic = await runGit(repoRoot, ["symbolic-ref", "--quiet", "HEAD"], { allowedExitCodes: [0, 1] });
     if (symbolic.length === 0) {
       throw new CodegenieError("git_ref_missing", "HEAD could not be resolved");
@@ -76,22 +79,34 @@ export async function captureLocalReview(
     if (target.mode === "uncommitted") {
       const untracked = await scratchGit(["ls-files", "--others", "--exclude-standard", "-z"]);
       untrackedFiles = untracked.split("\0").filter(Boolean).length;
-      await scratchGit(["add", "--update", "--"]);
+      await scratchGit(target.includeUntracked ? ["add", "--all", "--", "."] : ["add", "--update", "--"]);
     }
     const headTree = await scratchGit(["write-tree"]);
-    const baseTree = head.length > 0
-      ? await runGit(repoRoot, ["rev-parse", "--verify", `${head}^{tree}`], { gitEnv })
-      : await runGit(repoRoot, ["hash-object", "-w", "-t", "tree", "--stdin"], { gitEnv, input: "" });
     const git = createGitClient(repoRoot, { gitEnv });
+    let mergeBase: string | undefined;
+    if (target.baseRef !== undefined) {
+      const baseSha = await git.revParse(target.baseRef);
+      try {
+        mergeBase = await git.mergeBase(baseSha, head);
+      } catch (error) {
+        throw new CodegenieError("git_ref_missing", `no merge base between ${target.baseRef} and HEAD; fetch more history or pass a different --base`, { cause: error });
+      }
+    }
+    const commits = mergeBase ? await git.log(`${mergeBase}..${head}`) : [];
+    const baseTree = head.length > 0
+      ? await runGit(repoRoot, ["rev-parse", "--verify", `${mergeBase ?? head}^{tree}`], { gitEnv })
+      : await runGit(repoRoot, ["hash-object", "-w", "-t", "tree", "--stdin"], { gitEnv, input: "" });
     const rawDiff = await git.diff(baseTree, headTree);
 
     return {
       resolved: {
         mode: target.mode, repoRoot, baseRef: baseTree, headRef: headTree,
-        baseRefName: head.length > 0 ? "HEAD" : "empty tree (unborn HEAD)",
-        headRefName: target.mode === "staged" ? "index" : "tracked worktree",
+        baseRefName: mergeBase ? `${target.baseRef} (merge-base ${mergeBase.slice(0, 7)})` : head.length > 0 ? "HEAD" : "empty tree (unborn HEAD)",
+        headRefName: target.mode === "staged" ? "index" : target.includeUntracked ? "worktree" : "tracked worktree",
+        ...(mergeBase ? { mergeBase } : {}),
         ...(untrackedFiles !== undefined && untrackedFiles > 0 ? { untrackedFiles } : {}),
-        commits: [], rawDiff
+        ...(target.mode === "uncommitted" && target.includeUntracked && untrackedFiles ? { untrackedIncluded: true as const } : {}),
+        commits, rawDiff
       },
       git
     };

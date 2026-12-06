@@ -44,6 +44,7 @@ type CommanderReviewOptions = {
   head?: string;
   staged?: boolean;
   uncommitted?: boolean;
+  includeUntracked?: boolean;
   base?: string;
   budgetBoost?: string;
   maxTime?: string;
@@ -89,7 +90,8 @@ export function parseReviewCommand(
     .option("--head <ref>", "head ref or commit to review with --base")
     .option("--staged", "review HEAD against the Git index")
     .option("--uncommitted", "review HEAD against the tracked working tree")
-    .option("--base <ref>", "base ref or revision (e.g. HEAD~1) for branch/head/default review")
+    .option("--include-untracked", "with --uncommitted, also review untracked files that are not ignored")
+    .option("--base <ref>", "base ref or revision (e.g. HEAD~1) for branch/head/default or local review")
     .option("--budget-boost <factor>", "scale per-packet tool/result/call budgets by this factor (e.g. 2 doubles them)")
     .option("--max-time <minutes>", "override review.maxTime in minutes for this run (default 30)")
     .option("--lens <lens>", "review lens to enable for this run", collect, [])
@@ -244,12 +246,17 @@ function resolveTarget(options: CommanderReviewOptions, commits: string[]): Revi
     throw new CodegenieError("invalid_args", "--post-github-comments requires --pr");
   }
 
-  if (options.base !== undefined && (hasPr || options.staged || options.uncommitted || (hasCommits && !isSingleRef(commits)))) {
+  if (options.includeUntracked && !options.uncommitted) {
+    throw new CodegenieError("invalid_args", "--include-untracked requires --uncommitted");
+  }
+
+  if (options.base !== undefined && (hasPr || (hasCommits && !isSingleRef(commits)))) {
     throw new CodegenieError("invalid_args", "--base is only valid for branch, head, or default review");
   }
 
   if (options.staged || options.uncommitted) {
-    return { mode: options.staged ? "staged" : "uncommitted" };
+    const base = options.base !== undefined ? { baseRef: requireNonEmpty(options.base, "--base") } : {};
+    return options.staged ? { mode: "staged", ...base } : { mode: "uncommitted", ...base, ...(options.includeUntracked ? { includeUntracked: true } : {}) };
   }
 
   if (hasPr) {

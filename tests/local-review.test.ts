@@ -19,6 +19,87 @@ const fakeEnv = { CODEGENIE_PROVIDER: "fake", CODEGENIE_MODEL: "fake-model", COD
 const realCreateGitClient = gitClient.createGitClient;
 
 describe("local review snapshots", () => {
+  it("captures a net diff from the merge base and retains commit intent", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "reverted.ts", "original\n");
+    const base = commitAll(repo, "base");
+    git(repo, ["checkout", "-b", "feature"]);
+    writeRepoFile(repo, "one.ts", "first commit\n");
+    const c2 = commitAll(repo, "first");
+    writeRepoFile(repo, "reverted.ts", "committed change\n");
+    writeRepoFile(repo, "two.ts", "second commit\n");
+    const c3 = commitAll(repo, "second");
+    git(repo, ["update-ref", "refs/remotes/origin/main", base]);
+    writeRepoFile(repo, "reverted.ts", "original\n");
+    writeRepoFile(repo, "one.ts", "first commit\nworktree edit\n");
+    const status = git(repo, ["status", "--porcelain=v1"]);
+    const index = git(repo, ["rev-parse", "--git-path", "index"]).trim();
+    const bytes = readFileSync(path.resolve(repo, index));
+    const local = await snapshot(repo, "uncommitted");
+    try {
+      for (const ref of ["main", base, "origin/main"]) {
+        const captured = await snapshot(repo, { mode: "uncommitted", baseRef: ref });
+        try {
+          expect(captured.resolved).toMatchObject({ mergeBase: base, baseRefName: `${ref} (merge-base ${base.slice(0, 7)})` });
+          expect(captured.resolved.commits.map(commit => commit.sha)).toEqual([c3, c2]);
+          expect(captured.resolved.rawDiff).toContain("+worktree edit");
+          expect(captured.resolved.rawDiff).toContain("+second commit");
+          expect(captured.resolved.rawDiff).not.toContain("reverted.ts");
+          expect(reviewCacheFingerprint(defaultConfig, captured.resolved, "registry")).not.toBe(reviewCacheFingerprint(defaultConfig, local.resolved, "registry"));
+        } finally { await captured.close(); }
+      }
+      const staged = await snapshot(repo, { mode: "staged", baseRef: "main" });
+      try { expect(staged.resolved.rawDiff).toContain("+committed change"); } finally { await staged.close(); }
+      expect(git(repo, ["status", "--porcelain=v1"])).toBe(status);
+      expect(readFileSync(path.resolve(repo, index))).toEqual(bytes);
+    } finally { await local.close(); }
+  });
+
+  it("includes non-ignored unusual filenames without changing the real index", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, ".gitignore", "ignored.txt\n");
+    writeRepoFile(repo, "reversed.txt", "original\n");
+    commitAll(repo, "base");
+    writeRepoFile(repo, "reversed.txt", "staged\n");
+    git(repo, ["add", "--", "reversed.txt"]);
+    writeRepoFile(repo, "reversed.txt", "original\n");
+    for (const name of ["space name.txt", "-leading.txt", "new\nline.txt", "é.txt"]) writeRepoFile(repo, name, `contents ${name}\n`);
+    writeRepoFile(repo, "ignored.txt", "ignored\n");
+    const status = git(repo, ["status", "--porcelain=v1"]);
+    const index = path.join(repo, ".git", "index");
+    const bytes = readFileSync(index);
+    const captured = await snapshot(repo, { mode: "uncommitted", includeUntracked: true });
+    try {
+      expect(captured.resolved).toMatchObject({ untrackedFiles: 4, untrackedIncluded: true, headRefName: "worktree" });
+      const source = await SourceResolver.create(captured.resolved, captured.git);
+      expect(await captured.git.lsTree(captured.resolved.headRef!)).toEqual(expect.arrayContaining(["space name.txt", "-leading.txt", "new\nline.txt", "é.txt"]));
+      expect(captured.resolved.rawDiff).toContain("-leading.txt");
+      await expect(source.readFile("-leading.txt")).rejects.toMatchObject({ code: "invalid_args", message: "path must not start with '-'" });
+      for (const name of ["space name.txt", "new\nline.txt", "é.txt"]) expect((await source.readFile(name))?.content).toBe(`contents ${name}\n`);
+      expect(await source.readFile("ignored.txt")).toBeUndefined();
+      expect(captured.resolved.rawDiff).not.toContain("reversed.txt");
+      expect(git(repo, ["status", "--porcelain=v1"])).toBe(status);
+      expect(readFileSync(index)).toEqual(bytes);
+    } finally { await captured.close(); }
+    const parsed = parseReviewCommand(["review", "--uncommitted", "--include-untracked"], { repoRoot: repo, env: fakeEnv });
+    const output = vi.fn();
+    await expect(executeReviewCommand(parsed, { writeOutput: output })).rejects.toMatchObject({ code: "invalid_args", message: "path must not start with '-'" });
+    unlinkSync(path.join(repo, "-leading.txt"));
+    await executeReviewCommand(parsed, { writeOutput: output });
+    expect(output).toHaveBeenCalledWith(expect.stringContaining("Included 3 untracked files."));
+  });
+
+  it("rejects an unborn HEAD and unrelated history with a base", async () => {
+    const repo = initRepo();
+    await expect(snapshot(repo, { mode: "staged", baseRef: "main" })).rejects.toMatchObject({ code: "invalid_args", message: "--base needs a HEAD commit; this branch has no commits" });
+    writeRepoFile(repo, "a", "a\n");
+    commitAll(repo, "first");
+    git(repo, ["checkout", "--orphan", "other"]);
+    git(repo, ["rm", "-rf", "."]);
+    writeRepoFile(repo, "b", "b\n");
+    commitAll(repo, "unrelated");
+    await expect(snapshot(repo, { mode: "uncommitted", baseRef: "main" })).rejects.toMatchObject({ code: "git_ref_missing", message: "no merge base between main and HEAD; fetch more history or pass a different --base" });
+  });
   it("accepts each local flag as an exclusive target and rejects posting", () => {
     const repoRoot = initRepo();
     const parse = (args: string[]) => parseReviewCommand(["review", ...args], { repoRoot, env: fakeEnv });
@@ -28,10 +109,14 @@ describe("local review snapshots", () => {
       for (const conflict of [["HEAD"], ["main...HEAD"], ["--pr", "1"], ["--branch", "main"], ["--head", "HEAD"]]) {
         expect(() => parse([flag, ...conflict])).toThrow("mutually exclusive");
       }
-      expect(() => parse([flag, "--base", "main"])).toThrow("--base is only valid");
+      expect(parse([flag, "--base", "main"]).target).toEqual({ mode: flag.slice(2), baseRef: "main" });
       expect(() => parse([flag, "--post-github-comments"])).toThrow("--post-github-comments requires --pr");
     }
     expect(() => parse(["--staged", "--uncommitted"])).toThrow("mutually exclusive");
+    expect(parse(["--uncommitted", "--include-untracked"]).target).toEqual({ mode: "uncommitted", includeUntracked: true });
+    expect(() => parse(["--include-untracked"])).toThrow("--include-untracked requires --uncommitted");
+    expect(() => parse(["--staged", "--include-untracked"])).toThrow("--include-untracked requires --uncommitted");
+    expect(() => parse(["--pr", "1", "--base", "main"])).toThrow("--base is only valid");
   });
 
   it("freezes both HEAD-to-index and HEAD-to-worktree deltas and keeps new objects out of the real store", async () => {
@@ -136,6 +221,52 @@ describe("local review snapshots", () => {
     }
   });
 
+  it("captures a combined target in a linked worktree with a split index without changing either index", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "base.txt", "base\n");
+    commitAll(repo, "base");
+    const linked = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-linked-")), "worktree");
+    git(repo, ["worktree", "add", "-b", "feature", linked, "main"]);
+    writeRepoFile(linked, "commit.txt", "branch commit\n");
+    commitAll(linked, "branch");
+    writeRepoFile(linked, "staged.txt", "staged edit\n");
+    git(linked, ["add", "--", "staged.txt"]);
+    writeRepoFile(linked, "base.txt", "unstaged edit\n");
+    writeRepoFile(linked, "untracked.txt", "untracked edit\n");
+    git(linked, ["update-index", "--split-index"]);
+    const status = git(linked, ["status", "--porcelain=v1"]);
+    const index = git(linked, ["rev-parse", "--path-format=absolute", "--git-path", "index"]).trim();
+    const mainIndex = git(repo, ["rev-parse", "--path-format=absolute", "--git-path", "index"]).trim();
+    const original = readFileSync(index);
+    const mainOriginal = readFileSync(mainIndex);
+    const captured = await snapshot(linked, { mode: "uncommitted", baseRef: "main", includeUntracked: true });
+    try {
+      for (const text of ["branch commit", "staged edit", "unstaged edit", "untracked edit"]) expect(captured.resolved.rawDiff).toContain(`+${text}`);
+      expect(git(linked, ["status", "--porcelain=v1"])).toBe(status);
+      expect(readFileSync(index)).toEqual(original);
+      expect(readFileSync(mainIndex)).toEqual(mainOriginal);
+    } finally { await captured.close(); }
+  });
+
+  it("runs a combined target through the fake pipeline with tree-only head reads", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "base\n");
+    commitAll(repo, "base");
+    git(repo, ["checkout", "-b", "feature"]);
+    writeRepoFile(repo, "app.ts", "committed\n");
+    commitAll(repo, "feature");
+    writeRepoFile(repo, "app.ts", "export const value = 'CODEGENIE_FAKE_FINDING WORKTREE';\n");
+    const commitReader = vi.fn(() => { throw new Error("unexpected commit-only head operation"); });
+    vi.spyOn(gitClient, "createGitClient").mockImplementation((root, opts) => {
+      const bound = realCreateGitClient(root, opts);
+      return Object.assign(bound, { commitExists: commitReader, firstParent: commitReader, parentShas: commitReader });
+    });
+    const parsed = parseReviewCommand(["review", "--uncommitted", "--base", "main"], { repoRoot: repo, env: fakeEnv });
+    const result = await executeReviewCommand(parsed, { writeOutput: vi.fn() });
+    expect(result.review.findings).toContainEqual(expect.objectContaining({ path: "app.ts" }));
+    expect(commitReader).not.toHaveBeenCalled();
+  });
+
   it("uses an empty tree on an unborn branch and permits a zero-work capture without an index", async () => {
     const repo = initRepo();
     const empty = await snapshot(repo, "staged");
@@ -228,7 +359,7 @@ describe("local review snapshots", () => {
     expect(report).not.toContain("https://github.com/");
     expect(report).not.toContain(path.dirname(objects[0]!));
     expect(report.includes("Omitted 1 untracked file.")).toBe(mode === "uncommitted");
-    expect(report.includes("`git add -N <path>`")).toBe(mode === "uncommitted");
+    expect(report.includes("`--include-untracked`")).toBe(mode === "uncommitted");
     expect(stderr.mock.calls.flat().join("").includes("Omitted 1 untracked file.")).toBe(mode === "uncommitted");
   });
 
@@ -243,7 +374,7 @@ describe("local review snapshots", () => {
     const result = await executeReviewCommand(parsed, { writeOutput });
     expect(result.review).toMatchObject({ summary: "Nothing to review.", coverage: { totalHunks: 0 } });
     expect(writeOutput).toHaveBeenCalledWith(expect.stringContaining("Omitted 1 untracked file."));
-    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("git add -N <path>"));
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("--include-untracked"));
   });
 
   it("names TMPDIR when the temporary directory sits inside the repository", async () => {
@@ -337,11 +468,11 @@ function fixture(): string {
   return repo;
 }
 
-async function snapshot(repoRoot: string, mode: LocalReviewTarget["mode"]) {
+async function snapshot(repoRoot: string, target: LocalReviewTarget | LocalReviewTarget["mode"]) {
   const cleanups: Array<() => Promise<void>> = [];
   const close = async () => { await Promise.all(cleanups.map(cleanup => cleanup())); };
   try {
-    const captured = await captureLocalReview({ mode }, {
+    const captured = await captureLocalReview(typeof target === "string" ? { mode: target } : target, {
       repoRoot, runsRoot: path.join(repoRoot, ".codegenie", "runs"),
       onCleanup: (cleanup) => { cleanups.push(cleanup); }
     });
