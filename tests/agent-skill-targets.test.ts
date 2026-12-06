@@ -100,7 +100,7 @@ describe("agent skill review targets", () => {
     const flags = await resolveRecipe("codegenie review --base <base> --head <head> --no-progress", {
       base: "base-tag", head: last
     });
-    const shorthand = await resolveRecipe("codegenie review <base>...<head>", { base: "main", head: "feature" });
+    const shorthand = await resolveRecipe("codegenie review <base>...<head> --no-progress", { base: "main", head: "feature" });
     const branchOnly = await resolveRecipe("codegenie review --base <base> --head HEAD --no-progress", { base });
     for (const resolved of [flags, shorthand, branchOnly]) {
       expect(resolved).toMatchObject({ mode: "head", baseRef: base, mergeBase: base, headSha: last });
