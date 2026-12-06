@@ -476,6 +476,9 @@ function assertInstalledAgentSkill(consumerDirectory: string, home: string): voi
   // provider subcommands, which have a separate parser from review.
   const cliExamples = Array.from(skill.matchAll(/(?:^|`)codegenie ([^\r\n`]+)/gmu), (match) => match[1]!);
   expect(cliExamples.length).toBeGreaterThan(0);
+  const helpOptions = (help: string) => new Set(Array.from(
+    help.matchAll(/^  (?:-\w, )?(--[a-z][a-z0-9-]*)(?=[\s,]|$)/gmu), (match) => match[1]
+  ));
   const checkedFlags = new Set<string>();
   for (const example of cliExamples) {
     const words = example.trim().split(/\s+/u);
@@ -485,11 +488,15 @@ function assertInstalledAgentSkill(consumerDirectory: string, home: string): voi
     const usageCommand = /^Usage: codegenie ([a-z0-9-]+(?: [a-z0-9-]+)*)(?=\s|$)/mu.exec(help)?.[1];
     expect(usageCommand, example).toBe(command.join(" "));
 
-    const options = new Set(Array.from(help.matchAll(/^  (?:-\w, )?(--[a-z][a-z0-9-]*)(?=[\s,]|$)/gmu), (match) => match[1]));
+    const options = helpOptions(help);
     for (const flag of example.match(/--[a-z][a-z0-9-]*/gu) ?? []) {
       expect(options.has(flag), `${flag} in ${example}`).toBe(true);
       checkedFlags.add(flag);
     }
   }
-  expect(checkedFlags).toEqual(new Set(skill.match(/--[a-z][a-z0-9-]*/gu) ?? []));
+  // Flags mentioned only in the review guidance still need to exist in review help.
+  const reviewOptions = helpOptions(runCli("review", "--help"));
+  for (const flag of new Set(skill.match(/--[a-z][a-z0-9-]*/gu) ?? [])) {
+    expect(checkedFlags.has(flag) || reviewOptions.has(flag), flag).toBe(true);
+  }
 }
