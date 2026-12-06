@@ -162,13 +162,13 @@ describe("agent skill review targets", () => {
     expect(options.progress).toBe(false);
   });
 
-  it.each(reviewRecipes)("parses %s", (recipe) => {
-    const parse = () => parseRecipe(recipe);
+  it.each(reviewRecipes)("parses %s without interactive progress", (recipe) => {
     if (recipe === "codegenie review --help") {
+      const parse = () => parseRecipe(recipe);
       expect(parse).toThrow(CliDisplayExit);
       expect(parse).toThrow(expect.objectContaining({ exitCode: 0 }));
     } else {
-      expect(parse).not.toThrow();
+      expect(parseRecipe(recipe).options.progress).toBe(false);
     }
   });
 });

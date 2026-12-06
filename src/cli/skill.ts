@@ -8,7 +8,7 @@ description: Use when asked to review code changes (a branch, commits, a commit 
 ## Scope and conduct
 
 - Use the requested repository and revisions. Hosted model calls cost money. Check which provider and model to use before starting a paid run when the user or project has not established a choice.
-- Keep reviews local by default. Publish only if the user asks, using \`codegenie review --pr <number> --post-github-comments\`.
+- Keep reviews local by default. Publish only if the user asks, using \`codegenie review --pr <number> --post-github-comments --no-progress\`.
 - \`codegenie review --help\` is the authority for flags; this skill gives recipes.
 
 ## Pick the target
