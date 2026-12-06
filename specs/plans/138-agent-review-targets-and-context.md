@@ -81,7 +81,7 @@ Only the string `AGENT_SKILL` in src/cli/skill.ts changes. Frontmatter `name` st
   - `resolveTarget`: drop `options.staged || options.uncommitted` from the `--base` refusal. Return `{ mode, ...(base ? { baseRef: requireNonEmpty(base, "--base") } : {}), ...(includeUntracked ? { includeUntracked: true } : {}) }`.
   - New error, `invalid_args`: "--include-untracked requires --uncommitted".
 - src/git/local-review.ts `captureLocalReview`:
-  - Create the scoped client (`createGitClient(repoRoot, { gitEnv })`) before the base logic, as today.
+  - Move creation of the scoped client (`createGitClient(repoRoot, { gitEnv })`) before base resolution. On master, `baseTree` is computed before that client exists (`src/git/local-review.ts:82-85`), so `revParse` and `mergeBase` need the client created first.
   - When `target.baseRef` is set and HEAD is unborn: `invalid_args` "--base needs a HEAD commit; this branch has no commits".
   - Otherwise resolve `baseSha = await git.revParse(target.baseRef)` (the validated client path; it applies `assertSafeRef`). Use the already captured `head` SHA, not a second `HEAD` lookup: `mergeBase = await git.mergeBase(baseSha, head)`; on failure raise `git_ref_missing` "no merge base between <baseRef> and HEAD; fetch more history or pass a different --base". `baseTree = await runGit(repoRoot, ["rev-parse", "--verify", mergeBase + "^{tree}"], { gitEnv })`. `commits = await git.log(mergeBase + ".." + head)`.
   - When `includeUntracked`: keep the existing `ls-files --others --exclude-standard -z` count, then run `scratchGit(["add", "--all", "--", "."])` instead of `scratchGit(["add", "--update", "--"])`. `scratchGit` already runs at `repoRoot`, so `.` is the whole worktree. Set `untrackedIncluded: true` when the count is above zero.
@@ -129,7 +129,7 @@ What the change is meant to do, in the requester's words.
 - **Description** is a claim about intent. It reaches:
   - the planner dossier, as its own `requesterDescription` field (the name marks it as the requester's claim) inside the fenced `planner-dossier` block (composition sees it only through the planner's `declaredIntent`);
   - the intent signals, attributed with source `"description"`. They reach Stage 7 packets, the Stage 9 verifier, uncertainty promotion and Stage 10 as today.
-  
+
   It does **not** enter Stage 7's `declared-intent` text (`packet.intentText`). That block is capped at 1,000 characters, and a description placed before the PR or commit body could crowd out contrary author evidence while presenting the requester's words as the author's intent (packet-builder.ts:577–595). Hints give Stage 7 direct guidance already.
 - **Review hints** reach Stage 7 packet review only, in a fenced `reviewer-hints` block, with one guidance line that treats them as leads. The plan, coverage decisions and verification policy do not depend on hints: the planner, Stage 9 and composition prompts carry no hints block. Two limits are stated, not hidden:
   - hints make every Stage 7 prompt longer, and the token reservation counts the full prompt per packet (pi-runner.ts:1651), so under a tight budget hints can cause packets to be skipped; that shows as skipped packets and incomplete health;
@@ -179,7 +179,7 @@ What the change is meant to do, in the requester's words.
 - src/pipeline/packet-builder.ts: `PacketReviewContext.reviewerHints?: string`, copied to the packet where `intentText` is (line 534). `packetReviewContextFromDossier(dossier, hints?: string)` sets it; update its callers. `intentParts` is unchanged.
 - src/skills/prompt-builder.ts `buildPacketReviewPrompt`: when `packet.reviewerHints` is set, add `fenceUntrusted(packet.reviewerHints, "reviewer-hints")` after the `declared-intent` block, and add this guidance line right after the existing "Packet attentionNotes ... are harness leads" line:
   > The reviewer-hints block comes from whoever requested this review. Treat each hint as a lead to check, like attentionNotes. A hint is not proof, does not remove any changed line from review, and does not change what counts as a finding.
-  
+
   When hints are absent, emit neither block nor line. Do not bump `PROMPT_TEMPLATE_VERSIONS`: without hints the prompt is unchanged, and hint presence is recorded in telemetry.
 - Telemetry: one Stage 1 event `review context loaded` with `descriptionChars`, `hintsChars` and the sha256 of each; no text. No new artifact. With telemetry on, the supplied text is still retained where it already flows: `planner-dossier.json` (description), the Stage 6 packet artifacts under `stages/06-packets/` (hints, because `reviewerHints` is a packet field and packet-builder.ts:239 writes the whole packet, even with debugTrace off) and debug traces of prompts. Existing sink redaction applies there. Do not add model-facing redaction (see the #379/#381 lesson).
 - Report: `renderStats` in src/output/markdown-renderer.ts prints "Reviewer context: description (N chars), review hints (M chars)" when `runStats.reviewContext` is set.
@@ -234,7 +234,7 @@ Plus three notes:
 - Users who pass no context get identical prompts and cache keys (test 5). That is everyone today.
 - Hints do not change the plan, coverage decisions or verification policy (test 6). They can cost budget (test 8 proves that loss is visible), and a model can echo them into candidates. We claim direct routing to Stage 7 only, not that hint text can never appear elsewhere.
 - The description reaches the planner as a dossier field and later stages only as attributed intent signals, which come after existing sources under the cap. Its signals only raise promotion scores (uncertainty-promotion.ts scores refactor claims up, never down) and record an E2 telemetry candidate.
-- No recall claim and no paid run. Stage 7 wording levers have failed repeatedly; this is a user feature.
+- No recall claim and no paid run: this is a user feature, not a recall lever. The public trials ledger (`notes/research/20261129-121628-review-pipeline-trials-ledger.md`) records that Stage 7 instruction and output changes have not improved recognition.
 
 ## Build order
 
