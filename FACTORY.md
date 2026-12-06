@@ -22,7 +22,7 @@ Specs follow the spec skill (spec-driven development). The project spec is in `s
 
 ## Workflow
 
-1. The operator assigns tasks with acceptance criteria. Non-trivial changes get one design first, from an architect, written as a plan in `specs/plans/`; another architect or developer may challenge it. @pm records owner, criteria, branch or commit, verdict and next step on the issue.
+1. The operator assigns tasks with acceptance criteria. Non-trivial changes get one design first, from an architect, written as a plan in `specs/plans/`; another architect or developer may challenge it. The pm records owner, criteria, branch or commit, verdict and next step on the issue.
 2. Developers agree on shared interfaces before parallel work, implement, run `pnpm check` and `pnpm test`, then ask @reviewer for a review with the task, criteria and exact commit. They fix findings until approved. After three rounds on one task, the operator decides how to go on.
 3. The operator reviews the result and integrates it through a pull request (see Pull requests). Once the pull request is ready, the operator squash-merges it.
 4. Each developer works in its own worktree, one ticket per branch. Parallel tickets are fine when their files do not collide; the operator sequences the ones that do.
