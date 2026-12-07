@@ -9,7 +9,7 @@ import { composerSubmissionSchema } from "../src/pipeline/composer.js";
 import { validateCompositionSubmission } from "../src/pipeline/composition-content.js";
 import { createCompositionAttributionRepair, normalizeCompositionReferences } from "../src/pipeline/composition-repair.js";
 import { execFileSync } from "node:child_process";
-import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8933,6 +8933,100 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         })
       ])
     );
+  });
+
+  it.each([":(exclude)**", "..cache"])("refuses to evict tracked entries under %s", async (name) => {
+    const repoRoot = tempGitRepo();
+    const cacheDir = path.join(repoRoot, name);
+    const file = modelCallCacheEntryPath(cacheDir, "a".repeat(64));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "tracked entry\n");
+    execFileSync("git", ["add", "--", `:(literal)${path.relative(repoRoot, file)}`], { cwd: repoRoot });
+    const staleTime = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    utimesSync(file, staleTime, staleTime);
+    await expect(createModelCallCache({ dir: cacheDir, repoRoot, runFingerprint: "tracked", logger: fakeLogger(), telemetry: fakeTelemetry().recorder }))
+      .rejects.toMatchObject({ code: "config_error", message: expect.stringContaining("git-tracked") });
+    expect(readFileSync(file, "utf8")).toBe("tracked entry\n");
+  });
+
+  it("keeps stale entries when Git cannot check the cache directory", async () => {
+    const repoRoot = tempDir();
+    const cacheDir = path.join(repoRoot, "cache");
+    const file = modelCallCacheEntryPath(cacheDir, "b".repeat(64));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "preserve\n");
+    const staleTime = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    utimesSync(file, staleTime, staleTime);
+    await expect(createModelCallCache({ dir: cacheDir, repoRoot, runFingerprint: "git-failure", logger: fakeLogger(), telemetry: fakeTelemetry().recorder }))
+      .rejects.toMatchObject({ code: "config_error", message: expect.stringContaining("failed to inspect") });
+    expect(readFileSync(file, "utf8")).toBe("preserve\n");
+  });
+
+  it("refuses a cache symlink to a tracked directory", async () => {
+    const repoRoot = tempGitRepo();
+    const actual = path.join(repoRoot, "tracked-cache");
+    const file = modelCallCacheEntryPath(actual, "c".repeat(64));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "tracked\n");
+    execFileSync("git", ["add", "--", path.relative(repoRoot, file)], { cwd: repoRoot });
+    const staleTime = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    utimesSync(file, staleTime, staleTime);
+    const alias = path.join(repoRoot, "cache-link");
+    symlinkSync(actual, alias, "dir");
+    await expect(createModelCallCache({ dir: alias, repoRoot, runFingerprint: "symlink", logger: fakeLogger(), telemetry: fakeTelemetry().recorder }))
+      .rejects.toMatchObject({ code: "config_error", message: expect.stringContaining("git-tracked") });
+    expect(readFileSync(file, "utf8")).toBe("tracked\n");
+  });
+
+  it("does not follow symlinked cache entries or shards during eviction", async () => {
+    const repoRoot = tempGitRepo();
+    const cacheDir = path.join(repoRoot, "cache");
+    const outside = tempDir();
+    const target = path.join(outside, "target.json");
+    writeFileSync(target, "preserve\n");
+    const staleTime = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    utimesSync(target, staleTime, staleTime);
+    const file = modelCallCacheEntryPath(cacheDir, "d".repeat(64));
+    mkdirSync(path.dirname(file), { recursive: true });
+    symlinkSync(target, file);
+    const externalShard = path.join(outside, "shard");
+    mkdirSync(externalShard);
+    const shardFile = path.join(externalShard, `${"e".repeat(64)}.json`);
+    writeFileSync(shardFile, "preserve shard\n");
+    utimesSync(shardFile, staleTime, staleTime);
+    symlinkSync(externalShard, path.join(cacheDir, `v${MODEL_CALL_CACHE_SCHEMA_VERSION}`, "eee"), "dir");
+    await createModelCallCache({ dir: cacheDir, repoRoot, runFingerprint: "symlink-entry", logger: fakeLogger(), telemetry: fakeTelemetry().recorder });
+    expect(readFileSync(target, "utf8")).toBe("preserve\n");
+    expect(readFileSync(shardFile, "utf8")).toBe("preserve shard\n");
+    expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+  });
+
+  it("fails closed when a cache symlink target cannot be resolved", async () => {
+    const repoRoot = tempGitRepo();
+    const alias = path.join(repoRoot, "missing-link");
+    symlinkSync(path.join(repoRoot, "missing"), alias, "dir");
+    await expect(createModelCallCache({ dir: alias, repoRoot, runFingerprint: "missing", logger: fakeLogger(), telemetry: fakeTelemetry().recorder }))
+      .rejects.toMatchObject({ code: "config_error", message: expect.stringContaining("failed to resolve") });
+    expect(fs.lstatSync(alias).isSymbolicLink()).toBe(true);
+  });
+
+  it("refuses a cache inside a nested Git repository before eviction", async () => {
+    const repoRoot = tempGitRepo();
+    const nested = path.join(repoRoot, "nested");
+    mkdirSync(nested);
+    execFileSync("git", ["init", "-q"], { cwd: nested });
+    const cacheDir = path.join(nested, "cache");
+    const file = modelCallCacheEntryPath(cacheDir, "f".repeat(64));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "nested tracked\n");
+    execFileSync("git", ["add", "--", path.relative(nested, file)], { cwd: nested });
+    const staleTime = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    utimesSync(file, staleTime, staleTime);
+    const telemetry = fakeTelemetry();
+    await expect(createModelCallCache({ dir: cacheDir, repoRoot, runFingerprint: "nested", logger: fakeLogger(), telemetry: telemetry.recorder }))
+      .rejects.toMatchObject({ code: "config_error", message: expect.stringContaining("nested git repository") });
+    expect(readFileSync(file, "utf8")).toBe("nested tracked\n");
+    expect(telemetry.events).toEqual(expect.arrayContaining([expect.objectContaining({ message: "model-call cache refused inside nested git repository" })]));
   });
 
   it("evicts only files in the versioned model-call cache layout", async () => {
