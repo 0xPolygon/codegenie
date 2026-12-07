@@ -137,6 +137,12 @@ describe("OpenAI Responses tool and effort framing", () => {
       const chunks = [
         { ...common, choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "Inspect the caller.",
           reasoning_details: [{ type: "reasoning.encrypted", id: "rs-fixture", data: "encrypted-fixture" }] }, finish_reason: null }] },
+        { ...common, choices: [{ index: 0, delta: { reasoning_details: [
+          { type: "reasoning.text", index: 0, text: "First thought." },
+          { type: "reasoning.text", index: 0, signature: "signature-0" },
+          { type: "reasoning.text", index: 1, text: "Second thought." },
+          { type: "reasoning.text", index: 1, signature: "signature-1" }
+        ] }, finish_reason: null }] },
         { ...common, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call-1", type: "function",
           function: { name: "read_range", arguments: '{"path":"src/file.ts"}' } }] }, finish_reason: "tool_calls" }],
           usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }
@@ -158,7 +164,11 @@ describe("OpenAI Responses tool and effort framing", () => {
       expect(bodies).toHaveLength(2);
       const messages = bodies[1]!.messages as Array<Record<string, unknown>>;
       expect(messages.find(message => message.role === "assistant")).toMatchObject({
-        reasoning_details: [{ type: "reasoning.encrypted", id: "rs-fixture", data: "encrypted-fixture" }],
+        reasoning_details: [
+          { type: "reasoning.encrypted", id: "rs-fixture", data: "encrypted-fixture" },
+          { type: "reasoning.text", index: 0, text: "First thought.", signature: "signature-0" },
+          { type: "reasoning.text", index: 1, text: "Second thought.", signature: "signature-1" }
+        ],
         tool_calls: [expect.objectContaining({ id: "call-1" })]
       });
       expect(messages.find(message => message.role === "tool")).toMatchObject({ tool_call_id: "call-1" });
