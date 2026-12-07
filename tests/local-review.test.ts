@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readdirSync, unlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -38,8 +38,7 @@ describe("local review snapshots", () => {
     utimesSync(index, timestamp, timestamp);
     writeRepoFile(repo, "file.txt", "first 1\nsecond 1\n");
     utimesSync(file, timestamp, timestamp);
-    const indexBytes = readFileSync(index);
-    const indexMtime = statSync(index).mtimeMs;
+    const before = readIndex(index);
     const diff = spawnSync("git", ["diff", "--", "file.txt"], { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
     expect(diff.status).toBe(0);
     expect(diff.stdout).toContain("+second 1");
@@ -47,8 +46,7 @@ describe("local review snapshots", () => {
     try {
       expect(captured.resolved.rawDiff).toContain("+first 1");
       expect(captured.resolved.rawDiff).toContain("+second 1");
-      expect(readFileSync(index)).toEqual(indexBytes);
-      expect(statSync(index).mtimeMs).toBe(indexMtime);
+      expect(readIndex(index)).toEqual(before);
     } finally { await captured.close(); }
   });
   it("captures a net diff from the merge base and retains commit intent", async () => {
@@ -481,6 +479,15 @@ describe("local review snapshots", () => {
     expect(runStructured).not.toHaveBeenCalled();
   });
 });
+
+function readIndex(index: string): { bytes: Buffer; mtime: number } {
+  const fd = openSync(index, "r");
+  try {
+    return { mtime: fstatSync(fd).mtimeMs, bytes: readFileSync(fd) };
+  } finally {
+    closeSync(fd);
+  }
+}
 
 function fixture(): string {
   const repo = initRepo();
