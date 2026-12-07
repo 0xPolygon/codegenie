@@ -37,6 +37,7 @@ import { isProviderOutageError, isRunFatalLlmError, isSchemaInvalidError } from 
 type PlannerOptions = {
   lenses?: LensDescriptor[];
   allFiles?: DiffFile[];
+  description?: string;
 };
 
 type RunPlannerOptions = {
@@ -105,11 +106,13 @@ export async function buildPlannerDossier(
   const policyInventory = opts.allFiles ?? filtered;
   const intentSignals = buildIntentSignals({
     ...(resolved.pr !== undefined ? { pr: resolved.pr } : {}),
+    ...(opts.description !== undefined ? { description: opts.description } : {}),
     commits: resolved.commits
   });
 
   const dossier: PlannerDossier = {
     runId: telemetry.runId,
+    ...(opts.description !== undefined ? { requesterDescription: truncate(opts.description, 4000) } : {}),
     mode: resolved.mode,
     depth: "normal",
     target: {
@@ -209,6 +212,7 @@ export async function buildPlannerDossier(
       files: dossier.files.length,
       hunks: dossier.totals.hunks,
       policyFilesChanged: dossier.policyFilesChanged.length,
+      ...(dossier.requesterDescription !== undefined ? { descriptionChars: dossier.requesterDescription.length } : {}),
       intentSignals: {
         refactorLike: intentSignals.refactorLike,
         behaviorChangeLike: intentSignals.behaviorChangeLike,

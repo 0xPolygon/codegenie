@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ const reviewRecipes = [...AGENT_SKILL.matchAll(/(?:^[ \t]*|`)(codegenie review\b
 describe("agent skill review targets", () => {
   let scratch: string;
   let homeOverride: string;
+  let contextFile: string;
   let mainCheckout: string;
   let featureCheckout: string;
   let base: string;
@@ -25,6 +26,10 @@ describe("agent skill review targets", () => {
     scratch = mkdtempSync(path.join(tmpdir(), "codegenie-agent-skill-"));
     homeOverride = path.join(scratch, "home");
     mkdirSync(homeOverride);
+    contextFile = path.join(scratch, "context.md");
+    const contextExample = /^codegenie review[^\r\n]* --context -[^\r\n]* <<'EOF'\n([\s\S]*?)\nEOF$/mu.exec(AGENT_SKILL)?.[1];
+    expect(contextExample).toBeDefined();
+    writeFileSync(contextFile, `${contextExample}\n`);
     mainCheckout = initRepo();
     writeRepoFile(mainCheckout, "mixed.ts", "export const a = 0;\nexport const b = 0;\n");
     base = commitAll(mainCheckout, "base");
@@ -53,9 +58,11 @@ describe("agent skill review targets", () => {
 
   function parseRecipe(recipe: string, refs: Record<string, string> = {}, repoRoot = featureCheckout) {
     expect(reviewRecipes).toContain(recipe);
-    const argv = recipe.replace(/<([^>]+)>/gu, (_, placeholder: string) =>
-      refs[placeholder] ?? (placeholder === "number" ? "1" : "HEAD")
-    ).split(/\s+/u).slice(1);
+    const argv = recipe.replace(/\s+<<'EOF'$/u, "").split(/\s+/u).slice(1).map((token) =>
+      token.replace(/<([^>]+)>/gu, (_, placeholder: string) => refs[placeholder] ?? (placeholder === "number" ? "1" : "HEAD"))
+    );
+    const contextFlag = argv.indexOf("--context");
+    if (contextFlag >= 0 && argv[contextFlag + 1] === "-") argv[contextFlag + 1] = contextFile;
     return parseReviewCommand(argv, { repoRoot, homeOverride, env: {} });
   }
 
@@ -96,13 +103,12 @@ describe("agent skill review targets", () => {
     });
   });
 
-  it("resolves exact base and head in either spelling, including the branch-only pass", async () => {
+  it("resolves exact base and head in either spelling", async () => {
     const flags = await resolveRecipe("codegenie review --base <base> --head <head> --no-progress", {
       base: "base-tag", head: last
     });
     const shorthand = await resolveRecipe("codegenie review <base>...<head> --no-progress", { base: "main", head: "feature" });
-    const branchOnly = await resolveRecipe("codegenie review --base <base> --head HEAD --no-progress", { base });
-    for (const resolved of [flags, shorthand, branchOnly]) {
+    for (const resolved of [flags, shorthand]) {
       expect(resolved).toMatchObject({ mode: "head", baseRef: base, mergeBase: base, headSha: last });
       expect(parseDiff(resolved.rawDiff).files.map((file) => file.path)).toEqual(["first.ts", "last.ts"]);
     }
@@ -162,13 +168,31 @@ describe("agent skill review targets", () => {
     expect(options.progress).toBe(false);
   });
 
+  it("resolves the combined base and untracked worktree recipes", async () => {
+    const combined = await resolveRecipe("codegenie review --base <base> --uncommitted --no-progress", { base: "main" });
+    expect(combined).toMatchObject({ mode: "uncommitted", mergeBase: base, untrackedFiles: 1 });
+    expect(combined.commits.map(({ sha }) => sha)).toEqual([last, first]);
+    expect(parseDiff(combined.rawDiff).files.map(({ path }) => path)).toEqual(["first.ts", "last.ts", "mixed.ts", "new.ts"]);
+
+    const withUntracked = await resolveRecipe("codegenie review --uncommitted --include-untracked --no-progress");
+    expect(withUntracked).toMatchObject({ mode: "uncommitted", untrackedFiles: 1, untrackedIncluded: true });
+    expect(parseDiff(withUntracked.rawDiff).files.map(({ path }) => path)).toEqual(["mixed.ts", "new.ts", "untracked.ts"]);
+  });
+
   it.each(reviewRecipes)("parses %s without interactive progress", (recipe) => {
     if (recipe === "codegenie review --help") {
       const parse = () => parseRecipe(recipe);
       expect(parse).toThrow(CliDisplayExit);
       expect(parse).toThrow(expect.objectContaining({ exitCode: 0 }));
     } else {
-      expect(parseRecipe(recipe).options.progress).toBe(false);
+      const parsed = parseRecipe(recipe);
+      expect(parsed.options.progress).toBe(false);
+      if (recipe.includes("--context -")) {
+        expect(parsed.reviewContext).toEqual({
+          description: "Moves token refresh into the client; behaviour should be unchanged.",
+          hints: "- Check the retry path when the token expires."
+        });
+      }
     }
   });
 });

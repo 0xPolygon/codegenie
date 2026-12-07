@@ -57,6 +57,7 @@ type PacketBuildOptions = {
 type PacketReviewContext = {
   prSummary: string;
   intentText?: string;
+  reviewerHints?: string;
   intentSignals?: IntentSignals;
   boundaryRetreats?: Array<{ site: string; boundaryRetreatChars: number }>;
 };
@@ -532,6 +533,7 @@ async function buildPacket(
     relatedChangedContext,
     toolBudget: scaleToolBudget(toolBudget(coverage, reviewProfile), config.review.budgetBoost),
     ...(reviewContext?.intentText !== undefined ? { intentText: reviewContext.intentText } : {}),
+    ...(reviewContext?.reviewerHints !== undefined ? { reviewerHints: reviewContext.reviewerHints } : {}),
     ...(reviewContext?.intentSignals !== undefined ? { intentSignals: reviewContext.intentSignals } : {}),
     ...(context.degradation !== undefined || truncationReason.length > 0 || contextDropReason !== undefined || contextTruncationReason !== undefined || group.degradationReason !== undefined
       ? { degraded: { reason: [context.degradation, truncationReason, contextDropReason, contextTruncationReason, group.degradationReason].filter(Boolean).join("; ") } }
@@ -574,7 +576,7 @@ export function packetDispatchRank(
   return [fileClassRank, -packetChangedLines];
 }
 
-export function packetReviewContextFromDossier(dossier: PlannerDossier): PacketReviewContext {
+export function packetReviewContextFromDossier(dossier: PlannerDossier, hints?: string): PacketReviewContext {
   const title = deterministicDeclaredIntent(dossier);
   const summary = truncatePacketText(
     packetText(`${title} (${dossier.totals.files} changed file${dossier.totals.files === 1 ? "" : "s"}, ${dossier.totals.hunks} reviewable hunk${dossier.totals.hunks === 1 ? "" : "s"}, +${dossier.totals.addedLines}/-${dossier.totals.deletedLines}).`),
@@ -591,6 +593,7 @@ export function packetReviewContextFromDossier(dossier: PlannerDossier): PacketR
   return {
     prSummary: summary.text,
     ...(intentParts.length > 0 ? { intentText: intent.text } : {}),
+    ...(hints !== undefined ? { reviewerHints: hints } : {}),
     ...(boundaryRetreats.length > 0 ? { boundaryRetreats } : {}),
     ...(dossier.intentSignals !== undefined ? { intentSignals: dossier.intentSignals } : {})
   };

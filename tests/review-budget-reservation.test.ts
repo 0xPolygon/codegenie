@@ -61,13 +61,16 @@ describe("Stage 7 token reservations", () => {
   let home: string;
   let largestPacketTokens: number;
 
-  function run(name: string, maxBudgetTokens = defaultConfig.review.maxBudgetTokens) {
+  function run(name: string, maxBudgetTokens = defaultConfig.review.maxBudgetTokens, hints?: string) {
     return runReview({ mode: "uncommitted" }, {
       ...defaultConfig,
       review: { ...defaultConfig.review, concurrency: 1, ...(maxBudgetTokens !== undefined ? { maxBudgetTokens } : {}) },
       llm: { provider: "scripted", model: "scripted-model", maxConcurrentCalls: 1 },
       telemetry: { ...defaultConfig.telemetry, enabled: true }
-    }, { repoRoot: repo, codegenieHome: home, runArtifactDir: path.join(home, name), piAdapter: budgetAdapter });
+    }, {
+      repoRoot: repo, codegenieHome: home, runArtifactDir: path.join(home, name), piAdapter: budgetAdapter,
+      ...(hints !== undefined ? { reviewContext: { hints } } : {})
+    });
   }
 
   beforeAll(async () => {
@@ -98,5 +101,15 @@ describe("Stage 7 token reservations", () => {
     const budget = Math.ceil((largestPacketTokens - 256) / 0.85);
     const review = await run("no-context-limit", budget);
     assertReservationSkip(review, path.join(home, "no-context-limit"));
+  });
+
+  it("reports unreviewed packet hunks when 4,000 characters of hints exceed the Stage 7 token budget", async () => {
+    // Give the larger packet 256 tokens of headroom after the tail reserve.
+    const budget = Math.ceil((largestPacketTokens + 256) / 0.85);
+    const control = await run("control", budget);
+    expect(control.coverage).toMatchObject({ reviewedHunks: 2, budgetStopped: false });
+
+    const review = await run("with-hints-limit", budget, "h".repeat(4000));
+    assertReservationSkip(review, path.join(home, "with-hints-limit"));
   });
 });

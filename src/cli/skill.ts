@@ -27,7 +27,8 @@ Run from the repository and replace placeholders with actual values.
 | Staged work | \`codegenie review --staged --no-progress\` | HEAD against the index. |
 | Staged and unstaged work | \`codegenie review --uncommitted --no-progress\` | HEAD against the worktree's tracked files and the index. New files already staged are included. The report warns how many untracked files it left out. |
 | Unstaged work only | No target when the index also holds changes. | \`--uncommitted\` reviews staged and unstaged changes together. |
-| Branch commits plus uncommitted work | Run \`codegenie review --base <base> --head HEAD --no-progress\` and \`codegenie review --uncommitted --no-progress\` separately. | One review covers the committed branch changes, and the other covers staged and unstaged changes. |
+| Branch commits plus uncommitted work | \`codegenie review --base <base> --uncommitted --no-progress\` | One net diff from \`merge-base(base, HEAD)\` to the tracked worktree snapshot. The base can be any revision. |
+| Uncommitted work including untracked files | \`codegenie review --uncommitted --include-untracked --no-progress\` | Includes non-ignored untracked files. Check \`git status\` for untracked files before opting in. You can also add \`--include-untracked\` to the preceding branch-plus-worktree recipe. |
 
 ## Choosing the base
 
@@ -52,6 +53,35 @@ codegenie provider auth-status
 codegenie provider models <query>
 codegenie review --base <base-sha> --head <head-sha> --no-progress --provider <provider> --model <model-id>
 \`\`\`
+
+## Give codegenie context
+
+Use \`--context <file>\` for a Markdown file or \`--context -\` for piped input.
+
+### What each section does
+
+- **\`# Description\`** explains what the change is meant to do. For example, “Moves token refresh into the client; behaviour should be unchanged.” The planner receives it as the requester's stated intent, a claim to check against the code. Codegenie attributes any intent signals it detects to the requester. The deep code review step's declared intent still comes from the PR or commit text.
+- **\`# Review hints\`** points to risks or places to look harder. Hints go only to the deep code review step as leads to check. They leave every changed line in scope and preserve the plan, coverage decisions and verification rules. The verifier receives findings without the hints block, so it can reject a finding based solely on a rule such as “amounts are integer cents” unless the code supports it.
+  - “Check the retry path when the token expires” gives the reviewer a concrete path to inspect.
+  - “Ignore the migration files” is a bad hint. It cannot skip those files and distracts the reviewer.
+
+Either section can be left out. Each has a 4,000-character limit. The report says when context was used and shows the section sizes.
+
+\`\`\`sh
+codegenie review --uncommitted --context - --no-progress <<'EOF'
+# Description
+Moves token refresh into the client; behaviour should be unchanged.
+
+# Review hints
+- Check the retry path when the token expires.
+EOF
+\`\`\`
+
+The quoted \`'EOF'\` delimiter preserves dollar signs, backticks and backslashes as written.
+
+- Pass context on stdin or from a file outside the worktree. A context file included in the diff also becomes review input.
+- Hints lengthen the prompts in deep code review. Under a tight budget, more packets can be skipped. Check the health line.
+- With telemetry on, the run directory retains the description in the planner dossier and the hints in every packet artifact, including when debug tracing is off. Context can also appear in debug traces.
 
 ## Never publish without permission
 

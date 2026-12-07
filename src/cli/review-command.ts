@@ -14,6 +14,7 @@ import type {
 import { CodegenieError } from "../util/errors.js";
 import { runReview } from "../pipeline/review-runner.js";
 import { AGENT_SKILL } from "./skill.js";
+import { readReviewContext } from "./review-context.js";
 
 type ParseReviewCommandOptions = {
   repoRoot?: string;
@@ -46,6 +47,7 @@ type CommanderReviewOptions = {
   uncommitted?: boolean;
   includeUntracked?: boolean;
   base?: string;
+  context?: string;
   budgetBoost?: string;
   maxTime?: string;
   lens?: string[];
@@ -92,6 +94,7 @@ export function parseReviewCommand(
     .option("--uncommitted", "review HEAD against the tracked working tree")
     .option("--include-untracked", "with --uncommitted, also review untracked files that are not ignored")
     .option("--base <ref>", "base ref or revision (e.g. HEAD~1) for branch/head/default or local review")
+    .option("--context <file>", "Markdown with '# Description' and/or '# Review hints' sections; '-' reads stdin")
     .option("--budget-boost <factor>", "scale per-packet tool/result/call budgets by this factor (e.g. 2 doubles them)")
     .option("--max-time <minutes>", "override review.maxTime in minutes for this run (default 30)")
     .option("--lens <lens>", "review lens to enable for this run", collect, [])
@@ -161,6 +164,7 @@ export function parseReviewCommand(
 
   const repoRoot = resolveInitialRepoRoot(opts.repoRoot);
   const target = resolveTarget(commandOptions, commits);
+  const reviewContext = commandOptions.context !== undefined ? readReviewContext(commandOptions.context) : undefined;
   const cli = buildCliOverrides(commandOptions);
   const loadOptions: LoadConfigOptions = {
     repoRoot,
@@ -180,6 +184,7 @@ export function parseReviewCommand(
   const options = buildReviewOptions(commandOptions);
   return {
     target,
+    ...(reviewContext !== undefined ? { reviewContext } : {}),
     config: loaded.config,
     options,
     repoRoot,
@@ -200,6 +205,7 @@ export async function executeReviewCommand(
     codegenieHome: parsed.codegenieHome,
     format: parsed.options.format,
     postGithubComments: parsed.options.postGithubComments,
+    ...(parsed.reviewContext !== undefined ? { reviewContext: parsed.reviewContext } : {}),
     onRunStart: (run: { runId: string; runDir: string }) => {
       attached = run;
       opts.onRunStart?.(run);

@@ -133,6 +133,10 @@ function renderRunStatLines(stats: ReviewRunStats | undefined): string[] {
   if (stats.git !== undefined) {
     lines.push(`- **Git:** ${inlineCode(stats.git.repo)} from ${inlineCode(stats.git.base)} to ${renderGitHead(stats.git)}`);
   }
+  if (stats.reviewContext !== undefined) {
+    const { descriptionChars = 0, hintsChars = 0 } = stats.reviewContext;
+    lines.push(`- **Reviewer context:** description (${descriptionChars} chars), review hints (${hintsChars} chars)`);
+  }
   if (stats.plannerCoverage !== undefined && stats.plannerCoverage.rejectedUnknownHunk > 0) {
     const coverage = stats.plannerCoverage;
     lines.push(

@@ -1,3 +1,7 @@
+import type { ReviewContext } from "./cli/review-context.js";
+
+export type { ReviewContext };
+
 // Stage 8 (targeted system review) was deleted in #114; ids stay stable.
 export type ReviewStage = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 9 | 10 | 11;
 export type ReviewToolSurface = "current" | "six";
@@ -127,6 +131,7 @@ export type ReviewCommandOptions = {
 
 export type ParsedReviewCommand = {
   target: ReviewCommandTarget;
+  reviewContext?: ReviewContext;
   config: CodegenieConfig;
   options: ReviewCommandOptions;
   repoRoot: string;
@@ -632,6 +637,7 @@ export type ReviewPacket = {
   coverageEscalation?: CoverageEscalation;
   prSummary: string;
   intentText?: string;
+  reviewerHints?: string;
   intentSignals?: IntentSignals;
   path: string;
   oldPath?: string;
@@ -838,7 +844,7 @@ export type BehaviorChangeAssessment =
 
 export type IntentSignal = {
   kind: "refactorLike" | "behaviorChangeLike" | "explicitlyBehaviorPreserving";
-  source: "pr_title" | "pr_body" | "commit_title" | "commit_body";
+  source: "pr_title" | "pr_body" | "commit_title" | "commit_body" | "description";
   snippet: string;
   reason: string;
   commitSha?: string;
@@ -1100,6 +1106,7 @@ export type PostingPlan = {
 };
 
 export type ReviewRunStats = {
+  reviewContext?: { descriptionChars?: number; hintsChars?: number };
   stageModels?: Partial<Record<"plan" | "review" | "verify" | "compose", { provider: string; id: string; reasoning: ReasoningLevel }>>;
   model?: {
     provider?: string;
@@ -1713,6 +1720,7 @@ export type DossierCompaction = {
 
 export type PlannerDossier = {
   runId: string;
+  requesterDescription?: string;
   mode: ReviewMode;
   // The single review mode keeps the planner input measured as "normal" in
   // the plan 128 campaign; changing this label is a prompt change.
