@@ -4,7 +4,7 @@
 - Issue: #562. Owner of plan: `architect`. Inputs: data inventory (`lead-dev`), end-to-end trace walk (`lead-dev-2`), prior-evidence synthesis (`architect-2`). The inputs and every case-level file stay private.
 - Code and builds read at master 6c2a02e.
 - This plan designs an offline characterisation. It does not design a fix. A lever needs the owner's review of the result first (#562).
-- Revision 1: answers `architect-2`'s challenge on a145ccb9 (outcome-first trace, notice evidence, non-circular comparison, held-out isolation, replay dropped, prior work split) and `reviewer`'s finding (sheets sealed until evidence maps are reconciled). Revision 2: `architect-2`'s measurement rules on 3aaf3344 (Phase B for every unit, two separate visibility quantities, frozen feature definitions).
+- Revision 1: answers `architect-2`'s challenge on a145ccb9 (outcome-first trace, notice evidence, non-circular comparison, held-out isolation, replay dropped, prior work split) and `reviewer`'s finding (sheets sealed until evidence maps are reconciled). Revision 2: `architect-2`'s measurement rules on 3aaf3344 (Phase B for every unit, two separate visibility quantities, frozen feature definitions). Revision 2.1: `reviewer`'s P4 agreement denominator.
 
 ## Decision summary
 
@@ -325,8 +325,16 @@ If the owner later wants the hidden-reasoning share reduced, that needs a separa
 ## 6. Stop rules and plan changes
 
 **Stop rules:**
-- **Calibration:** both lanes must agree on the loss point and P4 sub-state for at least 5 of the 6 missed draws. If round 1 fails, amend the taxonomy or sheet once and run round 2 on disjoint draws. If round 2 also fails, stop and report the method as not valid. Do not code the panel.
-- **Panel agreement:** agreement is measured on the 48 dev misses alone, on loss point and P4 sub-state, with `unknown` counts reported. If raw agreement before reconciliation is below 70%, report counts without patterns or ranking.
+- **Calibration:** a round passes only if both conditions hold:
+  - the two lanes agree on the loss point for at least 5 of the 6 missed draws;
+  - they agree on the P4 sub-state for all but at most one of the misses that both lanes place at P4. This condition is `n/a` when fewer than two such misses exist.
+
+  If round 1 fails, amend the taxonomy or sheet once and run round 2 on disjoint draws. If round 2 also fails, stop and report the method as not valid. Do not code the panel.
+- **Panel agreement:** raw agreement before reconciliation is measured on the dev misses alone, as two figures with their denominators:
+  - **Loss point:** over all 48 dev misses.
+  - **P4 sub-state:** over the misses that both lanes place at P4. Misses that either lane places elsewhere count as P4 sub-state `n/a` and are not in this denominator. The number placed at P4 by only one lane is reported, since that disagreement is already counted in the loss-point figure.
+
+  If either figure is below 70%, report counts without patterns or ranking. A zero denominator gives `n/a`, which does not trigger this rule.
 - **Data:** if more than 10% of dev units are untraceable (missing artifacts or records that cannot be joined), stop before coding and report which artifacts are missing. Recoverable cases and hidden reasoning do not count.
 - **Held-out disagreement:** if held-out's most common loss point or P4 sub-state differs from dev's, report both. Do not adjust anything.
 
