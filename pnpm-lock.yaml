@@ -4,13 +4,16 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  ws@>=8.0.0 <8.23.0: 8.23.0
+
 importers:
 
   .:
     dependencies:
       '@earendil-works/pi-ai':
         specifier: 1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.21.3)(zod@4.6.7)
+        version: 1.8.0(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.7)
       commander:
         specifier: 15.1.0
         version: 15.1.0
@@ -992,7 +995,7 @@ packages:
       '@smithy/signature-v4': '>=5.4.0 <6'
       google-auth-library: '>=9.15.1 <12'
       undici: '>=5 <9'
-      ws: ^8.21.0
+      ws: 8.23.0
       zod: ^3.25 || ^4.0
     peerDependenciesMeta:
       '@aws-sdk/credential-provider-node':
@@ -1290,8 +1293,8 @@ packages:
     engines: {node: '>=20.11'}
     hasBin: true
 
-  ws@8.21.3:
-    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1530,7 +1533,7 @@ snapshots:
 
   '@babel/runtime@7.29.7': {}
 
-  '@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.21.3)(zod@4.6.7)':
+  '@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -1541,7 +1544,7 @@ snapshots:
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0
       https-proxy-agent: 9.1.0
-      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.21.3)(zod@4.6.7)
+      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.7)
       partial-json: 0.1.7
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -1659,7 +1662,7 @@ snapshots:
       google-auth-library: 10.9.1
       p-retry: 4.6.2
       protobufjs: 7.6.5
-      ws: 8.21.3
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -2163,12 +2166,12 @@ snapshots:
 
   obug@3.0.0: {}
 
-  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.21.3)(zod@4.6.7):
+  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.0)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.82
       '@smithy/signature-v4': 5.7.0
       google-auth-library: 10.9.1
-      ws: 8.21.3
+      ws: 8.23.0
       zod: 4.6.7
 
   p-limit@7.3.3:
@@ -2404,7 +2407,7 @@ snapshots:
 
   why-is-node-running@3.2.1: {}
 
-  ws@8.21.3: {}
+  ws@8.23.0: {}
 
   yaml@2.9.1: {}
 
