@@ -41,6 +41,38 @@ async function diffFixture(before: Record<string, string>, change: (repo: string
 }
 
 describe("positioned diff delivery", () => {
+  it("corrects a hunk ID used as a packet selector without guessing ambiguous packets", async () => {
+    const filePath = "src/file.ts";
+    const fixture = await diffFixture({ [filePath]: "export const value = 1;\n" }, repo =>
+      writeRepoFile(repo, filePath, "export const value = 2;\n"));
+    try {
+      const hunkId = fixture.diff.files[0]!.hunks[0]!.id;
+      const packet = (id: string) => ({ id, hunks: [{ hunkId }] } as ReviewPacket);
+      const unbound = await fixture.call({ packetId: hunkId });
+      expect(unbound).toMatchObject({ isError: true, errorCode: "invalid_args" });
+      expect(unbound.text).toContain("packetId expects a packet ID");
+      expect(unbound.text).toContain("hunk ID");
+      expect(unbound.text).toContain("path selector");
+      expect(unbound.text).not.toContain("Use packetId");
+
+      fixture.tools.bindPackets([packet("packet-one")]);
+      const unique = await fixture.call({ packetId: hunkId });
+      expect(unique).toMatchObject({ isError: true, errorCode: "invalid_args" });
+      expect(unique.text).toContain('Use packetId "packet-one"');
+      expect((await fixture.call({ packetId: "packet-one" })).meta?.lookupStatus).toBe("found");
+
+      fixture.tools.bindPackets([packet("packet-one"), packet("packet-two")]);
+      const ambiguous = await fixture.call({ packetId: hunkId });
+      expect(ambiguous).toMatchObject({ isError: true, errorCode: "invalid_args" });
+      expect(ambiguous.text).not.toContain("Use packetId");
+      expect((await fixture.call({ packetId: "unknown" })).meta?.lookupStatus).toBe("not_found");
+
+      fixture.tools.bindPackets([packet(hunkId)]);
+      expect((await fixture.call({ packetId: hunkId })).meta?.lookupStatus).toBe("found");
+    } finally {
+      fixture.dispose();
+    }
+  });
   it("windows the oversized system reviewer hunk and names the omitted hunk", async () => {
     // cg-07 used a large system-reviewer.ts hunk and lost the whole block.
     const path = "src/pipeline/system-reviewer.ts";
