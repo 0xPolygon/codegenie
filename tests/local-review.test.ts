@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,6 +19,38 @@ const fakeEnv = { CODEGENIE_PROVIDER: "fake", CODEGENIE_MODEL: "fake-model", COD
 const realCreateGitClient = gitClient.createGitClient;
 
 describe("local review snapshots", () => {
+  it.each([
+    { mode: "uncommitted" as const },
+    { mode: "uncommitted" as const, baseRef: "main" },
+    { mode: "uncommitted" as const, baseRef: "main", includeUntracked: true as const }
+  ])("captures same-size unstaged edits with a racy index: %j", async (target) => {
+    const repo = initRepo();
+    git(repo, ["config", "core.trustctime", "false"]);
+    git(repo, ["config", "core.checkStat", "minimal"]);
+    writeRepoFile(repo, "file.txt", "first 0\nsecond 0\n");
+    commitAll(repo, "base");
+    const file = path.join(repo, "file.txt");
+    const index = path.join(repo, ".git", "index");
+    const timestamp = new Date("2020-01-01T00:00:00Z");
+    writeRepoFile(repo, "file.txt", "first 1\nsecond 0\n");
+    utimesSync(file, timestamp, timestamp);
+    git(repo, ["add", "--", "file.txt"]);
+    utimesSync(index, timestamp, timestamp);
+    writeRepoFile(repo, "file.txt", "first 1\nsecond 1\n");
+    utimesSync(file, timestamp, timestamp);
+    const indexBytes = readFileSync(index);
+    const indexMtime = statSync(index).mtimeMs;
+    const diff = spawnSync("git", ["diff", "--", "file.txt"], { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
+    expect(diff.status).toBe(0);
+    expect(diff.stdout).toContain("+second 1");
+    const captured = await snapshot(repo, target);
+    try {
+      expect(captured.resolved.rawDiff).toContain("+first 1");
+      expect(captured.resolved.rawDiff).toContain("+second 1");
+      expect(readFileSync(index)).toEqual(indexBytes);
+      expect(statSync(index).mtimeMs).toBe(indexMtime);
+    } finally { await captured.close(); }
+  });
   it("captures a net diff from the merge base and retains commit intent", async () => {
     const repo = initRepo();
     writeRepoFile(repo, "reverted.ts", "original\n");

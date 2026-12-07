@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LocalReviewTarget, ResolvedReviewInput } from "../types.js";
@@ -65,11 +65,21 @@ export async function captureLocalReview(
 
   try {
     await mkdir(scratchObjects, { mode: 0o700 });
+    let indexMtimeMs: number | undefined;
     try {
+      indexMtimeMs = (await stat(index)).mtimeMs;
       await copyFile(index, scratchIndex);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      indexMtimeMs = undefined;
       await scratchGit(["read-tree", "--empty"]);
+    }
+    if (indexMtimeMs !== undefined) {
+      // A new copy has a later mtime, which can make Git trust racy cached stat
+      // entries. Round back a second so all entries racy in the real index stay
+      // racy even on filesystems with coarser timestamp precision.
+      const scratchTime = Math.max(1, Math.floor(indexMtimeMs / 1000) - 1);
+      await utimes(scratchIndex, scratchTime, scratchTime);
     }
     if ((await scratchGit(["ls-files", "--unmerged", "-z"])).length > 0) {
       throw new CodegenieError("invalid_args", "resolve unmerged index entries before reviewing uncommitted changes");
