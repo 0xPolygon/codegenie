@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LocalReviewTarget, ResolvedReviewInput } from "../types.js";
@@ -65,10 +65,39 @@ export async function captureLocalReview(
 
   try {
     await mkdir(scratchObjects, { mode: 0o700 });
+    let sourceIndex;
     try {
-      await copyFile(index, scratchIndex);
+      sourceIndex = await open(index, "r");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (sourceIndex) {
+      try {
+        const indexMtimeMs = (await sourceIndex.stat()).mtimeMs;
+        const destinationIndex = await open(scratchIndex, "wx", 0o600);
+        try {
+          const buffer = Buffer.allocUnsafe(64 * 1024);
+          for (;;) {
+            const { bytesRead } = await sourceIndex.read(buffer, 0, buffer.length, null);
+            if (bytesRead === 0) break;
+            let written = 0;
+            while (written < bytesRead) {
+              const result = await destinationIndex.write(buffer, written, bytesRead - written);
+              if (result.bytesWritten === 0) throw new Error("failed to copy Git index");
+              written += result.bytesWritten;
+            }
+          }
+          // A new copy has a later mtime, which can make Git trust racy cached
+          // stat entries. Round back a second to keep those entries racy.
+          const scratchTime = Math.max(1, Math.floor(indexMtimeMs / 1000) - 1);
+          await destinationIndex.utimes(scratchTime, scratchTime);
+        } finally {
+          await destinationIndex.close();
+        }
+      } finally {
+        await sourceIndex.close();
+      }
+    } else {
       await scratchGit(["read-tree", "--empty"]);
     }
     if ((await scratchGit(["ls-files", "--unmerged", "-z"])).length > 0) {
