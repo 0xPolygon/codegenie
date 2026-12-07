@@ -116,7 +116,7 @@ export type ReviewCommandTarget =
   | { mode: "commit_range"; startCommit: string; endCommit?: string }
   | LocalReviewTarget;
 
-export type LocalReviewTarget = { mode: "staged" } | { mode: "uncommitted" };
+export type LocalReviewTarget = { mode: "staged"; baseRef?: string } | { mode: "uncommitted"; baseRef?: string; includeUntracked?: true };
 
 export type ReviewCommandOptions = {
   format: OutputFormat;
@@ -207,6 +207,7 @@ export type ResolvedReviewInput = {
   mergeBase?: string;
   headSha?: string;
   untrackedFiles?: number;
+  untrackedIncluded?: true;
   pr?: PullRequestMetadata;
   commits: CommitInfo[];
   rawDiff: string;

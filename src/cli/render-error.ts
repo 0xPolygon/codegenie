@@ -19,6 +19,7 @@ export function renderCodegenieError(error: RenderableError): string {
       "  codegenie review --pr N",
       "  codegenie review --staged",
       "  codegenie review --uncommitted",
+      "  codegenie review --uncommitted --base main",
       ""
     ].join("\n");
   }

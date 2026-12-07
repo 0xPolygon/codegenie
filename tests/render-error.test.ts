@@ -17,7 +17,8 @@ describe("renderCodegenieError", () => {
       "  codegenie review origin/main...HEAD\n" +
       "  codegenie review --pr N\n" +
       "  codegenie review --staged\n" +
-      "  codegenie review --uncommitted\n"
+      "  codegenie review --uncommitted\n" +
+      "  codegenie review --uncommitted --base main\n"
     );
   });
 
