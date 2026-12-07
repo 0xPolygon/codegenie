@@ -129,6 +129,7 @@ This directory tracks implementation plans for confirmed improvements. Status va
 | 124 | IMPLEMENTED | [Issue 124: Repair Feedback, Evidence Retention, and Faithful Fallback Reports](124-issue-124-repair-feedback-evidence-retention-and-fallback-reports.md) |
 | 125 | IMPLEMENTED (dogfood pending) | [Issue 125: GitHub Action Model Aliases and Provider Credential Docs](125-issue-125-github-model-aliases-and-provider-credentials.md) |
 | 132 | IMPLEMENTED (post-0.9.0 integration) | [Issue 211: Review local snapshots](132-issue-211-local-snapshot-reviews.md) |
+| 139 | PENDING | [Issue 562: Recognition failure analysis](139-issue-562-recognition-failure-analysis.md) |
 
 ## Recommended order for 106-110
 
