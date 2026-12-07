@@ -4,7 +4,6 @@ import { redactThenTruncate } from "../telemetry/redaction.js";
 import {
   assertSafeGlob,
   assertSafeLogRange,
-  assertSafePath,
   assertSafePathspec,
   assertSafeCommitRevision,
   assertSafeRef,
@@ -128,7 +127,7 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
 
     async catFile(ref: string, filePath: string): Promise<string> {
       assertSafeRef(ref);
-      assertSafePath(filePath);
+      assertSafePathspec(filePath);
       return run(["cat-file", "blob", `${ref}:${filePath}`], {
         stripFinalNewline: false,
         errorCode: "git_ref_missing"
@@ -151,7 +150,7 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
       for (const filePath of paths) {
         assertSafePathspec(filePath);
       }
-      const stdout = await run(["ls-files", "-z", "--", ...paths], {
+      const stdout = await run(["ls-files", "-z", "--", ...paths.map(filePath => `:(literal)${filePath}`)], {
         stripFinalNewline: false,
         errorCode: "invalid_args"
       });
@@ -401,7 +400,7 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
     async lsTreeEntry(ref: string, filePath: string): Promise<GitTreeEntry | undefined> {
       assertSafeRef(ref);
       assertSafePathspec(filePath);
-      const stdout = await run(["ls-tree", ref, "--", filePath], {
+      const stdout = await run(["ls-tree", ref, "--", `:(literal)${filePath}`], {
         errorCode: "git_ref_missing"
       });
       const line = stdout.split("\n").find(Boolean);
@@ -476,7 +475,7 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
       prefixOpts: { maxBytes: number; maxLines: number }
     ): Promise<string> {
       assertSafeRef(ref);
-      assertSafePath(filePath);
+      assertSafePathspec(filePath);
       return runCapped(["cat-file", "blob", `${ref}:${filePath}`], {
         maxBytes: prefixOpts.maxBytes,
         maxLines: prefixOpts.maxLines,

@@ -19,6 +19,22 @@ const fakeEnv = { CODEGENIE_PROVIDER: "fake", CODEGENIE_MODEL: "fake-model", COD
 const realCreateGitClient = gitClient.createGitClient;
 
 describe("local review snapshots", () => {
+  it.each(["committed", "staged", "uncommitted", "untracked"] as const)("reviews a dash-prefixed file in the %s target", async mode => {
+    const repo = initRepo();
+    writeRepoFile(repo, "base.txt", "base\n");
+    if (mode !== "untracked") writeRepoFile(repo, "-notes.md", "original\n");
+    commitAll(repo, "base");
+    writeRepoFile(repo, "-notes.md", "CODEGENIE_FAKE_FINDING dash path\n");
+    if (mode === "committed") commitAll(repo, "change");
+    if (mode === "staged") git(repo, ["add", "--", "-notes.md"]);
+    const args = mode === "committed" ? ["HEAD"] : mode === "untracked" ? ["--uncommitted", "--include-untracked"] : [`--${mode}`];
+    const parsed = parseReviewCommand(["review", ...args], { repoRoot: repo, env: fakeEnv });
+    const output = vi.fn();
+    const result = await executeReviewCommand(parsed, { writeOutput: output });
+    expect(result.review.coverage).toMatchObject({ totalHunks: 1, reviewedHunks: 1 });
+    expect(result.review.findings).toContainEqual(expect.objectContaining({ path: "-notes.md" }));
+    expect(output).toHaveBeenCalledWith(expect.stringContaining("-notes.md"));
+  });
   it.each([
     { mode: "uncommitted" as const },
     { mode: "uncommitted" as const, baseRef: "main" },
@@ -104,8 +120,7 @@ describe("local review snapshots", () => {
       const source = await SourceResolver.create(captured.resolved, captured.git);
       expect(await captured.git.lsTree(captured.resolved.headRef!)).toEqual(expect.arrayContaining(["space name.txt", "-leading.txt", "new\nline.txt", "é.txt"]));
       expect(captured.resolved.rawDiff).toContain("-leading.txt");
-      await expect(source.readFile("-leading.txt")).rejects.toMatchObject({ code: "invalid_args", message: "path must not start with '-'" });
-      for (const name of ["space name.txt", "new\nline.txt", "é.txt"]) expect((await source.readFile(name))?.content).toBe(`contents ${name}\n`);
+      for (const name of ["space name.txt", "-leading.txt", "new\nline.txt", "é.txt"]) expect((await source.readFile(name))?.content).toBe(`contents ${name}\n`);
       expect(await source.readFile("ignored.txt")).toBeUndefined();
       expect(captured.resolved.rawDiff).not.toContain("reversed.txt");
       expect(git(repo, ["status", "--porcelain=v1"])).toBe(status);
@@ -113,10 +128,8 @@ describe("local review snapshots", () => {
     } finally { await captured.close(); }
     const parsed = parseReviewCommand(["review", "--uncommitted", "--include-untracked"], { repoRoot: repo, env: fakeEnv });
     const output = vi.fn();
-    await expect(executeReviewCommand(parsed, { writeOutput: output })).rejects.toMatchObject({ code: "invalid_args", message: "path must not start with '-'" });
-    unlinkSync(path.join(repo, "-leading.txt"));
     await executeReviewCommand(parsed, { writeOutput: output });
-    expect(output).toHaveBeenCalledWith(expect.stringContaining("Included 3 untracked files."));
+    expect(output).toHaveBeenCalledWith(expect.stringContaining("Included 4 untracked files."));
   });
 
   it("rejects an unborn HEAD and unrelated history with a base", async () => {
