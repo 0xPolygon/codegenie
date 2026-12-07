@@ -365,7 +365,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
       }
       const initialBudget = remainingToolBudgetFeedback(toolBudgetState({
         toolCallsUsed: 0, investigationRounds: 0, resultCharsUsed: 0, budget, softBudget,
-        adaptiveDiscovery: request.stage === 7,
         toolName: "read_range"
       }));
       const messages: ConversationMessage[] = [
@@ -900,7 +899,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 resultCharsUsed,
                 sourceResultCharsUsed,
                 budget, softBudget,
-                adaptiveDiscovery: request.stage === 7,
                 toolName: toolCall.name,
                 sourceRead
               });
@@ -1010,7 +1008,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             messages.push(...toolResults);
             const feedback = remainingToolBudgetFeedback(toolBudgetState({
               toolCallsUsed, investigationRounds, resultCharsUsed, sourceResultCharsUsed, budget, softBudget,
-              adaptiveDiscovery: request.stage === 7,
               toolName: "read_range"
             }), rejectedToolCalls, resultPoolExhausted, request.finalization?.softTargetNotice);
             messages.push({ role: "user", content: feedback.text, timestamp: 0 });
@@ -2710,7 +2707,7 @@ function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool
   return `${message}. This tool call was not executed; no source data was retrieved. This is not a zero-match result and provides no evidence that the requested code or behavior is absent.`;
 }
 
-type LocalToolBudgetState = ToolBudgetState & { softLimits: ToolBudget; discoveryResultCharLimit?: number };
+type LocalToolBudgetState = ToolBudgetState & { softLimits: ToolBudget };
 
 function spentResultBudgetNotice(remaining: number): string {
   return `The result budget is used up; further calls will be refused. Hard result characters remaining: ${remaining}.`;
@@ -2749,8 +2746,7 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
     ...(softTargetReached && !exhausted ? [softTargetNotice
       ?? "The local investigation target has been reached. Finish with the evidence collected where possible; use bounded continuation only for concrete unresolved questions, then submit."] : []),
     ...(remaining.maxSingleToolResultChars !== undefined ? [`Per-result cap: ${remaining.maxSingleToolResultChars} characters.`] : []),
-    ...(state.discoveryResultCharLimit !== undefined ? [`Discovery per-result allowance: ${state.discoveryResultCharLimit} characters. Prefer scoped searches and decisive source reads.`]
-      : remaining.maxDiscoveryResultChars !== undefined ? [`Discovery per-result cap: ${remaining.maxDiscoveryResultChars} characters. Prefer scoped searches and decisive source reads.`] : []),
+    ...(remaining.maxDiscoveryResultChars !== undefined ? [`Discovery per-result cap: ${remaining.maxDiscoveryResultChars} characters. Prefer scoped searches and decisive source reads.`] : []),
     "Each executed tool request or cached result consumes a call. Invalid or refused requests do not consume the executed-call allowance, but repeated invalid requests end investigation. Source reads satisfy the source target. Global limits may stop work sooner.",
     ...(exhausted ? ["No further repository tool calls are allowed; submit your result now."] : [])
   ].join("\n");
@@ -2764,21 +2760,11 @@ function toolBudgetState(input: {
   sourceResultCharsUsed?: number;
   budget: ToolBudget;
   softBudget: ToolBudget;
-  adaptiveDiscovery?: boolean;
   toolName: string;
   sourceRead?: boolean;
 }): LocalToolBudgetState {
   const remainingResultChars = Math.max(0, input.budget.maxResultChars - input.resultCharsUsed);
   const remainingSourceReserveChars = Math.max(0, (input.softBudget.reservedSourceResultChars ?? 0) - (input.sourceResultCharsUsed ?? 0));
-  const discoveryFloor = input.budget.maxDiscoveryResultChars;
-  let discoveryLimit = discoveryFloor;
-  if (input.adaptiveDiscovery && discoveryFloor !== undefined) {
-    // Share the available characters across the remaining hard continuation calls.
-    const continuationCalls = Math.max(1, input.budget.maxToolCalls - Math.max(input.softBudget.maxToolCalls, input.toolCallsUsed));
-    const discoveryHeadroom = Math.max(0, remainingResultChars - remainingSourceReserveChars);
-    discoveryLimit = Math.max(discoveryFloor, Math.floor(discoveryHeadroom / continuationCalls));
-  }
-  const discoveryResultCharLimit = toolResultCharLimit(false, input.budget, remainingResultChars, discoveryLimit);
   // Source reservation is a soft allocation target. Every tool may use the
   // shared continuation allowance up to the aggregate hard ceiling.
   return {
@@ -2796,15 +2782,13 @@ function toolBudgetState(input: {
     ...(input.budget.maxSingleToolResultChars !== undefined ? { maxSingleToolResultChars: input.budget.maxSingleToolResultChars } : {}),
     ...(input.budget.maxDiscoveryResultChars !== undefined ? { maxDiscoveryResultChars: input.budget.maxDiscoveryResultChars } : {}),
     ...(input.softBudget.reservedSourceResultChars !== undefined ? { reservedSourceResultChars: input.softBudget.reservedSourceResultChars } : {}),
-    ...(discoveryFloor !== undefined && discoveryResultCharLimit > discoveryFloor ? { discoveryResultCharLimit } : {}),
-    toolResultCharLimit: (input.sourceRead ?? isSourceReadTool(input.toolName))
-      ? toolResultCharLimit(true, input.budget, remainingResultChars) : discoveryResultCharLimit
+    toolResultCharLimit: toolResultCharLimit(input.sourceRead ?? isSourceReadTool(input.toolName), input.budget, remainingResultChars)
   };
 }
 
-function toolResultCharLimit(sourceRead: boolean, budget: ToolBudget, remainingChars: number, discoveryLimit = budget.maxDiscoveryResultChars): number {
+function toolResultCharLimit(sourceRead: boolean, budget: ToolBudget, remainingChars: number): number {
   const singleLimit = Math.min(remainingChars, budget.maxSingleToolResultChars ?? remainingChars);
-  return sourceRead ? singleLimit : Math.min(singleLimit, discoveryLimit ?? singleLimit);
+  return sourceRead ? singleLimit : Math.min(singleLimit, budget.maxDiscoveryResultChars ?? singleLimit);
 }
 
 function packRepositoryToolResult(result: ToolExecutionResult, allowance: number): ToolExecutionResult {

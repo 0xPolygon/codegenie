@@ -6053,10 +6053,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(unresolvedToolDiagnostic(7, summaries, "packet")).toBeUndefined();
   });
 
-  it.each([
-    { maxToolCalls: 8, allowance: 1000, budgetLabel: "cap" },
-    { maxToolCalls: 2, allowance: 3000, budgetLabel: "allowance" }
-  ])("packs discovery against its $allowance-character limit and still delivers a source read in the same batch", async ({ maxToolCalls, allowance, budgetLabel }) => {
+  it("caps discovery matches while preserving an ordinary source read in the same batch", async () => {
     const telemetry = fakeTelemetry();
     const adapter = scriptedAdapter([
       assistant([
@@ -6073,13 +6070,11 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         searchResults: Array.from({ length: 80 }, (_, i) => ({ path: `src/a${i}.ts`, line: 1, column: 1, matchText: "a matching definition" })),
         meta: { backend: "text" as const, precision: "text" as const, degraded: false } }) },
       { name: "read_range", description: "read", parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }), execute: async () => ({ text: source }) }
-    ], toolBudget: { maxToolCalls, maxInvestigationRounds: 1, maxResultChars: 4000, maxDiscoveryResultChars: 1000, reservedSourceResultChars: 2000 } });
-    expect(telemetry.toolCalls[0]).toMatchObject({ status: "ok", truncated: true,
-      budgetState: { remainingResultChars: 8000, remainingSourceReserveChars: 2000, toolResultCharLimit: allowance } });
-    expect(telemetry.toolCalls[0]!.resultChars).toBeLessThanOrEqual(allowance);
-    if (allowance > 1000) expect(telemetry.toolCalls[0]!.resultChars).toBeGreaterThan(1000);
+    ], toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 1, maxResultChars: 4000, maxDiscoveryResultChars: 1000, reservedSourceResultChars: 2000 } });
+    expect(telemetry.toolCalls[0]).toMatchObject({ status: "ok", truncated: true });
+    expect(telemetry.toolCalls[0]!.resultChars).toBeLessThanOrEqual(1000);
     expect(telemetry.toolCalls[1]).toMatchObject({ status: "ok", resultChars: source.length });
-    expect(adapter.contexts[0]).toContain(`Discovery per-result ${budgetLabel}: ${allowance}`);
+    expect(adapter.contexts[0]).toContain("Discovery per-result cap: 1000");
   });
 
   it.each([
