@@ -30,6 +30,12 @@ export class DiffBlockRenderer {
 
     const packetHunks = input.packetId === undefined ? undefined : this.packetHunks.get(input.packetId);
     if (input.packetId !== undefined && !packetHunks) {
+      const matchingPackets = [...this.packetHunks].filter(([, hunks]) => hunks.has(input.packetId!)).map(([id]) => id);
+      const isHunkId = matchingPackets.length > 0 || this.diff.files.some(file => file.hunks.some(hunk => hunk.id === input.packetId));
+      if (isHunkId) {
+        const suggestion = matchingPackets.length === 1 ? ` Use packetId ${JSON.stringify(matchingPackets[0])}.` : "";
+        throw new CodegenieError("invalid_args", `packetId expects a packet ID, but the supplied value is a hunk ID.${suggestion} Alternatively, use the path selector.`);
+      }
       return emptyDiffResult("packet bindings are unavailable or packet id is unknown");
     }
     const hunks = this.diff.files.flatMap(file => {
