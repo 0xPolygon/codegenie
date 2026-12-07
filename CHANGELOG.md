@@ -8,6 +8,10 @@
 - Use `--base` with `--staged` or `--uncommitted` to review committed and local changes together. Add `--include-untracked` to include non-ignored untracked files in an uncommitted review. [#542](https://github.com/0xPolygon/codegenie/issues/542) · [PR #549](https://github.com/0xPolygon/codegenie/pull/549)
 - Supply a description and review hints with `--context <file|->`. Input is read from stdin only when `-` is specified. [#543](https://github.com/0xPolygon/codegenie/issues/543) · [PR #555](https://github.com/0xPolygon/codegenie/pull/555)
 
+### Changed
+
+- Updated `@earendil-works/pi-ai` to 1.8.0 and refreshed the model catalog. [PR #557](https://github.com/0xPolygon/codegenie/pull/557)
+
 ### Fixed
 
 - Packets skipped because their token reservation was denied now make the review incomplete instead of failed. [#552](https://github.com/0xPolygon/codegenie/issues/552) · [PR #555](https://github.com/0xPolygon/codegenie/pull/555)
