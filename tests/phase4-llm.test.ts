@@ -1,4 +1,5 @@
 import { renderCodegenieError } from "../src/cli/render-error.js";
+import { parseDiff } from "../src/git/diff-parser.js";
 import { buildAttentionReconciliation, attentionResolutionErrors, createAttentionResolutionRepair } from "../src/pipeline/attention-reconciliation.js";
 import { assessFinalSuggestions } from "../src/pipeline/suggestion-assessment.js";
 import { defaultConfig } from "../src/config/schema.js";
@@ -6688,6 +6689,55 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(adapter.contexts[1]).toContain("Narrow the request");
     expect(adapter.contexts[1]).not.toContain("The result budget is used up");
     expect(telemetry.toolCalls.map(call => call.status)).toEqual(["rejected", "ok"]);
+  });
+
+  it.each([
+    { source: "head", toolSurface: "current" }, { source: "base", toolSurface: "current" },
+    { source: "head", toolSurface: "six" }, { source: "base", toolSurface: "six" }
+  ] as const)("prioritizes complete changed rows in a clipped $source read on $toolSurface and resumes at the first omitted line", async ({ source, toolSurface }) => {
+    const path = "policy.custom";
+    const context = Array.from({ length: 6 }, (_, index) => `context ${index} ${"x".repeat(110)}`);
+    const baseChanged = ["old changed line one", "old changed line two"];
+    const headChanged = ["new changed line one", "new changed line two"];
+    const file = (rows: string[]) => [...context, ...rows, "trailing context"].join("\n") + "\n";
+    const fixture = await textRepository({ [path]: file(baseChanged) }, { [path]: file(headChanged) });
+    try {
+      const { baseCommit, headCommit } = fixture.resolver.binding;
+      const diff = parseDiff(execFileSync("git", ["diff", baseCommit, headCommit], { cwd: fixture.repo, encoding: "utf8" }));
+      const tool = buildRepositoryToolDefinitions(fixture.tools, { changedDiff: diff, toolSurface }).find(tool => tool.name === "read_range")!;
+      const args = { path, startLine: 1, endLine: 9, source: { kind: source } };
+      const adapter = scriptedAdapter([
+        assistant([{ type: "toolCall", id: "read", name: "read_range", arguments: args }]),
+        assistant([validSubmitReviewCall("done")]),
+        assistant([{ type: "toolCall", id: "verify-read", name: "read_range", arguments: args }]),
+        assistant([validSubmitVerdictCall("verified")])
+      ]);
+      const telemetry = fakeTelemetry();
+      const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter, toolResultCache: createToolResultCache(),
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+      const toolBudget = { maxToolCalls: 2, maxInvestigationRounds: 1, maxResultChars: 200 };
+      await runner.runStructured({ ...submitReviewRequest("prioritize-changed-source"), tools: [tool], toolBudget });
+      const [read] = telemetry.toolCalls;
+      expect(read).toMatchObject({ status: "ok", deliveryStatus: "truncated", truncated: true, budgetState: { remainingResultChars: 400 } });
+      expect(read!.resultChars).toBeLessThanOrEqual(400);
+      expect(read).not.toHaveProperty("deliveredLineRange");
+      expect(read!.deliveredRanges).toContainEqual({ path, side: source, lineRange: [7, 8] });
+      const firstMissing = Array.from({ length: 9 }, (_, index) => index + 1)
+        .find(line => !read!.deliveredRanges!.some(({ lineRange: [start, end] }) => start <= line && line <= end));
+      expect(read!.recovery).toMatchObject({ tool: "read_range", path, startLine: firstMissing, endLine: 9, source });
+      const changed = source === "head" ? headChanged : baseChanged;
+      const output = JSON.parse(adapter.contexts[1]!).find((message: { role: string }) => message.role === "toolResult").content[0].text;
+      expect(output.split("\n")).toEqual(expect.arrayContaining([`7\t${changed[0]}`, `8\t${changed[1]}`]));
+
+      const verifierTool = buildRepositoryToolDefinitions(fixture.tools, { toolSurface }).find(tool => tool.name === "read_range")!;
+      await runner.runStructured({ stage: 9, prompt: "Verify", templateVersion: "test", schema: SubmitVerificationVerdictSchema,
+        tools: [verifierTool], toolBudget, timeoutMs: 1000 });
+      const [, verifierRead] = telemetry.toolCalls;
+      expect(verifierRead).toMatchObject({ status: "ok", deliveryStatus: "truncated", cacheStatus: "write", backendExecuted: true });
+      expect(verifierRead!.deliveredLineRange?.[0]).toBe(1);
+      expect(verifierRead!.deliveredLineRange?.[1]).toBeLessThan(7);
+    } finally { fixture.dispose(); }
   });
 
   it("keeps whole records through the runner and repacks cached results for a smaller budget", async () => {

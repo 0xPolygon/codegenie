@@ -2,7 +2,7 @@ import { withMeta, withSixToolMeta, renderSourceBlockHeader, numberSourceLine } 
 import { createPackableToolResult, renderOutlineToolResult, searchHitRanges } from "./search-result-packing.js";
 import { submissionIssues } from "./submit-preservation.js";
 import { Type } from "typebox";
-import type { DeliveredSourceRange, RepositoryTools, ReviewToolSurface, SearchPage, SearchPageOptions, SourceFileMap, SourceSelector, SymbolLookupSourceSelector } from "../types.js";
+import type { DeliveredSourceRange, RepositoryTools, ReviewToolSurface, SearchPage, SearchPageOptions, SourceFileMap, SourceSelector, SymbolLookupSourceSelector, ToolResultMeta, UnifiedDiff } from "../types.js";
 import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import type { ToolDefinition, ToolExecutionResult } from "./llm-runner.js";
 import { withRepositoryToolCallContext } from "../repo/repository-index.js";
@@ -40,6 +40,7 @@ export type RepositoryToolDefinitionOptions = {
   includeLikelyTests?: boolean;
   toolSurface?: ReviewToolSurface;
   currentHunks?: readonly string[];
+  changedDiff?: UnifiedDiff;
 };
 
 const SIX_TOOL_NAMES = ["read_change", "read_range", "read_definition", "find_usages", "search_files", "list_files"] as const;
@@ -154,7 +155,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     ...(tools.searchFilesPage ? { cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })) } : {})
   }, { additionalProperties: false });
   const definitions: ToolDefinition[] = [
-    buildBoundedReadRangeTool(tools),
+    buildBoundedReadRangeTool(tools, options),
     {
       name: "read_file_outline",
       description: "Read a compact outline of imports, top-level symbols, and test symbols. Without syntax support, symbolExtraction is unavailable: empty symbol arrays do not mean no definitions. Small files can include complete numbered source when it fits; larger or locally bounded outlines provide a read_range hint. For known source locations, prefer read_range directly. " + PATH_DISCOVERY_GUIDANCE,
@@ -543,10 +544,12 @@ function optionalOptions<T extends Record<string, unknown>>(input: T): Partial<T
   return output;
 }
 
-function buildBoundedReadRangeTool(tools: RepositoryTools, renderMeta = withMeta): ToolDefinition {
+function buildBoundedReadRangeTool(tools: RepositoryTools, options: RepositoryToolDefinitionOptions, renderMeta = withMeta): ToolDefinition {
   return {
     name: "read_range",
     description: "Read committed text at head (default) or base. Works for any text format without syntax support. Both startLine and endLine are required inclusive 1-based integers, with startLine <= endLine. Prefer a small window around a diff or search hit. Returns numbered source with file length and delivered range. Reads up to 400 lines / 16,000 source characters before local budget limits. A cut gives the next line. An end beyond EOF is clipped. A start beyond EOF returns no source and gives the file length. Missing files have lookup=file_missing. " + PATH_DISCOVERY_GUIDANCE,
+    // Verifier reads do not prioritize changed rows, even on a cache hit.
+    ...(options.changedDiff ? { resultCacheScope: () => "changed-source" } : {}),
     parameters: Type.Object(
       {
         path: Type.String({ minLength: 1 }),
@@ -582,12 +585,25 @@ function buildBoundedReadRangeTool(tools: RepositoryTools, renderMeta = withMeta
       const terminalNewline = records.length > range[1] - range[0] + 1;
       if (terminalNewline) records.pop();
       const numbered = records.map((line, index) => numberSourceLine(line, range[0] + index));
+      const changedSourceRows = changedReadRows(options, meta, range);
       return {
-        ...createPackableToolResult({ open: "", records: numbered, separator: "\n", close: terminalNewline ? "\n" : "" }, meta),
+        ...createPackableToolResult({ open: "", records: numbered, separator: "\n", close: terminalNewline ? "\n" : "",
+          ...(changedSourceRows.length ? { changedSourceRows } : {}) }, meta),
         ...placement
       };
     })
   };
+}
+
+function changedReadRows(options: RepositoryToolDefinitionOptions, meta: ToolResultMeta, range: [number, number]): number[] {
+  const path = meta.requestedRange?.path;
+  const base = meta.sourceUsed === "base";
+  const file = options.changedDiff?.files.find(file => (base ? file.oldPath ?? file.path : file.path) === path);
+  if (!file) return [];
+  return [...new Set(file.hunks.flatMap(hunk => hunk.lines.flatMap(row => {
+    const line = base && row.kind === "delete" ? row.oldLineNumber : !base && row.kind === "add" ? row.newLineNumber : undefined;
+    return line !== undefined && line >= range[0] && line <= range[1] ? [line - range[0]] : [];
+  })))].sort((a, b) => a - b);
 }
 
 function normalizeSixReadRangeBounds(args: Record<string, unknown>): Record<string, unknown> {
@@ -605,12 +621,14 @@ function normalizeSixReadRangeBounds(args: Record<string, unknown>): Record<stri
   return { ...args, startLine, endLine, source: { kind } };
 }
 
-export function buildSixReadRangeTool(tools: RepositoryTools): ToolDefinition {
-  const bounded = buildBoundedReadRangeTool(tools, withSixToolMeta);
+export function buildSixReadRangeTool(tools: RepositoryTools, options: RepositoryToolDefinitionOptions = {}): ToolDefinition {
+  const bounded = buildBoundedReadRangeTool(tools, options, withSixToolMeta);
   return {
     name: "read_range",
     description: 'Read pinned repository source at head or base. Use top-level startLine and endLine for a numbered range and source: {kind:"head"} or {kind:"base"} for the revision. Omit both bounds for a small complete file or a paged declaration map. Pass its cursor with the same path and source to continue the map.',
     normalizeArguments: normalizeSixReadRangeBounds,
+    ...(bounded.resultCacheScope ? { resultCacheScope: (args: Record<string, unknown>) => args.startLine !== undefined
+      ? bounded.resultCacheScope?.(args) : undefined } : {}),
     parameters: Type.Object({
       path: Type.String({ minLength: 1 }),
       source: SourceSelectorSchema,

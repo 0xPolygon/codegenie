@@ -3,6 +3,7 @@ import type { DeliveredSourceRange, FileOutline, SearchResult, ToolResultMeta } 
 import { MAX_OMITTED_DIFF_LABELS } from "../repo/diff-blocks.js";
 import { earlierSearchPosition, hasSearchContext, searchContextPosition, searchCutNotice, searchDeliveryMeta } from "../repo/search.js";
 import { MISSING_FILE_GUIDANCE, numberSourceLine, renderSourceBlockHeader, withMeta } from "./repository-tool-guidance.js";
+import { mergeDeliveredRanges } from "../util/delivered-source.js";
 
 function renderRecordOpening(open: string, meta: ToolResultMeta): string {
   const { requestedRange, sourceUsed, deliveredLineRange, totalLines } = meta;
@@ -146,7 +147,7 @@ export function packTextToolResult(input: ToolExecutionResult, allowance: number
         ...(packable.searchExcerptFlags ? { searchExcerptFlags: packable.searchExcerptFlags.slice(0, count) } : {}),
         ...(packable.recordRanges ? { recordRanges: packable.recordRanges.slice(0, count) } : {}),
         ...(diffCut ? { diffGroups: { ...diffCut.groups, lineEnds: diffCut.groups.lineEnds.slice(0, count) } } : {}) };
-      return {
+      const packed: ToolExecutionResult = {
         ...result,
         text: deliveredOpening + kept.records.join(separator) + deliveredClosing + footer,
         packable: kept,
@@ -154,6 +155,8 @@ export function packTextToolResult(input: ToolExecutionResult, allowance: number
         ...(input.searchResults && packable.searchExcerptFlags ? { searchResults: input.searchResults.slice(0, count) } : {}),
         ...(sourceLineRange && range ? { sourceLineRange: range } : {})
       };
+      // Make room for changed rows within the same charge as the ordinary prefix.
+      return packChangedSource(input, packed, packed.text.length);
     }
   }
 
@@ -167,13 +170,60 @@ export function packTextToolResult(input: ToolExecutionResult, allowance: number
   const firstUnread = unreadAt(0);
   const refusal = "Tool result cannot fit the remaining result budget. Narrow the request to retrieve source."
     + (firstUnread && !diffGroups ? ` First unread source: ${firstUnread}.` : "");
-  return {
+  const refused: ToolExecutionResult = {
     text: diffGroups ? withMeta(refusal, refusalMeta, diffDeliveryNotes(diffGroupsAfterCut(diffGroups, 0, labels?.[0], packable.cursors?.[0]).groups,
       refusalMeta.omittedCount ?? 0, 0)) : originalMeta.requestedRange || packable.searchExcerptFlags || originalMeta.pathListDelivery
       ? withMeta(refusal, refusalMeta, pageDeliveryNotes(refusalMeta)) : refusal,
     isError: true,
     errorCode: "budget_exhausted",
     meta: refusalMeta
+  };
+  return packChangedSource(input, refused, allowance);
+}
+
+function packChangedSource(input: ToolExecutionResult, fallback: ToolExecutionResult, allowance: number): ToolExecutionResult {
+  const meta = input.meta;
+  const request = meta?.requestedRange;
+  const source = meta?.sourceUsed;
+  const records = input.packable?.records;
+  const changed = input.packable?.changedSourceRows;
+  if (!meta || !request || !source || !records || !changed?.length) return fallback;
+  const start = request.startLine;
+  const prefixCount = (fallback.meta?.deliveredLineRange?.[1] ?? start - 1) - start + 1;
+  const prefixChangedCount = changed.filter(index => index < prefixCount).length;
+  if (prefixChangedCount === changed.length) return fallback;
+
+  const kept = new Set<number>();
+  const changedSet = new Set(changed);
+  const prefix = records.slice(0, prefixCount).map((_, index) => index).filter(index => !changedSet.has(index));
+  const requestedEnd = Math.min(request.endLine, meta.totalLines ?? request.endLine);
+  let preferred: { rows: number[]; omitted: number; next: number; text: string } | undefined;
+  let changedCount = 0;
+  for (const index of [...changed, ...prefix]) {
+    kept.add(index);
+    const rows = [...kept].sort((a, b) => a - b);
+    const omitted = requestedEnd - start + 1 - rows.length;
+    const firstMissing = rows.findIndex((row, ordinal) => row !== ordinal);
+    const next = start + (firstMissing < 0 ? rows.length : firstMissing);
+    const text = `${request.path}@${source} changed spans and available context\n${rows.map(row => records[row]).join("\n")}`
+      + `\n\n[tool meta: delivery: truncated; ${omitted} lines omitted; continue with startLine=${next}, endLine=${request.endLine}]`;
+    if (text.length > allowance) {
+      kept.delete(index);
+      if (changedSet.has(index)) break;
+      continue;
+    }
+    if (changedSet.has(index)) changedCount++;
+    if (changedCount > prefixChangedCount) preferred = { rows, omitted, next, text };
+  }
+  if (!preferred) return fallback;
+  // One range would imply that the skipped context was also delivered.
+  const { deliveredLineRange: _prefix, recovery: _oldRecovery, ...originalMeta } = meta;
+  return {
+    text: preferred.text,
+    meta: { ...originalMeta, truncated: true, deliveryStatus: "truncated", omittedCount: preferred.omitted,
+      degradationReason: "tool_result_budget", recovery: { tool: "read_range", path: request.path, source,
+        startLine: preferred.next, endLine: request.endLine, reason: "omitted source lines" } },
+    deliveredRanges: mergeDeliveredRanges(preferred.rows.map(row => ({ path: request.path, side: source, lineRange: [start + row, start + row] })))
   };
 }
 
