@@ -170,6 +170,26 @@ function resolveCachePath(target: string): string {
 }
 
 function refuseTrackedCacheDirectory(repoRoot: string, dir: string, telemetry: TelemetryRecorder): void {
+  for (const flag of ["--git-dir", "--git-common-dir"]) {
+    const metadata = spawnSync("git", ["-C", repoRoot, "rev-parse", "--path-format=absolute", flag], { encoding: "utf8" });
+    if (metadata.status !== 0 || !metadata.stdout.endsWith("\n")) {
+      throw new CodegenieError("config_error", "failed to inspect model-call cache directory tracking status", {
+        context: { dir, status: metadata.status, stderr: metadata.stderr?.trim() }, cause: metadata.error
+      });
+    }
+    const metadataPath = metadata.stdout.slice(0, -1);
+    let gitDir: string;
+    try {
+      if (!path.isAbsolute(metadataPath)) throw new Error("Git returned a non-absolute metadata path");
+      gitDir = realpathSync(metadataPath);
+    } catch (cause) {
+      throw new CodegenieError("config_error", "failed to resolve git metadata path", { cause });
+    }
+    const relativeToGit = path.relative(gitDir, dir);
+    if (relativeToGit === "" || (relativeToGit !== ".." && !relativeToGit.startsWith(`..${path.sep}`) && !path.isAbsolute(relativeToGit))) {
+      throw new CodegenieError("config_error", "model-call cache directory is inside git metadata", { context: { dir } });
+    }
+  }
   const relative = path.relative(repoRoot, dir);
   if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     return;

@@ -9029,6 +9029,30 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.events).toEqual(expect.arrayContaining([expect.objectContaining({ message: "model-call cache refused inside nested git repository" })]));
   });
 
+  it.each(["checkout", "linked worktree"] as const)("preserves aged loose refs in Git metadata from a %s", async kind => {
+    const repo = tempGitRepo();
+    let repoRoot = repo;
+    if (kind === "linked worktree") {
+      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base"], { cwd: repo, stdio: "ignore" });
+      repoRoot = path.join(tempDir(), "linked");
+      execFileSync("git", ["worktree", "add", "--detach", repoRoot, "HEAD"], { cwd: repo, stdio: "ignore" });
+    }
+    const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir"], { cwd: repoRoot, encoding: "utf8" }).trim();
+    const commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: repoRoot, encoding: "utf8" }).trim();
+    if (kind === "linked worktree") expect(gitDir).not.toBe(commonDir);
+    for (const metadata of new Set([gitDir, commonDir])) {
+      const cacheDir = path.join(metadata, "refs");
+      const ref = modelCallCacheEntryPath(cacheDir, "a".repeat(64));
+      mkdirSync(path.dirname(ref), { recursive: true });
+      writeFileSync(ref, "loose ref\n");
+      const old = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+      utimesSync(ref, old, old);
+      await expect(createModelCallCache({ dir: cacheDir, repoRoot, runFingerprint: "metadata", logger: fakeLogger(), telemetry: fakeTelemetry().recorder }))
+        .rejects.toMatchObject({ code: "config_error", message: expect.stringContaining("git metadata") });
+      expect(readFileSync(ref, "utf8")).toBe("loose ref\n");
+    }
+  });
+
   it("evicts only files in the versioned model-call cache layout", async () => {
     const repoRoot = tempGitRepo();
     const cacheDir = path.join(repoRoot, ".codegenie", "cache");
