@@ -52,6 +52,8 @@ export type ToolResultRecords = {
   searchExcerptFlags?: boolean[];
   /** Complete source lines encoded by each record, excluding location-only rows. */
   recordRanges?: DeliveredSourceRange[][];
+  /** Indices of changed source rows in a bounded, consecutive read. */
+  changedSourceRows?: number[];
 };
 
 export type ToolExecutionResult = {
