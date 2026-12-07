@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+
+- The agent skill provides commands for each supported review target, including local changes, branches, commits and pull requests. [#541](https://github.com/0xPolygon/codegenie/issues/541) · [PR #548](https://github.com/0xPolygon/codegenie/pull/548)
+- Use `--base` with `--staged` or `--uncommitted` to review committed and local changes together. Add `--include-untracked` to include non-ignored untracked files in an uncommitted review. [#542](https://github.com/0xPolygon/codegenie/issues/542) · [PR #549](https://github.com/0xPolygon/codegenie/pull/549)
+- Supply a description and review hints with `--context <file|->`. Input is read from stdin only when `-` is specified. [#543](https://github.com/0xPolygon/codegenie/issues/543) · [PR #555](https://github.com/0xPolygon/codegenie/pull/555)
+
+### Changed
+
+- Updated `@earendil-works/pi-ai` to 1.8.0 and refreshed the model catalog. [PR #557](https://github.com/0xPolygon/codegenie/pull/557)
+
+### Fixed
+
+- Packets skipped because their token reservation was denied now make the review incomplete instead of failed. [#552](https://github.com/0xPolygon/codegenie/issues/552) · [PR #555](https://github.com/0xPolygon/codegenie/pull/555)
+- Local review snapshots preserve same-size unstaged edits when file and index timestamps coincide. [#547](https://github.com/0xPolygon/codegenie/issues/547) · [PR #551](https://github.com/0xPolygon/codegenie/pull/551)
+- Files whose names start with `-` can be read and reviewed safely. [#546](https://github.com/0xPolygon/codegenie/issues/546) · [PR #554](https://github.com/0xPolygon/codegenie/pull/554)
+- Cache preflight protects tracked files and Git metadata from eviction, including pathspec-like names and symlinked cache locations. [#553](https://github.com/0xPolygon/codegenie/issues/553) · [PR #556](https://github.com/0xPolygon/codegenie/pull/556)
+
+### Release process
+
+- Signed version tags can stage npm releases through Trusted Publishing. The package owner must complete the setup in [RELEASING.md](RELEASING.md) before using the workflow. [PR #16](https://github.com/0xPolygon/codegenie/pull/16)
+
 ## 0.10.0
 
 ### Changed
