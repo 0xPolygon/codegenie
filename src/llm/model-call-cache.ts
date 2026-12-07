@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Dirent } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { sha256Hex } from "../util/hashing.js";
@@ -37,9 +37,10 @@ const MAX_CACHE_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_BYTES = 500 * 1024 * 1024;
 
 export async function createModelCallCache(opts: CreateModelCallCacheOptions): Promise<ModelCallCache> {
-  const dir = path.resolve(opts.repoRoot, opts.dir);
-  refuseTrackedCacheDirectory(opts.repoRoot, dir);
-  if (path.relative(path.resolve(opts.repoRoot, ".codegenie"), dir).split(path.sep)[0] !== "..") {
+  const repoRoot = resolveCachePath(path.resolve(opts.repoRoot));
+  const dir = resolveCachePath(path.resolve(opts.repoRoot, opts.dir));
+  refuseTrackedCacheDirectory(repoRoot, dir, opts.telemetry);
+  if (path.relative(path.resolve(repoRoot, ".codegenie"), dir).split(path.sep)[0] !== "..") {
     provisionCodegenieGitignore(opts.repoRoot);
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -143,9 +144,54 @@ function cacheEntryPath(dir: string, key: string): string {
   return path.join(dir, `v${MODEL_CALL_CACHE_SCHEMA_VERSION}`, key.slice(0, 3), `${key}.json`);
 }
 
-function refuseTrackedCacheDirectory(repoRoot: string, dir: string): void {
+function resolveCachePath(target: string): string {
+  let ancestor = target;
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      return path.join(realpathSync(ancestor), ...missing);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new CodegenieError("config_error", "failed to resolve model-call cache path", { cause });
+      }
+      try {
+        lstatSync(ancestor);
+        // A dangling symlink exists, but its target cannot be resolved.
+        throw new CodegenieError("config_error", "failed to resolve model-call cache path", { cause });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) throw new CodegenieError("config_error", "failed to resolve model-call cache path", { cause });
+      missing.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
+}
+
+function refuseTrackedCacheDirectory(repoRoot: string, dir: string, telemetry: TelemetryRecorder): void {
+  for (const flag of ["--git-dir", "--git-common-dir"]) {
+    const metadata = spawnSync("git", ["-C", repoRoot, "rev-parse", "--path-format=absolute", flag], { encoding: "utf8" });
+    if (metadata.status !== 0 || !metadata.stdout.endsWith("\n")) {
+      throw new CodegenieError("config_error", "failed to inspect model-call cache directory tracking status", {
+        context: { dir, status: metadata.status, stderr: metadata.stderr?.trim() }, cause: metadata.error
+      });
+    }
+    const metadataPath = metadata.stdout.slice(0, -1);
+    let gitDir: string;
+    try {
+      if (!path.isAbsolute(metadataPath)) throw new Error("Git returned a non-absolute metadata path");
+      gitDir = realpathSync(metadataPath);
+    } catch (cause) {
+      throw new CodegenieError("config_error", "failed to resolve git metadata path", { cause });
+    }
+    const relativeToGit = path.relative(gitDir, dir);
+    if (relativeToGit === "" || (relativeToGit !== ".." && !relativeToGit.startsWith(`..${path.sep}`) && !path.isAbsolute(relativeToGit))) {
+      throw new CodegenieError("config_error", "model-call cache directory is inside git metadata", { context: { dir } });
+    }
+  }
   const relative = path.relative(repoRoot, dir);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     return;
   }
   if (relative === "") {
@@ -154,7 +200,20 @@ function refuseTrackedCacheDirectory(repoRoot: string, dir: string): void {
     });
   }
 
-  const result = spawnSync("git", ["-C", repoRoot, "ls-files", "--", relative], {
+  let current = repoRoot;
+  for (const component of relative.split(path.sep)) {
+    current = path.join(current, component);
+    try {
+      lstatSync(path.join(current, ".git"));
+      telemetry.event({ stage: 0, level: "warn", message: "model-call cache refused inside nested git repository" });
+      throw new CodegenieError("config_error", "model-call cache directory is inside a nested git repository");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+    }
+  }
+
+  const result = spawnSync("git", ["-C", repoRoot, "--literal-pathspecs", "ls-files", "-z", "--", relative], {
     encoding: "utf8"
   });
   if (result.status !== 0) {
@@ -163,9 +222,9 @@ function refuseTrackedCacheDirectory(repoRoot: string, dir: string): void {
       cause: result.error
     });
   }
-  if (result.status === 0 && result.stdout.trim().length > 0) {
+  if (result.stdout.length > 0) {
     throw new CodegenieError("config_error", "model-call cache directory contains git-tracked files", {
-      context: { dir, tracked: result.stdout.trim().split(/\r?\n/).slice(0, 5) }
+      context: { dir, tracked: result.stdout.split("\0").filter(Boolean).slice(0, 5) }
     });
   }
 }
@@ -204,24 +263,36 @@ function listCacheFiles(dir: string): CacheFileInfo[] {
       continue;
     }
     const versionDir = path.join(dir, version.name);
+    if (!isRealDirectory(versionDir)) continue;
     for (const shard of readCacheDirectory(versionDir)) {
       if (!shard.isDirectory() || !/^[0-9a-f]{3}$/u.test(shard.name)) {
         continue;
       }
       const shardDir = path.join(versionDir, shard.name);
+      if (!isRealDirectory(shardDir)) continue;
       for (const entry of readCacheDirectory(shardDir)) {
         if (!entry.isFile() || !/^[0-9a-f]{64}\.json$/u.test(entry.name) || !entry.name.startsWith(shard.name)) {
           continue;
         }
         const entryPath = path.join(shardDir, entry.name);
-        const stat = statSync(entryPath, { throwIfNoEntry: false });
-        if (stat) {
+        const stat = lstatSync(entryPath, { throwIfNoEntry: false });
+        if (stat?.isFile()) {
           files.push({ path: entryPath, size: stat.size, mtimeMs: stat.mtimeMs });
         }
       }
     }
   }
   return files;
+}
+
+function isRealDirectory(dir: string): boolean {
+  try {
+    return lstatSync(dir).isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
+  }
 }
 
 function readCacheDirectory(dir: string): Dirent[] {
