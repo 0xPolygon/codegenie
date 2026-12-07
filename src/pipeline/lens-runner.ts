@@ -101,15 +101,19 @@ export async function runLensPackets(
     }
     const packetId = outcome.task.packetId ?? "unknown";
     const budgetSkipped = isBudgetExhaustedError(outcome.error);
+    const reviewOutcome = budgetSkipped ? "not_dispatched" : outcome.outcome;
+    const skipped = reviewOutcome === "not_dispatched";
+    const diagnostic = reviewDiagnostic(7, outcome.error, packetId, reviewOutcome);
+    if (budgetSkipped) diagnostic.code = "budget_exhausted";
     telemetry.event({
       stage: 7,
-      level: outcome.outcome === "not_dispatched" || budgetSkipped ? "warn" : "error",
-      message: `packet_review_${budgetSkipped ? "not_dispatched" : outcome.outcome}`,
+      level: skipped ? "warn" : "error",
+      message: `packet_review_${reviewOutcome}`,
       packetId,
       workerId: outcome.task.workerId,
       data: {
         error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error ?? ""),
-        ...(isCodegenieError(outcome.error) ? { errorCode: outcome.error.code } : {})
+        ...(budgetSkipped || isCodegenieError(outcome.error) ? { errorCode: diagnostic.code } : {})
       }
     });
     return {
@@ -119,8 +123,8 @@ export async function runLensPackets(
       findings: [],
       followUpHints: [],
       uncertainties: [],
-      diagnostics: [reviewDiagnostic(7, outcome.error, packetId, outcome.outcome)],
-      status: outcome.outcome === "not_dispatched" || budgetSkipped ? "skipped" : "failed"
+      diagnostics: [diagnostic],
+      status: skipped ? "skipped" : "failed"
     };
   });
   // Match results by the OUTCOME's own packet identity: schedule() returns

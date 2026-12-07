@@ -40,6 +40,7 @@ import type {
   RepositoryToolsHost,
   ResolvedReviewInput,
   ReviewCommandTarget,
+  ReviewContext,
   ReviewInput,
   ReviewPacket,
   ReviewPlan,
@@ -76,6 +77,7 @@ type RunReviewOverrides = {
   runArtifactDir?: string;
   format?: OutputFormat;
   postGithubComments?: boolean;
+  reviewContext?: ReviewContext;
   configWarnings?: ConfigWarning[];
   conciseTargetErrors?: boolean;
   writeOutput?: (text: string) => void;
@@ -126,6 +128,7 @@ export async function runReview(
   assertRepositoryToolSurfaceAvailable(config.review.toolSurface);
   const repoRoot = await resolveRunRepoRoot(overrides.repoRoot);
   const run = await startRun(config, input, repoRoot, overrides);
+  const reviewContext = overrides.reviewContext;
   let retainedReview: ReviewResult | undefined;
 
   try {
@@ -136,6 +139,18 @@ export async function runReview(
       message: "stage_started",
       data: { name: "input_resolution" }
     });
+    if (reviewContext !== undefined) {
+      run.telemetry.event({
+        stage: 1,
+        level: "info",
+        message: "review context loaded",
+        data: {
+          ...reviewContextCounts(reviewContext),
+          ...(reviewContext.description !== undefined ? { descriptionSha256: sha256Hex(reviewContext.description) } : {}),
+          ...(reviewContext.hints !== undefined ? { hintsSha256: sha256Hex(reviewContext.hints) } : {})
+        }
+      });
+    }
     const { resolved, git } = await resolveInput(input, config, run, repoRoot, overrides);
     const gitOptions = git !== undefined ? { git } : {};
     throwIfHardAborted(run);
@@ -228,7 +243,8 @@ export async function runReview(
     }
     const dossier = await buildPlannerDossier(resolved, kept, fileFacts, decisions, repoIndex, run.telemetry, {
       lenses: services.lenses,
-      allFiles: diff.files
+      allFiles: diff.files,
+      ...(reviewContext?.description !== undefined ? { description: reviewContext.description } : {})
     });
     const plannerResult = overrides.plannerReplay !== undefined
       ? await replayPlanner(overrides.plannerReplay, dossier, resolved.rawDiff, run.telemetry)
@@ -243,7 +259,7 @@ export async function runReview(
       await buildReviewPackets(plannerResult.plan, kept, fileFacts, repoIndex, run.telemetry, {
         config,
         enabledLenses: services.lenses.filter((lens) => lens.enabled).map((lens) => lens.id),
-        reviewContext: packetReviewContextFromDossier(dossier),
+        reviewContext: packetReviewContextFromDossier(dossier, reviewContext?.hints),
         signal: run.abort.signal
       }),
       plannerResult.plan,
@@ -383,7 +399,7 @@ export async function runReview(
         }
       });
     }
-    finalReview.runStats = buildRunStats(config, resolved, run, plannerResult.plannerCoverage, services.runner.stageModels);
+    finalReview.runStats = buildRunStats(config, resolved, run, reviewContext, plannerResult.plannerCoverage, services.runner.stageModels);
     await renderOutputs(finalReview, overrides, run.telemetry);
     const failed = finalReview.health?.status === "failed";
     const failure = finalReview.health?.diagnostics.find((diagnostic) => diagnostic.kind === "failure");
@@ -1054,7 +1070,7 @@ async function maybeZeroWork(
   await maybePublishToGitHub(result, resolved, config, run.telemetry, {
     ...(overrides.github !== undefined ? { github: overrides.github } : {})
   });
-  result.runStats = buildRunStats(config, resolved, run);
+  result.runStats = buildRunStats(config, resolved, run, overrides.reviewContext);
   await renderOutputs(result, overrides, run.telemetry);
   run.telemetry.event({ stage: 2, level: "info", message: "zero_work_short_circuit", data: { totalHunks, reasons } });
   return result;
@@ -1456,6 +1472,7 @@ function buildRunStats(
   config: CodegenieConfig,
   resolved: ResolvedReviewInput,
   run: RunContext,
+  reviewContext?: ReviewContext,
   plannerCoverage?: ReviewRunStats["plannerCoverage"],
   stageModels?: ReviewRunStats["stageModels"]
 ): ReviewRunStats {
@@ -1469,12 +1486,20 @@ function buildRunStats(
     codegenie: codegenieVersionInfo(),
     ...(stageTimings.length > 0 ? { stageTimings } : {}),
     ...(plannerCoverage !== undefined ? { plannerCoverage } : {}),
+    ...(reviewContext !== undefined ? { reviewContext: reviewContextCounts(reviewContext) } : {}),
     git: {
       repo: resolved.pr ? `${resolved.pr.owner}/${resolved.pr.repo}` : path.basename(resolved.repoRoot),
       base: resolved.baseRefName ?? shortRef(resolved.baseRef ?? resolved.mergeBase ?? "unknown"),
       head: resolved.headRefName ?? shortRef(resolved.headRef ?? resolved.headSha ?? "unknown"),
       ...(resolved.headSha !== undefined ? { headSha: resolved.headSha } : {})
     }
+  };
+}
+
+function reviewContextCounts(context: ReviewContext): NonNullable<ReviewRunStats["reviewContext"]> {
+  return {
+    ...(context.description !== undefined ? { descriptionChars: context.description.length } : {}),
+    ...(context.hints !== undefined ? { hintsChars: context.hints.length } : {})
   };
 }
 

@@ -3,6 +3,7 @@ import type { IntentSignal, IntentSignals } from "../types.js";
 type IntentSource = IntentSignal["source"];
 
 type IntentSignalInput = {
+  description?: string;
   pr?: {
     title?: string;
     body?: string;
@@ -139,6 +140,10 @@ function intentEntries(input: IntentSignalInput): Array<{ source: IntentSource; 
     if (body) {
       entries.push({ source: "commit_body", text: body, ...(commit.sha !== undefined ? { sha: commit.sha } : {}) });
     }
+  }
+  const description = input.description?.trim();
+  if (description) {
+    entries.push({ source: "description", text: description });
   }
   return entries;
 }

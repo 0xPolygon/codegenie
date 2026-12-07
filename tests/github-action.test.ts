@@ -1301,11 +1301,11 @@ describe("github-action entrypoint", () => {
     expect(env.OPENROUTER_API_KEY).toBe(secret);
   });
 
-  it("expands the model spec into the synthesized review argv", async () => {
+  it("expands the model spec into review argv without forwarding a context input", async () => {
     const fake = createFakeComments();
     let reviewArgv: string[] = [];
     await executeGitHubActionCommand(["--model", "anthropic/claude-opus-5:xhigh"], {
-      env: actionEnv(issueCommentPayload(), "issue_comment"),
+      env: { ...actionEnv(issueCommentPayload(), "issue_comment"), INPUT_CONTEXT: "requester-context.md" },
       issueComments: fake.client,
       minEditIntervalMs: 0,
       writeOutput: () => undefined,
