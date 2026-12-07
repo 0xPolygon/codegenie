@@ -3,7 +3,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { createGitClient } from "../src/git/git-client.js";
-import { assertSafeRefspec, runGit, runGitCapped, scrubSubprocessValue } from "../src/git/subprocess.js";
+import { assertSafePath, assertSafeRefspec, runGit, runGitCapped, scrubSubprocessValue } from "../src/git/subprocess.js";
 import { CodegenieError } from "../src/util/errors.js";
 import { commitAll, git, initRepo, writeRepoFile } from "./helpers/git.js";
 
@@ -17,9 +17,7 @@ describe("git client", () => {
     await expect(client.revParse("--upload-pack=x")).rejects.toMatchObject({
       code: "invalid_args"
     } satisfies Partial<CodegenieError>);
-    await expect(client.catFile("HEAD", "--evil")).rejects.toMatchObject({
-      code: "invalid_args"
-    } satisfies Partial<CodegenieError>);
+    expect(() => assertSafePath("--evil")).toThrow("must not start with '-'");
   });
 
   it("keeps ancestry syntax in commit resolution and out of named refs", async () => {
@@ -156,6 +154,29 @@ describe("git client", () => {
 
     await expect(client.lsFiles(["--not-a-flag.txt"])).resolves.toEqual(["--not-a-flag.txt"]);
     await expect(client.lsTreeEntry("HEAD", "--not-a-flag.txt")).resolves.toMatchObject({ type: "blob" });
+  });
+
+  it("reads option-like and pathspec-like filenames literally without executing options", async () => {
+    const repo = initRepo();
+    const names = ["--output=x", "-c core.pager=touch PWNED", "--upload-pack=touch PWNED", ":(glob)*.txt", "line\nname.txt"];
+    for (const name of names) writeRepoFile(repo, name, `content for ${name}\n`);
+    writeRepoFile(repo, "other.txt", "different\n");
+    commitAll(repo, "literal names");
+    const client = createGitClient(repo);
+    for (const name of names) {
+      await expect(client.catFile("HEAD", name)).resolves.toBe(`content for ${name}\n`);
+      await expect(client.catFilePrefix("HEAD", name, { maxBytes: 4096, maxLines: 10 })).resolves.toContain(`content for ${name}`);
+      const entry = await client.lsTreeEntry("HEAD", name);
+      expect(entry?.type).toBe("blob");
+      expect(entry?.oid).toBe(git(repo, ["rev-parse", `HEAD:${name}`]).trim());
+      await expect(client.lsFiles([name])).resolves.toEqual([name]);
+      const matches = await client.grep("HEAD", "content for", { fixedString: true, paths: [name], positioned: true });
+      expect(matches.map(match => match.path)).toEqual([name]);
+    }
+    expect(existsSync(path.join(repo, "x"))).toBe(false);
+    expect(existsSync(path.join(repo, "PWNED"))).toBe(false);
+    await expect(client.catFile("--output=x", "other.txt")).rejects.toMatchObject({ code: "invalid_args" });
+    await expect(client.catFile("HEAD", "bad\0name")).rejects.toMatchObject({ code: "invalid_args" });
   });
 
   it("lists the full tree without accepting a glob pathspec", async () => {
