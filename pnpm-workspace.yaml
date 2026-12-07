@@ -4,6 +4,9 @@ minimumReleaseAgeExclude:
   - '@earendil-works/pi-schema@1.6.0 || 1.6.1 || 1.7.0'
   - openai@7.59.0
 
+overrides:
+  'ws@>=8.0.0 <8.23.0': 8.23.0
+
 # tree-sitter-solidity mis-spells its optional-peer metadata key as
 # `tree_sitter`, so npm reads `tree-sitter` as a *required* peer, installs the
 # native package, and compiles it from source — which fails against Node >= 23
