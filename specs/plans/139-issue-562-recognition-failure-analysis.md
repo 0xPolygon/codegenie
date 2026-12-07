@@ -4,7 +4,7 @@
 - Issue: #562. Owner of plan: `architect`. Inputs: data inventory (`lead-dev`), end-to-end trace walk (`lead-dev-2`), prior-evidence synthesis (`architect-2`). The inputs and every case-level file stay private.
 - Code and builds read at master 6c2a02e.
 - This plan designs an offline characterisation. It does not design a fix. A lever needs the owner's review of the result first (#562).
-- Revision 1: answers `architect-2`'s challenge on a145ccb9 (outcome-first trace, notice evidence, non-circular comparison, held-out isolation, replay dropped, prior work split) and `reviewer`'s finding (sheets sealed until evidence maps are reconciled).
+- Revision 1: answers `architect-2`'s challenge on a145ccb9 (outcome-first trace, notice evidence, non-circular comparison, held-out isolation, replay dropped, prior work split) and `reviewer`'s finding (sheets sealed until evidence maps are reconciled). Revision 2: `architect-2`'s measurement rules on 3aaf3344 (Phase B for every unit, two separate visibility quantities, frozen feature definitions).
 
 ## Decision summary
 
@@ -49,7 +49,7 @@
 - #515's combined build gained 11→19/36 on dev with no component attribution. Do not read it as "lean wording helps".
 - #485 found zero registered losses after Stage 7 in its arms. That is specific to that cohort, not a reason to skip the downstream joins here.
 - #495 is open: the promoted-uncertainty keep rate fell, which is not missed-cause evidence.
-- #526 is open: medium-confidence false claims in the leads-on arm.
+- #526 is open: medium-severity false claims in the leads-on arm.
 - #527 is open: unchanged specification prose against changed behaviour.
 - Stage 10 has historically suppressed findings on confidence (the composition confidence cliff).
 
@@ -99,7 +99,11 @@ Record exactly one sub-state, together with the visibility level.
 
 Positive text wins whatever the visibility level. Returned thinking is partial even when it is present on every turn.
 
-**Unresolved interval.** A P4 `no-matching-statement` row places the loss somewhere in the interval between delivery and submission. Report its visibility mix. The share of P4 misses at visibility `none` or `some-turns` is the "unknown" share; its denominator is all dev misses at P4.
+**Unresolved interval.** A P4 `no-matching-statement` row places the loss somewhere in the interval between delivery and submission. Publish two separate quantities, each with `n/a` when its denominator is zero:
+- **Unresolved observable trajectory:** P4 `no-matching-statement` rows out of all P4 rows, cross-tabulated by visibility level.
+- **Incomplete turn coverage:** P4 rows at visibility `some-turns` or `none` out of all P4 rows.
+
+The second quantity is never presented as an estimate of non-recognition or of unresolved trajectories.
 
 **Dismissal premise types** (`dismissed` only):
 
@@ -131,7 +135,7 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
 | `contract` | Cross-component contract |
 | `other` | Other, with free text |
 
-- **Evidence location**, one code:
+- **Evidence location:** every code that applies, because the set can span several locations:
 
 | Code | Where the evidence lives |
 | --- | --- |
@@ -140,7 +144,7 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
 | `other-changed` | Another file in the diff |
 | `unchanged-repo` | An unchanged file in the repository |
 | `base-side` | Removed code only |
-| `external` | Outside the repository |
+| `external` | Outside the repository. The map names the source (document, provider behaviour or version), or records `source-unknown`. |
 
 - **Author framing:** `asserted` when same-change intent text, a commit message, docs or tests state the buggy behaviour as intended; otherwise `none`.
 
@@ -152,11 +156,17 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
 
 **Computed per unit:**
 - **P0–P3**, keeping filter or plan, packet or dispatch, and model delivery separate. Delivery means bytes in the actual requests. A tool result counts only when its body appears in a later request.
-- **Delivery of the sufficient set:** `all`, `part` or `none`.
-- **Attention per covering worker:**
-  - tool calls and characters spent on the anchor file versus elsewhere;
+- **Delivery of the sufficient set:**
+  - `all` only when the whole set reached **one** worker before that worker's submission. Evidence split across different workers does not count.
+  - `part` when some of it reached some worker.
+  - `none` otherwise.
+  - `n/a` for lines outside the repository (`external`).
+- **Attention**, for the covering worker that reached the furthest point (ties go to the lowest packet ID):
+  - tool calls on the anchor file, out of all its tool calls (`n/a` when it made no tool calls);
   - the packet's hunk count and changed rows, and the anchor's position in it;
   - coverage level and lens.
+
+  These are reported as raw values. They are not binned.
 - **Visibility level.**
 - **Downstream joins** by candidate ID, including merged candidate IDs.
 
@@ -165,7 +175,10 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
   - the oracle and the locked evidence map;
   - the covering workers' actual requests and the full visible response text;
   - the accepted submissions from every worker in the review: findings, hints, uncertainties and `noFindingReason`.
-- **Phase B** (P5–P7): candidate bodies, verifier bodies and final bodies, with the reader-visible body up to `<details>`.
+- **Phase B** (P5–P7), one sheet for **every** unit, whatever its Phase A labels:
+  - all candidate bodies, verifier bodies and final reader-visible bodies (up to `<details>`) in the review;
+  - the ID, merge and equivalent-candidate links;
+  - an empty sheet when no downstream record exists.
 
 **Cue-free metadata:** no grade, arm, build, run ID, draw number or outcome-bearing file name. Units are shuffled with a fixed seed. The key is sealed.
 
@@ -177,7 +190,7 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
 
 **Lock order:**
 1. Evidence maps are locked and reconciled before any trace access. Generated sheets stay sealed until then (see section 5).
-2. All Phase A locks are made before any Phase B sheet or key is released.
+2. All Phase A locks are made before any Phase B sheet is released. Phase B sheets go to every unit, independent of the Phase A labels and of the E1 key.
 3. The grade key opens only after both lanes lock Phase B.
 
 **Phase A codes:**
@@ -185,7 +198,11 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
 - whether an exact or adjacent predicate appears in any accepted submission;
 - **framing adopted:** `yes` when visible text or a premise restates an `asserted` framing; otherwise `no` or `unknown`.
 
-**Phase B codes:** whether each downstream body states the exact predicate, an adjacent one, or neither. A shared title or anchor is not a match.
+**Phase B codes:**
+- Check every unit's final visible output, then every candidate and verifier body, for the exact predicate, an adjacent one, or neither.
+- Link exact matches back through IDs, merges and equivalent candidates. An exact match found here supersedes the Phase A code.
+- A rejected duplicate is not a P6 loss when a surviving sibling carries the predicate.
+- A shared title or anchor is not a match.
 
 **Recommended lanes** (operator decides):
 - lane 1: `architect-2`;
@@ -220,10 +237,12 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
 
 Report each with draws and distinct cause definitions. Repeated draws of one case are paired observations, not extra cases.
 
-**Feature contrast:** for each feature value (evidence location, bug class, framing asserted or adopted, sufficient-set delivery, adjacent predicate stated, attention terciles), give:
+**Feature contrast:** for each feature value (evidence location, multi-label, counted per label; bug class; framing asserted or adopted; sufficient-set delivery; adjacent predicate stated), give:
 - missed draws out of 48;
 - found draws out of 60;
 - the number of distinct definitions supporting each side.
+
+**Attention:** the attention metrics are reported as distributions (median and range) for missed and found draws. They are not binned.
 
 **Patterns:** a pattern is a cell of loss point × feature value among misses with at least 3 missed draws across at least 2 distinct definitions. It is shown alongside the same feature's found rate. Patterns are ranked by distinct definitions, then by missed draws.
 
@@ -283,7 +302,7 @@ If the owner later wants the hidden-reasoning share reduced, that needs a separa
 | 1 | `lead-dev` | Sheets, deterministic P0–P3 and feature tables, seed and sealed key | ½–1 day |
 | C | Both lanes | Calibration round 1 (round 2 if needed), then freeze | ¼–½ day |
 | 2a | Both lanes | Phase A locks for the 108 dev units | 1 day |
-| 2b | Both lanes | Phase B locks for units with a submitted predicate | ¼ day |
+| 2b | Both lanes | Phase B locks for all 108 dev units | ½ day |
 | R | `lead-dev-2` tie-break; `architect` records | Reconciled codes and agreement before reconciliation | ¼ day |
 | A | `architect`; `architect-2` checks | Loss-point counts, feature contrast, patterns, paired contrasts, private example traces | ¼ day |
 | H | Both lanes | Held-out maps, then sheets, using the frozen rules; reported separately | ½ day |
@@ -312,9 +331,9 @@ If the owner later wants the hidden-reasoning share reduced, that needs a separa
 - **Held-out disagreement:** if held-out's most common loss point or P4 sub-state differs from dev's, report both. Do not adjust anything.
 
 **What changes the plan:**
-- **Undelivered evidence:** if the sufficient set is undelivered (`none`) in at least 10 of the 48 dev misses and is delivered more often among found draws, tell `operator` before the pattern step. This reopens a delivery question that #561 and #499 treated as closed.
+- **Undelivered evidence:** if the sufficient set is undelivered (`none`) in at least 10 of the 48 dev misses and is delivered more often among found draws, tell `operator` before the pattern step. #561 measured only anchor delivery and left off-anchor evidence open, so this result would answer that open question.
 - **Downstream losses:** if at least 5 dev misses have their loss point at P5–P7, report that subset separately as a downstream question.
-- **Taxonomy:** if `other` exceeds 10% of dev definitions on bug class or evidence location, add one code at calibration. This is allowed only at calibration.
+- **Taxonomy:** if bug class `other` exceeds 10% of dev definitions, add one code at calibration. This is allowed only at calibration.
 
 ## Risks
 
