@@ -3,7 +3,7 @@
 > Generated from the pi model registry ([models.dev](https://models.dev)) — do not edit by hand.
 > Regenerate with `make models-list`.
 
-codegenie is multi-provider: **1701 models** across **42 providers**. Use any of them as:
+codegenie is multi-provider: **1666 models** across **42 providers**. Use any of them as:
 
 - `codegenie review --provider <provider> --model <model> [--reasoning <level>]`
 - `codegenie provider use <fuzzy>` (e.g. `use opus`) to set a default
@@ -123,6 +123,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `eu.anthropic.claude-sonnet-5` | Claude Sonnet 5 (EU) | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `eu.anthropic.claude-sonnet-5-5` | Claude Sonnet 5.5 (EU) | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `eu.mistral.pixtral-large-2502-v1:0` | Pixtral Large (25.02) (EU) | 128k | 8192 | — |
+| `global.amazon.ergo-1.0` | Ergo 1.0 (Global) | 1048576 | 131072 | minimal, low, medium, high |
 | `global.amazon.nova-2-lite-v1:0` | Nova 2 Lite (Global) | 1000k | 65535 | minimal, low, medium, high |
 | `global.anthropic.claude-fable-5` | Claude Fable 5 (Global) | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `global.anthropic.claude-fable-5-1` | Claude Fable 5.1 (Global) | 1000k | 128k | minimal, low, medium, high, xhigh, max |
@@ -222,6 +223,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `qwen.qwen3-vl-235b-a22b` | Qwen3 VL 235B A22B Instruct | 262144 | 262k | — |
 | `us-gov.openai.gpt-oss-120b-1:0` | gpt-oss-120b (GovCloud) | 128k | 16384 | minimal, low, medium, high |
 | `us-gov.openai.gpt-oss-20b-1:0` | gpt-oss-20b (GovCloud) | 128k | 16384 | minimal, low, medium, high |
+| `us.amazon.ergo-1.0` | Ergo 1.0 (US) | 1048576 | 131072 | minimal, low, medium, high |
 | `us.amazon.nova-2-lite-v1:0` | Nova 2 Lite (US) | 1000k | 65535 | minimal, low, medium, high |
 | `us.amazon.nova-lite-v1:0` | Nova Lite (US) | 300k | 10k | — |
 | `us.amazon.nova-micro-v1:0` | Nova Micro (US) | 128k | 10k | — |
@@ -300,8 +302,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `claude-opus-4-8` | Claude Opus 4.8 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `claude-opus-5` | Claude Opus 5 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `claude-opus-5-5` | Claude Opus 5.5 | 1000k | 128k | low, medium, high, xhigh, max |
-| `claude-sonnet-4-5` | Claude Sonnet 4.5 (latest) | 200k | 64k | minimal, low, medium, high |
-| `claude-sonnet-4-5-20250929` | Claude Sonnet 4.5 | 200k | 64k | minimal, low, medium, high |
 | `claude-sonnet-4-6` | Claude Sonnet 4.6 | 1000k | 128k | minimal, low, medium, high, max |
 | `claude-sonnet-5` | Claude Sonnet 5 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `claude-sonnet-5-5` | Claude Sonnet 5.5 | 1000k | 128k | low, medium, high, xhigh, max |
@@ -357,24 +357,19 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `deepseek-ai/DeepSeek-V4-Flash-0731` | DeepSeek V4 Flash 0731 | 1048576 | 384k | low, high, max |
 | `deepseek-ai/DeepSeek-V4-Pro-0813` | DeepSeek V4 Pro 0813 | 1048576 | 262144 | low, high, max |
-| `deepseek-ai/DeepSeek-V4.1-Flash` | DeepSeek V4.1 Flash | 1048576 | 262144 | high, max |
 | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | DeepSeek V4.1 Flash 1017 | 1048576 | 262144 | low, high, xhigh, max |
 | `deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast` | DeepSeek V4.1 Flash 1017 Fast | 1048576 | 262144 | low, high, xhigh, max |
-| `deepseek-ai/DeepSeek-V4.1-Flash-Fast` | DeepSeek V4.1 Flash Fast | 1048576 | 131072 | high, max |
 | `meta-models/muse-spark-open` | Muse Spark Open | 1048576 | 1048576 | low, medium, high, xhigh |
 | `moonshotai/Kimi-K3` | Kimi K3 | 1048576 | 262144 | low, high, max |
 | `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro | 1048576 | 1048576 | low, medium, high, max |
-| `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B` | Nemotron 3 Ultra | 202800 | 202800 | high |
 | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B` | Nemotron 3.5 Super VL | 1048576 | 1048576 | high |
-| `openai/gpt-oss-120b` | OpenAI GPT 120B | 128072 | 128072 | minimal, low, medium, high, xhigh, max |
 | `reflection/Beam-1.0` | Beam | 1048576 | 131072 | minimal, low, medium, high, xhigh, max |
 | `zai-org/GLM-5.2` | GLM 5.2 | 1048576 | 262144 | high, max |
-| `zai-org/GLM-5.2-Fast` | GLM 5.2 Fast | 1048576 | 262144 | high, max |
 | `zai-org/GLM-5.3` | GLM 5.3 | 1048576 | 262144 | low, high, max |
 | `zai-org/GLM-5.3-Fast` | GLM 5.3 Fast | 1048576 | 262144 | low, high, max |
 | `zai-org/GLM-5.3-Flash` | GLM 5.3 Flash | 1048576 | 131072 | low, high, max |
+| `zai-org/GLM-5.4` | GLM 5.4 | 1048576 | 262144 | low, high, max |
 
 ## cerebras
 
@@ -480,7 +475,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `accounts/fireworks/models/glm-5p3-flash` | GLM 5.3 Flash | 1048573 | 131072 | low, high, max |
 | `accounts/fireworks/models/hy4-flash` | Hy4 flash | 524288 | 65536 | high |
 | `accounts/fireworks/models/inkling-2-mini` | Inkling 2 Mini | 1048576 | 65536 | minimal, low, medium, high, xhigh, max |
-| `accounts/fireworks/models/inkling-2-small` | Inkling 2 Small | 1048576 | 131072 | minimal, low, medium, high, xhigh, max |
+| `accounts/fireworks/models/inkling-2-small` | Inkling 2 Small | 1048576 | 262144 | minimal, low, medium, high, xhigh, max |
 | `accounts/fireworks/models/kimi-k3` | Kimi K3 | 1048576 | 1048576 | low, high, max |
 | `accounts/fireworks/models/kimi-k3p1-pro` | Kimi K3.1 Pro | 1048576 | 1048576 | low, high, max |
 | `accounts/fireworks/models/minimax-m3` | MiniMax-M3 | 512k | 512k | low, medium, high |
@@ -509,6 +504,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `accounts/fireworks/routers/glm-latest` | GLM Latest | 1048573 | 262144 | low, high, max |
 | `accounts/fireworks/routers/kimi-fast-latest` | Kimi Fast Latest | 1048576 | 1048576 | low, medium, high, max |
 | `accounts/fireworks/routers/kimi-k3-fast` | Kimi K3 Fast | 1048576 | 1048576 | low, high, max |
+| `accounts/fireworks/routers/kimi-k3-spot` | Kimi K3 Spot | 1048576 | 1048576 | low, high, max |
 | `accounts/fireworks/routers/kimi-k3-us` | Kimi K3 (US) | 1048576 | 1048576 | low, high, max |
 | `accounts/fireworks/routers/kimi-k3p1-pro-ultrafast` | Kimi K3.1 Pro Ultra-fast | 1048576 | 1048576 | low, high, max |
 | `accounts/fireworks/routers/kimi-k3p1-pro-us` | Kimi K3.1 Pro (US) | 1048576 | 1048576 | low, high, max |
@@ -558,9 +554,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `gemini-2.5-flash` | Gemini 2.5 Flash | 1048576 | 65536 | minimal, low, medium, high |
-| `gemini-2.5-flash-lite` | Gemini 2.5 Flash-Lite | 1048576 | 65536 | minimal, low, medium, high |
-| `gemini-2.5-pro` | Gemini 2.5 Pro | 1048576 | 65536 | minimal, low, medium, high |
 | `gemini-3-flash-preview` | Gemini 3 Flash Preview | 1048576 | 65536 | minimal, low, medium, high |
 | `gemini-3.1-flash-lite` | Gemini 3.1 Flash Lite | 1048576 | 65536 | minimal, low, medium, high |
 | `gemini-3.1-pro-preview` | Gemini 3.1 Pro Preview | 1048576 | 65536 | low, medium, high |
@@ -618,11 +611,10 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
+| `Amazon-FMR/Ergo` | Ergo 1.0 | 1048576 | 131072 | low, medium, high, xhigh, max |
 | `CohereLabs/command-a-plus-05-2026-bf16` | Command A Plus | 192k | 64k | minimal, low, medium, high |
-| `deepseek-ai/DeepSeek-R1` | DeepSeek-R1 | 64k | 32768 | minimal, low, medium, high |
 | `deepseek-ai/DeepSeek-R1-0528` | DeepSeek-R1-0528 | 163840 | 32768 | minimal, low, medium, high |
 | `deepseek-ai/DeepSeek-V3` | DeepSeek-V3 | 163840 | 8192 | — |
-| `deepseek-ai/DeepSeek-V3-0324` | DeepSeek V3 0324 | 131072 | 131072 | — |
 | `deepseek-ai/DeepSeek-V3.1` | DeepSeek-V3.1 | 163840 | 8192 | minimal, low, medium, high |
 | `deepseek-ai/DeepSeek-V3.2` | DeepSeek-V3.2 | 163840 | 65536 | minimal, low, medium, high |
 | `deepseek-ai/DeepSeek-V4-Flash` | DeepSeek V4 Flash | 1048576 | 384k | minimal, low, medium, high |
@@ -639,59 +631,50 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `google/gemma-4-31B-it` | Gemma 4 31B IT | 262144 | 32768 | minimal, low, medium, high |
 | `ibm-granite/granite-4.2-8b` | Granite 4.2 8B | 131072 | 117964 | low, high |
 | `inclusionAI/Ling-3.0-flash` | Ling 3.0 Flash | 131072 | 32768 | minimal, low, medium, high |
-| `inclusionAI/Ling-3.0-flash-Fin` | Ling 3.0 Flash Fin | 262144 | 32768 | minimal, low, medium, high |
 | `inclusionAI/Ling-3.0-flash-VL` | Ling 3.0 Flash VL | 131072 | 32768 | minimal, low, medium, high |
-| `inclusionAI/Ling-3.1-flash` | Ling 3.1 Flash | 1000k | 32768 | minimal, low, medium, high |
 | `inclusionAI/LingSante-3.1-air-VL` | LingSante 3.1 Air VL | 131072 | 32768 | minimal, low, medium, high |
+| `LiquidAI/LFM2.5-24B-A2B` | LFM2.5-24B-A2B | 128k | 128k | minimal, low, medium, high |
 | `meta-llama/Llama-3.1-70B-Instruct` | Llama-3.1-70B-Instruct | 131072 | 4096 | — |
 | `meta-llama/Llama-3.1-8B-Instruct` | Llama-3.1-8B-Instruct | 131072 | 4096 | — |
-| `meta-llama/Llama-3.2-1B-Instruct` | Llama 3.2 1B Instruct | 60k | 32k | — |
 | `meta-llama/Llama-3.2-3B-Instruct` | Llama 3.2 3B Instruct | 131072 | 131072 | — |
-| `meta-llama/Llama-3.3-70B-Instruct` | Llama-3.3-70B-Instruct | 131072 | 4096 | — |
+| `meta-llama/Llama-3.3-70B-Instruct` | Llama-3.3-70B-Instruct | 131072 | 128k | — |
 | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | Llama 4 Maverick 17B Instruct | 524288 | 16384 | — |
 | `meta-llama/Llama-4-Scout-17B-16E-Instruct` | Llama 4 Scout 17B Instruct | 327680 | 16384 | — |
 | `meta-models/Muse-Glimmer-30B` | Muse Glimmer 30B | 131072 | 131072 | low, medium, high, xhigh |
 | `meta-models/Muse-Spark-Open-816B-A42B` | Muse Spark Open | 1048576 | 131072 | low, medium, high, xhigh |
-| `MiniMaxAI/MiniMax-M2` | MiniMax-M2 | 204800 | 131072 | minimal, low, medium, high |
-| `MiniMaxAI/MiniMax-M2.1` | MiniMax-M2.1 | 204800 | 131072 | minimal, low, medium, high |
 | `MiniMaxAI/MiniMax-M2.5` | MiniMax-M2.5 | 65536 | 65536 | minimal, low, medium, high |
 | `MiniMaxAI/MiniMax-M2.7` | MiniMax-M2.7 | 196608 | 131072 | minimal, low, medium, high |
 | `MiniMaxAI/MiniMax-M3` | MiniMax-M3 | 1048576 | 512k | minimal, low, medium, high |
 | `MiniMaxAI/MiniMax-M3.1-Flash` | MiniMax-M3.1-Flash | 1048576 | 512k | low, medium, high, xhigh, max |
 | `mistralai/Mistral-Large-4-1T-A52B` | Mistral Large 4 | 1048576 | 262144 | low, medium, high |
-| `moonshotai/Kimi-K2-Instruct` | Kimi-K2-Instruct | 131072 | 16384 | — |
-| `moonshotai/Kimi-K2-Instruct-0905` | Kimi-K2-Instruct-0905 | 262144 | 16384 | — |
-| `moonshotai/Kimi-K2-Thinking` | Kimi-K2-Thinking | 262144 | 262144 | minimal, low, medium, high |
 | `moonshotai/Kimi-K2.5` | Kimi-K2.5 | 262144 | 262144 | minimal, low, medium, high |
 | `moonshotai/Kimi-K2.6` | Kimi-K2.6 | 262144 | 262144 | minimal, low, medium, high |
 | `moonshotai/Kimi-K2.7-Code` | Kimi K2.7 Code | 262144 | 262144 | minimal, low, medium, high |
 | `moonshotai/Kimi-K3` | Kimi K3 | 1048576 | 1048576 | low, high, max |
 | `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro | 1048576 | 1048576 | low, high, max |
-| `NousResearch/Hermes-3-Llama-3.1-70B` | Hermes 3 70B Instruct | 131072 | 16384 | — |
 | `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16` | Nemotron 3 Nano 30B A3B | 262144 | 262144 | minimal, low, medium, high |
 | `nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8` | Nemotron 3 Super 120B A12B | 262144 | 262144 | low, medium |
 | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | Nemotron 3 Ultra 550B A55B | 262144 | 128k | medium, high |
 | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | Nemotron 3.5 Lightning 30B A3B | 1048576 | 262144 | minimal, low, medium, high |
 | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | Nemotron 3.5 Super VL 120B A12B | 1048576 | 8192 | minimal, low, medium, high |
-| `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4` | Nemotron 3.5 Super VL 120B A12B | 1048576 | 8192 | minimal, low, medium, high |
 | `openai/gpt-oss-120b` | GPT OSS 120B | 131072 | 131072 | low, medium, high |
 | `openai/gpt-oss-20b` | GPT OSS 20B | 131072 | 131072 | low, medium, high |
 | `openai/gpt-oss-safeguard-20b` | GPT OSS Safeguard 20B | 131072 | 131072 | low, medium, high |
+| `Qwen/Qwen2.5-72B-Instruct` | Qwen2.5 72B Instruct | 32768 | 8192 | — |
 | `Qwen/Qwen2.5-Coder-32B-Instruct` | Qwen2.5-Coder-32B-Instruct | 32768 | 8192 | — |
 | `Qwen/Qwen2.5-VL-72B-Instruct` | Qwen2.5-VL 72B Instruct | 128k | 8192 | — |
-| `Qwen/Qwen3-235B-A22B-Instruct-2507` | Qwen3 235B-A22B Instruct 2507 | 131072 | 16384 | — |
-| `Qwen/Qwen3-235B-A22B-Thinking-2507` | Qwen3-235B-A22B-Thinking-2507 | 128k | 81920 | minimal, low, medium, high |
+| `Qwen/Qwen3-14B` | Qwen3 14B | 40960 | 32768 | minimal, low, medium, high |
+| `Qwen/Qwen3-235B-A22B-Instruct-2507` | Qwen3 235B-A22B Instruct 2507 | 262144 | 16384 | — |
 | `Qwen/Qwen3-30B-A3B` | Qwen3 30B A3B | 40960 | 16384 | minimal, low, medium, high |
 | `Qwen/Qwen3-30B-A3B-Instruct-2507` | Qwen3 30B-A3B Instruct 2507 | 262144 | 16384 | — |
 | `Qwen/Qwen3-32B` | Qwen3 32B | 40960 | 16384 | minimal, low, medium, high |
-| `Qwen/Qwen3-8B` | Qwen3 8B | 40960 | 32768 | low, medium, high |
 | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Qwen3-Coder 30B-A3B Instruct | 262144 | 65536 | — |
-| `Qwen/Qwen3-Coder-480B-A35B-Instruct` | Qwen3-Coder-480B-A35B-Instruct | 262144 | 65536 | — |
+| `Qwen/Qwen3-Coder-480B-A35B-Instruct` | Qwen3-Coder 480B-A35B Instruct | 262144 | 65536 | — |
 | `Qwen/Qwen3-Coder-Next` | Qwen3-Coder-Next | 262144 | 65536 | — |
 | `Qwen/Qwen3-Next-80B-A3B-Instruct` | Qwen3-Next-80B-A3B-Instruct | 262144 | 32768 | — |
 | `Qwen/Qwen3-VL-235B-A22B-Instruct` | Qwen3 VL 235B A22B Instruct | 262144 | 32768 | — |
 | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Qwen3 VL 30B A3B Instruct | 262144 | 32768 | — |
-| `Qwen/Qwen3.5-122B-A10B` | Qwen3.5 122B-A10B | 262144 | 65536 | minimal, low, medium, high |
+| `Qwen/Qwen3-VL-8B-Instruct` | Qwen3 VL 8B Instruct | 262144 | 32768 | — |
 | `Qwen/Qwen3.5-27B` | Qwen3.5 27B | 262144 | 65536 | minimal, low, medium, high |
 | `Qwen/Qwen3.5-35B-A3B` | Qwen3.5 35B-A3B | 262144 | 65536 | minimal, low, medium, high |
 | `Qwen/Qwen3.5-397B-A17B` | Qwen3.5-397B-A17B | 262144 | 32768 | low, medium, high |
@@ -699,36 +682,24 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `Qwen/Qwen3.6-27B` | Qwen3.6 27B | 262144 | 65536 | minimal, low, medium, high |
 | `Qwen/Qwen3.6-35B-A3B` | Qwen3.6 35B-A3B | 262144 | 65536 | minimal, low, medium, high |
 | `Qwen/Qwen3.8-2.4T-A95B` | Qwen3.8 2.4T A95B | 1000k | 131072 | low, medium, xhigh |
-| `Qwen/Qwen3.8-27B` | Qwen3.8 27B | 1000k | 32768 | low, medium, xhigh |
+| `Qwen/Qwen3.8-27B` | Qwen3.8 27B | 1000k | 131072 | low, medium, xhigh |
 | `Qwen/Qwen3.8-Flash-Next` | Qwen3.8 Flash Next | 262144 | 131072 | low, medium, xhigh |
-| `Qwen/Qwen3.8-Flash-Next-FP8` | Qwen3.8 Flash Next | 1048576 | 131072 | low, medium, xhigh |
+| `RadixArk/DaisyRose-27B` | DaisyRose-27B | 262144 | 262144 | low, medium, xhigh |
 | `reflection/Beam-1.0-501B-A23B` | Beam 1.0 501B A23B | 1048576 | 131072 | low, medium, high, xhigh, max |
 | `RekaAI/reka-edge-2603` | Reka Edge | 16384 | 14745 | — |
-| `stepfun-ai/Step-3.5-Flash` | Step 3.5 Flash | 262144 | 256k | minimal, low, medium, high |
-| `stepfun-ai/Step-3.7-Flash` | Step 3.7 Flash | 262144 | 256k | low, medium, high |
-| `tencent/Hy3` | Hy3 | 262144 | 128k | low, high |
 | `tencent/Hy4` | Hy4 | 1048576 | 65536 | high |
 | `tencent/Hy4-flash` | Hy4 flash | 1048576 | 65536 | high |
-| `tencent/Hy4-preview` | Hy4 preview | 1048576 | 65536 | high |
 | `thinkingmachines/Inkling` | Inkling | 1048576 | 1048576 | low, medium, high |
 | `thinkingmachines/Inkling-2-Mini` | Inkling 2 Mini | 1048576 | 65536 | minimal, low, medium, high, max |
-| `thinkingmachines/Inkling-2-Small` | Inkling 2 Small | 1048576 | 131072 | minimal, low, medium, high, max |
+| `thinkingmachines/Inkling-2-Small` | Inkling 2 Small | 1048576 | 262144 | minimal, low, medium, high, max |
 | `thinkingmachines/Inkling-Small` | Inkling Small | 524288 | 524288 | minimal, low, medium, high |
-| `XiaomiMiMo/MiMo-V2.5` | MiMo-V2.5 | 262144 | 131072 | low, medium, high, xhigh |
-| `XiaomiMiMo/MiMo-V2.5-Pro` | MiMo-V2.5-Pro | 1048576 | 131072 | low, medium, high, xhigh |
 | `XiaomiMiMo/MiMo-V2.6-Flash-MOPD` | MiMo-V2.6-Flash-MOPD | 1048576 | 131072 | low, medium, high, xhigh |
 | `XiaomiMiMo/MiMo-V2.6-Flash-RL` | MiMo-V2.6-Flash | 1048576 | 131072 | low, medium, high, xhigh |
 | `XiaomiMiMo/MiMo-V2.6-Pro-RL` | MiMo-V2.6-Pro | 1048576 | 131072 | low, medium, high, xhigh |
-| `zai-org/GLM-4.5` | GLM-4.5 | 131072 | 98304 | minimal, low, medium, high |
-| `zai-org/GLM-4.5-Air` | GLM-4.5-Air | 131072 | 98304 | minimal, low, medium, high |
-| `zai-org/GLM-4.5V` | GLM-4.5V | 65536 | 16384 | minimal, low, medium, high |
 | `zai-org/GLM-4.6` | GLM-4.6 | 202752 | 131072 | minimal, low, medium, high |
-| `zai-org/GLM-4.6V` | GLM-4.6V | 131072 | 32768 | minimal, low, medium, high |
-| `zai-org/GLM-4.6V-Flash` | GLM-4.6V-Flash | 131072 | 32768 | minimal, low, medium, high |
 | `zai-org/GLM-4.7` | GLM-4.7 | 202752 | 131072 | minimal, low, medium, high |
 | `zai-org/GLM-4.7-Flash` | GLM-4.7-Flash | 131072 | 128k | minimal, low, medium, high |
 | `zai-org/GLM-5` | GLM-5 | 202752 | 131072 | minimal, low, medium, high |
-| `zai-org/GLM-5.1` | GLM-5.1 | 202752 | 131072 | minimal, low, medium, high |
 | `zai-org/GLM-5.2` | GLM-5.2 | 1048576 | 131072 | minimal, low, medium, high |
 | `zai-org/GLM-5.3` | GLM-5.3 | 1048576 | 131072 | low, high, max |
 | `zai-org/GLM-5.3-Flash` | GLM-5.3-Flash | 1048576 | 131072 | low, high, max |
@@ -781,7 +752,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `codestral-2508` | Codestral 25.08 | 256k | 8192 | — |
 | `codestral-latest` | Codestral (latest) | 256k | 4096 | — |
 | `deepseek-v4-1-flash-1017` | DeepSeek V4.1 Flash 1017 | 1048576 | 128k | low, high, max |
-| `glm-5-2` | GLM-5.2 | 1048576 | 131072 | high, max |
 | `magistral-medium-latest` | Magistral Medium (latest) | 262144 | 262144 | high |
 | `ministral-14b-2512` | Ministral 3 14B | 262144 | 262144 | — |
 | `ministral-14b-latest` | Ministral 3 14B (latest) | 262144 | 262144 | — |
@@ -798,9 +768,9 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `mistral-small-latest` | Mistral Small (latest) | 262144 | 256k | high |
 | `voxtral-small-2507` | Voxtral Small | 32768 | 32k | — |
 | `voxtral-small-latest` | Voxtral Small (latest) | 32768 | 32k | — |
-| `zai-glm-5-2` | GLM-5.2 | 1048576 | 131072 | high, max |
 | `zai-glm-5-3` | GLM-5.3 | 1048576 | 131072 | low, high, max |
 | `zai-glm-5-3-flash` | GLM-5.3-Flash | 1048576 | 131072 | low, high, max |
+| `zai-glm-5-4` | GLM-5.4 | 1048576 | 128k | low, high, max |
 
 ## moonshotai-cn
 
@@ -828,12 +798,12 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `google/gemma-3-12b-it` | Gemma 3 12B IT | 131072 | 16384 | — |
-| `google/gemma-3-4b-it` | Gemma 3 4B IT | 131072 | 16384 | — |
 | `minimaxai/minimax-m3.1-flash` | MiniMax-M3.1-Flash | 262144 | 262144 | minimal, low, medium, high |
-| `nvidia/cosmos-reason2-8b` | Cosmos Reason2 8B | 131072 | 16384 | minimal, low, medium, high |
+| `mistralai/mistral-large-4-1t-a52b` | Mistral Large 4 | 262144 | 262144 | minimal, low, medium, high |
+| `moonshotai/kimi-k3.1-pro` | Kimi K3.1 Pro | 1048576 | 65536 | minimal, low, medium, high |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Nemotron 3 Nano Omni | 256k | 65536 | minimal, low, medium, high |
 | `nvidia/nemotron-3-ultra-550b-a55b` | Nemotron 3 Ultra 550B A55B | 1000k | 65536 | minimal, low, medium, high |
+| `nvidia/nemotron-3.5-bolt-e4b` | Nemotron 3.5 Bolt E4B | 65536 | 65536 | minimal, low, medium, high |
 | `nvidia/nemotron-3.5-lightning-30b-a3b` | Nemotron 3.5 Lightning 30B A3B | 262144 | 262144 | minimal, low, medium, high |
 | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Nemotron 3.5 Super VL 120B A12B | 1048576 | 8192 | minimal, low, medium, high |
 | `poolside/laguna-xs-2.1` | Laguna XS 2.1 | 262144 | 16384 | minimal, low, medium, high |
@@ -905,23 +875,22 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `beam-free` | Beam Free | 1048576 | 131072 | low, medium, high, xhigh, max |
+| `beam-contributor` | Beam Contributor | 1048576 | 131072 | low, medium, high, xhigh, max |
 | `claude-haiku-5-5` | Claude Haiku 5.5 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `deepseek-v4-pro` | DeepSeek V4 Pro | 1000k | 384k | high, max |
 | `deepseek-v4.1-flash` | DeepSeek V4.1 Flash 1017 | 1000k | 384k | low, high, max |
 | `gemini-4-argon` | Gemini 4 Argon | 1048576 | 65536 | low, medium, high |
 | `glm-5.3` | GLM-5.3 | 1000k | 131072 | low, high, max |
 | `glm-5.3-flash` | GLM-5.3-Flash | 1000k | 131072 | low, high, max |
+| `glm-5.4` | GLM-5.4 | 1000k | 131072 | low, high, max |
 | `gpt-5.6-luna` | GPT-5.6 Luna | 1050k | 128k | low, medium, high, xhigh, max |
 | `gpt-6-luna` | GPT-6 Luna | 1050k | 128k | low, medium, high, xhigh, max |
 | `grok-4.7` | Grok 4.7 | 500k | 500k | low, medium, high, xhigh |
-| `hungerg-free` | HungerG Free | 1000k | 65536 | minimal, low, medium, high |
 | `hy3` | Hy3 | 256k | 128k | low, high |
 | `hy4` | Hy4 | 1048576 | 65536 | high |
-| `hy4-flash-free` | Hy4 flash Free | 1048576 | 65536 | high |
+| `hy4-flash` | Hy4 flash | 1048576 | 65536 | high |
 | `hy4-preview` | Hy4 preview | 1048576 | 65536 | high |
 | `iceman-contributor-free` | Iceman Contributor Free | 262144 | 131072 | minimal, low, medium, high |
-| `kimi-k2.7-code` | Kimi K2.7 Code | 262144 | 262144 | minimal, low, medium, high |
 | `kimi-k3` | Kimi K3 | 1048576 | 1048576 | max |
 | `kimi-k3.1-pro` | Kimi K3.1 Pro | 1048576 | 1048576 | low, high, max |
 | `longcat-2.5` | LongCat-2.5 | 1000k | 262144 | minimal, low, medium, high |
@@ -935,13 +904,12 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `qwen3.8-flash` | Qwen3.8 Flash | 1000k | 131072 | minimal, low, medium, high |
 | `qwen3.8-max` | Qwen3.8 Max | 1000k | 131072 | minimal, low, medium, high |
 | `qwen4-max` | Qwen4 Max | 1000k | 262144 | minimal, low, medium, high |
-| `step-5-preview` | Step 5 Preview | 1000k | 65536 | low, medium, high |
+| `step-5` | Step 5 | 1000k | 65536 | minimal, low, medium, high |
 
 ## opencode
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `beam-free` | Beam Free | 1048576 | 131072 | low, medium, high, xhigh, max |
 | `big-pickle` | Big Pickle | 200k | 32k | minimal, low, medium, high |
 | `claude-fable-5` | Claude Fable 5 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `claude-fable-5-1` | Claude Fable 5.1 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
@@ -1004,7 +972,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `grok-build-0.1` | Grok Build 0.1 | 256k | 256k | high |
 | `hy4-flash-free` | Hy4 flash Free | 1048576 | 65536 | high |
 | `iceman-free` | Iceman Free | 262144 | 131072 | minimal, low, medium, high |
-| `kimi-k2.7-code` | Kimi K2.7 Code | 262144 | 262144 | minimal, low, medium, high |
 | `kimi-k3` | Kimi K3 | 1048576 | 1048576 | low, high, max |
 | `kimi-k3.1-pro` | Kimi K3.1 Pro | 1048576 | 1048576 | low, high, max |
 | `mimo-v2.6-flash-free` | MiMo-V2.6-Flash Free | 200k | 32k | minimal, low, medium, high |
@@ -1033,25 +1000,33 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `~anthropic/claude-haiku-latest` | Anthropic: Claude Haiku Latest | 1000k | 128k | low, medium, high, xhigh, max |
 | `~anthropic/claude-opus-latest` | Anthropic: Claude Opus Latest | 1000k | 128k | low, medium, high, xhigh, max |
 | `~anthropic/claude-sonnet-latest` | Anthropic: Claude Sonnet Latest | 1000k | 128k | low, medium, high, xhigh, max |
-| `~deepseek/deepseek-flash-latest` | DeepSeek: DeepSeek Flash Latest | 1048576 | 943718 | low, high, max |
+| `~deepseek/deepseek-flash-latest` | DeepSeek: DeepSeek Flash Latest | 1048576 | 384k | low, high, max |
+| `~deepseek/deepseek-flash-latest:tee` | DeepSeek: DeepSeek Flash Latest (TEE) | 1048576 | 943718 | low, high, max |
 | `~deepseek/deepseek-pro-latest` | DeepSeek: DeepSeek Pro Latest | 1048576 | 393216 | low, high, max |
-| `~deepseek/deepseek-v4-flash-latest` | DeepSeek: DeepSeek V4 Flash Latest | 1048576 | 131072 | low, high, max |
+| `~deepseek/deepseek-v4-flash-latest` | DeepSeek: DeepSeek V4 Flash Latest | 1048576 | 943718 | low, high, max |
+| `~google/gemini-carbon-latest` | Google: Gemini Carbon Latest | 1048576 | 943718 | low, medium, high |
 | `~google/gemini-flash-latest` | Google: Gemini Flash Latest | 1048576 | 943718 | low, medium, high, xhigh |
+| `~google/gemini-hydrogen-latest` | Google: Gemini Hydrogen Latest | 1048576 | 943718 | low, medium, high, xhigh |
+| `~google/gemini-neon-latest` | Google: Gemini Neon Latest | 1048576 | 65536 | low, medium, high, xhigh |
 | `~google/gemini-pro-latest` | Google: Gemini Pro Latest | 1048576 | 943718 | low, medium, high |
 | `~moonshotai/kimi-latest` | MoonshotAI: Kimi Latest | 1048576 | 131072 | low, high, max |
+| `~moonshotai/kimi-pro-latest` | MoonshotAI: Kimi Pro Latest | 1048576 | 943718 | low, high, max |
 | `~openai/gpt-astra-latest` | OpenAI: GPT Astra Latest | 1050k | 128k | low, medium, high, xhigh, max |
 | `~openai/gpt-luna-latest` | OpenAI: GPT Luna Latest | 1050k | 128k | low, medium, high, xhigh, max |
 | `~openai/gpt-mini-latest` | OpenAI: GPT Mini Latest | 400k | 128k | low, medium, high, xhigh |
 | `~openai/gpt-sol-latest` | OpenAI: GPT Sol Latest | 1050k | 128k | low, medium, high, xhigh, max |
 | `~openai/gpt-terra-latest` | OpenAI: GPT Terra Latest | 1050k | 128k | low, medium, high, xhigh, max |
+| `~recursive/flint-latest:free` | Recursive: Flint Latest (free) | 262144 | 235929 | minimal, low, medium, high |
 | `~x-ai/grok-latest` | xAI: Grok Latest | 500k | 450k | low, medium, high, xhigh |
 | `~z-ai/glm-flash-latest` | Z.ai: GLM Flash Latest | 1048576 | 131072 | low, high, max |
+| `~z-ai/glm-flash-latest:tee` | Z.ai: GLM Flash Latest (TEE) | 1048576 | 943718 | low, high, max |
 | `~z-ai/glm-latest` | Z.ai: GLM Latest | 1048576 | 943718 | low, high, max |
 | `aion-labs/aion-2.0` | AionLabs: Aion-2.0 | 131072 | 32768 | minimal, low, medium, high |
 | `aion-labs/aion-3.0` | AionLabs: Aion-3.0 | 131072 | 32768 | minimal, low, medium, high |
 | `aion-labs/aion-3.0-mini` | AionLabs: Aion-3.0-Mini | 131072 | 32768 | minimal, low, medium, high |
 | `aion-labs/aion-3.5` | AionLabs: Aion 3.5 | 262144 | 32768 | low, high, max |
 | `aion-labs/aion-3.5-mini` | AionLabs: Aion 3.5 Mini | 262144 | 32768 | low, high, max |
+| `amazon/ergo-1.0` | Amazon Ergo | 1048568 | 131072 | minimal, low, medium, high |
 | `amazon/nova-2-lite-v1` | Amazon: Nova 2 Lite | 1000k | 65535 | minimal, low, medium, high |
 | `amazon/nova-lite-v1` | Amazon: Nova Lite 1.0 | 300k | 5120 | — |
 | `amazon/nova-micro-v1` | Amazon: Nova Micro 1.0 | 128k | 5120 | — |
@@ -1082,7 +1057,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `anthropic/claude-opus-5.5` | Anthropic: Claude Opus 5.5 | 1000k | 128k | low, medium, high, xhigh, max |
 | `anthropic/claude-opus-5.5:batch` | Anthropic: Claude Opus 5.5 (batch) | 1000k | 128k | low, medium, high, xhigh, max |
 | `anthropic/claude-sonnet-4.5` | Anthropic: Claude Sonnet 4.5 | 1000k | 64k | minimal, low, medium, high |
-| `anthropic/claude-sonnet-4.5:batch` | Anthropic: Claude Sonnet 4.5 (batch) | 1000k | 64k | minimal, low, medium, high |
 | `anthropic/claude-sonnet-4.6` | Anthropic: Claude Sonnet 4.6 | 1000k | 128k | low, medium, high, max |
 | `anthropic/claude-sonnet-4.6:batch` | Anthropic: Claude Sonnet 4.6 (batch) | 1000k | 128k | low, medium, high, max |
 | `anthropic/claude-sonnet-5` | Anthropic: Claude Sonnet 5 | 1000k | 128k | low, medium, high, xhigh, max |
@@ -1103,7 +1077,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `deepseek/deepseek-chat` | DeepSeek: DeepSeek V3 | 128k | 16k | — |
 | `deepseek/deepseek-chat-v3-0324` | DeepSeek: DeepSeek V3 0324 | 163840 | 147456 | — |
 | `deepseek/deepseek-chat-v3.1` | DeepSeek: DeepSeek V3.1 | 163840 | 147456 | minimal, low, medium, high |
-| `deepseek/deepseek-r1-0528` | DeepSeek: R1 0528 | 128k | 32k | minimal, low, medium, high |
+| `deepseek/deepseek-r1-0528` | DeepSeek: R1 0528 | 163840 | 32768 | minimal, low, medium, high |
 | `deepseek/deepseek-v3.1-terminus` | DeepSeek: DeepSeek V3.1 Terminus | 163840 | 147456 | minimal, low, medium, high |
 | `deepseek/deepseek-v3.2` | DeepSeek: DeepSeek V3.2 | 163840 | 147456 | minimal, low, medium, high |
 | `deepseek/deepseek-v3.2-exp` | DeepSeek: DeepSeek V3.2 Exp | 163840 | 147456 | minimal, low, medium, high |
@@ -1113,15 +1087,14 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `deepseek/deepseek-v4-flash-vision-exp` | DeepSeek: DeepSeek V4 Flash Vision Exp | 1048576 | 262144 | low, high, max |
 | `deepseek/deepseek-v4-pro` | DeepSeek: DeepSeek V4 Pro 0423 | 1048576 | 393216 | high, xhigh |
 | `deepseek/deepseek-v4-pro-0813` | DeepSeek: DeepSeek V4 Pro 0813 | 1048576 | 393216 | low, high, max |
-| `deepseek/deepseek-v4.1-flash` | DeepSeek: DeepSeek V4.1 Flash | 1048576 | 393216 | low, high, max |
-| `deepseek/deepseek-v4.1-flash-1017` | DeepSeek: DeepSeek V4.1 Flash 1017 | 1048576 | 393216 | low, high, max |
+| `deepseek/deepseek-v4.1-flash` | DeepSeek: DeepSeek V4.1 Flash | 1048576 | 943718 | low, high, max |
+| `deepseek/deepseek-v4.1-flash-1017` | DeepSeek: DeepSeek V4.1 Flash 1017 | 1048576 | 384k | low, high, max |
 | `deepseek/deepseek-v4.1-flash-1017:batch` | DeepSeek: DeepSeek V4.1 Flash 1017 (batch) | 1048576 | 943718 | low, high, max |
+| `deepseek/deepseek-v4.1-flash-1017:tee` | DeepSeek: DeepSeek V4.1 Flash 1017 (TEE) | 1048576 | 943718 | low, high, max |
 | `deepseek/deepseek-v4.1-flash:batch` | DeepSeek: DeepSeek V4.1 Flash (batch) | 1048576 | 384k | low, high, max |
 | `elorian/glimpse` | Elorian: Glimpse | 262144 | 256k | minimal, low, medium, high |
 | `fireworks/ember-1` | Fireworks: Ember-1 | 1048576 | 943718 | low, high, max |
-| `google/gemini-2.5-flash` | Google: Gemini 2.5 Flash | 1048576 | 65535 | minimal, low, medium, high |
 | `google/gemini-2.5-flash-lite` | Google: Gemini 2.5 Flash Lite | 1048576 | 65535 | minimal, low, medium, high |
-| `google/gemini-2.5-pro` | Google: Gemini 2.5 Pro | 1048576 | 65536 | minimal, low, medium, high |
 | `google/gemini-2.5-pro-preview` | Google: Gemini 2.5 Pro Preview 06-05 | 1048576 | 65536 | minimal, low, medium, high |
 | `google/gemini-3-flash-preview` | Google: Gemini 3 Flash Preview | 1048576 | 65536 | minimal, low, medium, high |
 | `google/gemini-3-flash-preview:batch` | Google: Gemini 3 Flash Preview (batch) | 1048576 | 65536 | minimal, low, medium, high |
@@ -1152,7 +1125,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `google/gemini-4-neon:batch` | Google: Gemini 4 Neon (batch) | 1048576 | 943718 | low, medium, high, xhigh |
 | `google/gemini-nano-banana-2.1` | Google: Nano Banana 2.1 | 65536 | 58982 | minimal, high |
 | `google/gemma-3-12b-it` | Google: Gemma 3 12B | 131072 | 16384 | — |
-| `google/gemma-3-27b-it` | Google: Gemma 3 27B | 131072 | 16384 | — |
+| `google/gemma-3-27b-it` | Google: Gemma 3 27B | 131072 | 117964 | — |
 | `google/gemma-4-26b-a4b-it` | Google: Gemma 4 26B A4B  | 262144 | 235929 | minimal, low, medium, high |
 | `google/gemma-4-26b-a4b-it:free` | Google: Gemma 4 26B A4B  (free) | 262144 | 32768 | minimal, low, medium, high |
 | `google/gemma-4-31b-it` | Google: Gemma 4 31B | 262144 | 16384 | minimal, low, medium, high |
@@ -1160,9 +1133,8 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `ibm-granite/granite-4.2-8b` | IBM: Granite 4.2 8B | 131072 | 117964 | low, high |
 | `inclusionai/ling-3.0-flash` | inclusionAI: Ling 3.0 Flash | 262144 | 32768 | minimal, low, medium, high |
 | `inclusionai/ling-3.0-flash-vl` | inclusionAI: Ling 3.0 Flash VL | 131072 | 32768 | minimal, low, medium, high |
-| `inclusionai/ling-3.0-tiny` | inclusionAI: Ling 3.0 Tiny | 262144 | 250k | minimal, low, medium, high |
 | `inclusionai/ling-3.1-flash` | inclusionAI: Ling 3.1 Flash | 1048576 | 262144 | minimal, low, medium, high |
-| `inclusionai/ling-3.2-flash` | inclusionAI: Ling 3.2 Flash | 1048576 | 262144 | minimal, low, medium, high |
+| `inclusionai/ling-3.2-air` | inclusionAI: Ling 3.2 Air | 262144 | 32768 | minimal, low, medium, high |
 | `inclusionai/lingsante-3.1-air-vl` | inclusionAI: LingSante 3.1 Air VL | 131072 | 32768 | minimal, low, medium, high |
 | `kt/midm-k-3.0-pro` | KT: Mi:dm K 3.0 Pro | 261795 | 235615 | minimal, low, medium, high |
 | `liquid/lfm-2.5-24b-a2b` | LiquidAI: LFM2.5-24B-A2B | 128k | 8192 | minimal, low, medium, high |
@@ -1173,8 +1145,8 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `meta-llama/llama-3.3-70b-instruct` | Meta: Llama 3.3 70B Instruct | 131072 | 32768 | — |
 | `meta-llama/llama-4-maverick` | Meta: Llama 4 Maverick | 524288 | 32768 | — |
 | `meta-llama/llama-4-scout` | Meta: Llama 4 Scout | 327680 | 16384 | — |
-| `meta/muse-ember` | Meta: Muse Ember | 1048576 | 943718 | minimal, low, medium, high, xhigh, max |
-| `meta/muse-glimmer-30b` | Meta: Muse Glimmer 30B | 131072 | 16384 | low, medium, high, xhigh |
+| `meta/muse-ember` | Meta: Muse Ember | 1048576 | 524288 | minimal, low, medium, high, xhigh, max |
+| `meta/muse-glimmer-30b` | Meta: Muse Glimmer 30B | 131072 | 117964 | low, medium, high, xhigh |
 | `meta/muse-glimmer-30b:batch` | Meta: Muse Glimmer 30B (batch) | 131072 | 16384 | low, medium, high, xhigh |
 | `meta/muse-spark-1.1` | Meta: Muse Spark 1.1 | 1048576 | 943718 | minimal, low, medium, high, xhigh |
 | `meta/muse-spark-1.2` | Meta: Muse Spark 1.2 | 1048576 | 943718 | minimal, low, medium, high, xhigh |
@@ -1210,8 +1182,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `mistralai/mistral-small-3.2-24b-instruct` | Mistral: Mistral Small 3.2 24B | 128k | 16384 | — |
 | `mistralai/mixtral-8x22b-instruct` | Mistral: Mixtral 8x22B Instruct | 65536 | 52428 | — |
 | `mistralai/voxtral-small-24b-2507` | Mistral: Voxtral Small 24B 2507 | 32768 | 26214 | — |
-| `moonshotai/kimi-k2` | MoonshotAI: Kimi K2 0711 | 131072 | 98304 | — |
-| `moonshotai/kimi-k2-0905` | MoonshotAI: Kimi K2 0905 | 262144 | 98304 | — |
 | `moonshotai/kimi-k2.5` | MoonshotAI: Kimi K2.5 | 262144 | 4096 | minimal, low, medium, high |
 | `moonshotai/kimi-k2.6` | MoonshotAI: Kimi K2.6 | 262144 | 235929 | minimal, low, medium, high |
 | `moonshotai/kimi-k2.7-code` | MoonshotAI: Kimi K2.7 Code | 262144 | 235929 | minimal, low, medium, high |
@@ -1220,26 +1190,22 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `moonshotai/kimi-k3.1-pro` | MoonshotAI: Kimi K3.1 Pro | 1048576 | 131072 | low, high, max |
 | `moonshotai/kimi-k3.1-pro:batch` | MoonshotAI: Kimi K3.1 Pro (batch) | 1048576 | 131072 | low, high, max |
 | `motif-technologies/motif-3` | Motif Technologies: Motif 3 | 262144 | 235929 | minimal, low, medium, high |
-| `nex-agi/nex-n2.5-pro` | Nex AGI: Nex-N2.5-Pro | 262144 | 235929 | medium, high |
-| `nex-agi/nex-n2.6` | Nex AGI: Nex-N2.6 | 262144 | 235929 | medium, high |
 | `nvidia/nemotron-3-nano-30b-a3b` | NVIDIA: Nemotron 3 Nano 30B A3B | 262144 | 235929 | minimal, low, medium, high |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | NVIDIA: Nemotron 3 Nano Omni (free) | 256k | 65536 | minimal, low, medium, high |
 | `nvidia/nemotron-3-super-120b-a12b` | NVIDIA: Nemotron 3 Super | 262144 | 16384 | low, medium |
-| `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA: Nemotron 3 Ultra | 262144 | 16384 | medium, high |
+| `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA: Nemotron 3 Ultra | 262144 | 235929 | medium, high |
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | NVIDIA: Nemotron 3 Ultra (free) | 1000k | 65536 | medium, high |
-| `nvidia/nemotron-3.5-lightning` | NVIDIA: Nemotron 3.5 Lightning | 262144 | 235929 | minimal, low, medium, high |
+| `nvidia/nemotron-3.5-lightning` | NVIDIA: Nemotron 3.5 Lightning | 1048576 | 943718 | minimal, low, medium, high |
 | `nvidia/nemotron-3.5-lightning:free` | NVIDIA: Nemotron 3.5 Lightning (free) | 1000k | 65536 | minimal, low, medium, high |
 | `nvidia/nemotron-3.5-super-vl` | NVIDIA: Nemotron 3.5 Super VL | 1048576 | 943718 | minimal, low, medium, high |
 | `nvidia/nemotron-3.5-super-vl:free` | NVIDIA: Nemotron 3.5 Super VL (free) | 1000k | 131072 | minimal, low, medium, high |
 | `openai/gpt-3.5-turbo-0613` | OpenAI: GPT-3.5 Turbo (older v0613) | 4095 | 3685 | — |
 | `openai/gpt-3.5-turbo-16k` | OpenAI: GPT-3.5 Turbo 16k | 16385 | 4096 | — |
 | `openai/gpt-4` | OpenAI: GPT-4 | 8191 | 4096 | — |
-| `openai/gpt-4-turbo:batch` | OpenAI: GPT-4 Turbo (batch) | 128k | 4096 | — |
 | `openai/gpt-4.1` | OpenAI: GPT-4.1 | 1047576 | 32768 | — |
 | `openai/gpt-4.1-mini` | OpenAI: GPT-4.1 Mini | 1047576 | 32768 | — |
 | `openai/gpt-4.1-mini:batch` | OpenAI: GPT-4.1 Mini (batch) | 1047576 | 32768 | — |
 | `openai/gpt-4.1-nano` | OpenAI: GPT-4.1 Nano | 1047576 | 942818 | — |
-| `openai/gpt-4.1-nano:batch` | OpenAI: GPT-4.1 Nano (batch) | 1047576 | 32768 | — |
 | `openai/gpt-4.1:batch` | OpenAI: GPT-4.1 (batch) | 1047576 | 32768 | — |
 | `openai/gpt-4o` | OpenAI: GPT-4o | 128k | 16384 | — |
 | `openai/gpt-4o-2024-05-13` | OpenAI: GPT-4o (2024-05-13) | 128k | 4096 | — |
@@ -1326,14 +1292,12 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `openai/gpt-chat-latest` | OpenAI: GPT Chat Latest | 400k | 128k | — |
 | `openai/gpt-oss-120b` | OpenAI: gpt-oss-120b | 131072 | 117964 | low, medium, high |
 | `openai/gpt-oss-120b:batch` | OpenAI: gpt-oss-120b (batch) | 131072 | 117964 | low, medium, high |
-| `openai/gpt-oss-20b` | OpenAI: gpt-oss-20b | 131072 | 117964 | low, medium, high |
+| `openai/gpt-oss-20b` | OpenAI: gpt-oss-20b | 131072 | 65536 | low, medium, high |
 | `openai/gpt-oss-20b:batch` | OpenAI: gpt-oss-20b (batch) | 131072 | 117964 | low, medium, high |
 | `openai/gpt-oss-safeguard-20b` | OpenAI: gpt-oss-safeguard-20b | 131072 | 65536 | minimal, low, medium, high |
 | `openai/o3` | OpenAI: o3 | 200k | 100k | minimal, low, medium, high |
-| `openai/o3-mini:batch` | OpenAI: o3 Mini (batch) | 200k | 100k | minimal, low, medium, high |
 | `openai/o3-pro` | OpenAI: o3 Pro | 200k | 100k | minimal, low, medium, high |
 | `openai/o3:batch` | OpenAI: o3 (batch) | 200k | 100k | minimal, low, medium, high |
-| `openai/o4-mini:batch` | OpenAI: o4 Mini (batch) | 200k | 100k | minimal, low, medium, high |
 | `openrouter/auto` | Auto Router | 2000k | 4096 | minimal, low, medium, high |
 | `openrouter/auto-beta` | Auto Router (Beta) | 2000k | 128k | minimal, low, medium, high |
 | `openrouter/auto-code` | Auto Code | 2000k | 128k | minimal, low, medium, high |
@@ -1349,7 +1313,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `qwen/qwen-plus` | Qwen: Qwen-Plus | 1000k | 32768 | — |
 | `qwen/qwen3-14b` | Qwen: Qwen3 14B | 40960 | 16384 | minimal, low, medium, high |
 | `qwen/qwen3-235b-a22b-2507` | Qwen: Qwen3 235B A22B Instruct 2507 | 131072 | 117964 | — |
-| `qwen/qwen3-235b-a22b-thinking-2507` | Qwen: Qwen3 235B A22B Thinking 2507 | 128k | 16384 | minimal, low, medium, high |
 | `qwen/qwen3-30b-a3b` | Qwen: Qwen3 30B A3B | 40960 | 16384 | minimal, low, medium, high |
 | `qwen/qwen3-30b-a3b-instruct-2507` | Qwen: Qwen3 30B A3B Instruct 2507 | 262144 | 235929 | — |
 | `qwen/qwen3-32b` | Qwen: Qwen3 32B | 40960 | 16384 | minimal, low, medium, high |
@@ -1365,19 +1328,19 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `qwen/qwen3.5-27b` | Qwen: Qwen3.5-27B | 262144 | 81920 | minimal, low, medium, high |
 | `qwen/qwen3.5-35b-a3b` | Qwen: Qwen3.5-35B-A3B | 262144 | 81920 | minimal, low, medium, high |
 | `qwen/qwen3.5-397b-a17b` | Qwen: Qwen3.5 397B A17B | 262144 | 235929 | minimal, low, medium, high |
-| `qwen/qwen3.5-9b` | Qwen: Qwen3.5-9B | 262144 | 235929 | minimal, low, medium, high |
+| `qwen/qwen3.5-9b` | Qwen: Qwen3.5-9B | 262144 | 40960 | minimal, low, medium, high |
 | `qwen/qwen3.5-flash-02-23` | Qwen: Qwen3.5-Flash | 1000k | 65536 | minimal, low, medium, high |
 | `qwen/qwen3.5-plus-02-15` | Qwen: Qwen3.5 Plus 2026-02-15 | 1000k | 65536 | minimal, low, medium, high |
 | `qwen/qwen3.5-plus-20260420` | Qwen: Qwen3.5 Plus 2026-04-20 | 1000k | 65536 | minimal, low, medium, high |
-| `qwen/qwen3.6-27b` | Qwen: Qwen3.6 27B | 262144 | 81920 | minimal, low, medium, high |
-| `qwen/qwen3.6-35b-a3b` | Qwen: Qwen3.6 35B A3B | 262144 | 235929 | minimal, low, medium, high |
+| `qwen/qwen3.6-27b` | Qwen: Qwen3.6 27B | 262144 | 65536 | minimal, low, medium, high |
+| `qwen/qwen3.6-35b-a3b` | Qwen: Qwen3.6 35B A3B | 262144 | 65536 | minimal, low, medium, high |
 | `qwen/qwen3.6-flash` | Qwen: Qwen3.6 Flash | 1000k | 65536 | minimal, low, medium, high |
 | `qwen/qwen3.6-plus` | Qwen: Qwen3.6 Plus | 1000k | 65536 | minimal, low, medium, high |
 | `qwen/qwen3.7-flash` | Qwen: Qwen3.7 Flash | 1000k | 65536 | minimal, low, medium, high |
 | `qwen/qwen3.7-max` | Qwen: Qwen3.7 Max | 1000k | 131072 | minimal, low, medium, high |
 | `qwen/qwen3.7-plus` | Qwen: Qwen3.7 Plus | 1000k | 131072 | minimal, low, medium, high |
 | `qwen/qwen3.7-plus:batch` | Qwen: Qwen3.7 Plus (batch) | 262144 | 131072 | minimal, low, medium, high |
-| `qwen/qwen3.8-2.4t-a95b` | Qwen: Qwen3.8 2.4T A95B | 262144 | 65536 | low, medium, xhigh |
+| `qwen/qwen3.8-2.4t-a95b` | Qwen: Qwen3.8 2.4T A95B | 1000k | 900k | low, medium, xhigh |
 | `qwen/qwen3.8-27b` | Qwen: Qwen3.8 27B | 262144 | 235929 | low, medium, xhigh |
 | `qwen/qwen3.8-27b:batch` | Qwen: Qwen3.8 27B (batch) | 262144 | 235929 | low, medium, xhigh |
 | `qwen/qwen3.8-flash` | Qwen: Qwen3.8 Flash | 1000k | 131072 | minimal, low, medium, high |
@@ -1387,7 +1350,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `qwen/qwen3.8-omni-flash` | Qwen: Qwen3.8 Omni Flash | 1000k | 131072 | minimal, low, medium, high |
 | `qwen/qwen4-max` | Qwen: Qwen4 Max | 1000k | 131072 | low, high, xhigh |
 | `radixark/daisyrose-27b` | RadixArk: DaisyRose 27B | 262144 | 235929 | low, medium, xhigh |
-| `recursive/flint-v1.0:free` | Recursive: Flint (free) | 262144 | 235929 | minimal, low, medium, high |
+| `recursive/flint-v1.1:free` | Recursive: Flint 1.1 (free) | 262144 | 235929 | minimal, low, medium, high |
 | `reflection/beam-1.0-501b-a23b` | Reflection: Beam 1.0 501B A23B | 1048576 | 943718 | low, medium, high, xhigh, max |
 | `rekaai/reka-edge` | Reka Edge | 16384 | 14745 | — |
 | `relace/relace-search` | Relace: Relace Search | 256k | 128k | — |
@@ -1396,8 +1359,9 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `sakana/fugu-ultra` | Sakana: Fugu Ultra | 1000k | 128k | high, xhigh, max |
 | `sakana/fugu-ultra-v2` | Sakana: Fugu Ultra v2 | 1000k | 128k | high, xhigh, max |
 | `sakana/sakana-namazu` | Sakana: Sakana Namazu | 262144 | 65536 | high |
+| `scaledown/toolcall:free` | ScaleDown: Toolcall (free) | 1000k | 900k | — |
 | `stepfun/step-3.7-flash` | StepFun: Step 3.7 Flash | 256k | 230400 | low, medium, high |
-| `stepfun/step-5-preview` | StepFun: Step 5 Preview | 1000k | 64k | low, medium, high |
+| `stepfun/step-5` | StepFun: Step 5 | 1000k | 64k | low, medium, high, xhigh, max |
 | `tencent/hy3` | Tencent: Hy3 | 262144 | 128k | low, high |
 | `tencent/hy4` | Tencent: Hy4 | 1048576 | 65536 | low, high |
 | `tencent/hy4-flash` | Tencent: Hy4 flash | 1048576 | 65536 | minimal, low, medium, high |
@@ -1408,8 +1372,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `thinkingmachines/inkling-small` | Thinking Machines: Inkling Small | 524288 | 262144 | minimal, low, medium, high, max |
 | `thinkingmachines/inkling-small:batch` | Thinking Machines: Inkling Small (batch) | 524288 | 262144 | minimal, low, medium, high, max |
 | `typesafe/jev-router` | TypeSafe: Jev Router | 1000k | 128k | minimal, low, medium, high |
-| `upstage/solar-mini-4-5` | Upstage: Solar Mini 4.5 (Preview) | 524288 | 131072 | minimal, low, medium, high, xhigh, max |
-| `upstage/solar-mini4` | Upstage: Solar Mini 4 | 524288 | 131072 | minimal, low, medium, high, xhigh, max |
+| `upstage/solar-mini-4-5` | Upstage: Solar Mini 4.5 | 524288 | 131072 | minimal, low, medium, high, xhigh, max |
 | `upstage/solar-pro-4-contributor` | Upstage: Solar Pro 4 Contributor | 524288 | 131072 | minimal, low, medium, high, xhigh, max |
 | `upstage/solar-pro4` | Upstage: Solar Pro 4 | 524288 | 131072 | minimal, low, medium, high, xhigh, max |
 | `x-ai/grok-4.20` | SpaceXSI: Grok 4.20 | 2000k | 1800k | minimal, low, medium, high |
@@ -1429,29 +1392,30 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `z-ai/glm-4.5v` | Z.ai: GLM 4.5V | 65536 | 16384 | minimal, low, medium, high |
 | `z-ai/glm-4.6` | Z.ai: GLM 4.6 | 202752 | 131072 | minimal, low, medium, high |
 | `z-ai/glm-4.6v` | Z.ai: GLM 4.6V | 131072 | 32768 | minimal, low, medium, high |
-| `z-ai/glm-4.7` | Z.ai: GLM 4.7 | 204800 | 131072 | minimal, low, medium, high |
+| `z-ai/glm-4.7` | Z.ai: GLM 4.7 | 202752 | 131072 | minimal, low, medium, high |
 | `z-ai/glm-4.7-flash` | Z.ai: GLM 4.7 Flash | 131072 | 117964 | minimal, low, medium, high |
 | `z-ai/glm-5` | Z.ai: GLM 5 | 202752 | 131072 | minimal, low, medium, high |
 | `z-ai/glm-5-turbo` | Z.ai: GLM 5 Turbo | 202752 | 131072 | minimal, low, medium, high |
 | `z-ai/glm-5.1` | Z.ai: GLM 5.1 | 202752 | 131072 | minimal, low, medium, high |
 | `z-ai/glm-5.2` | Z.ai: GLM 5.2 | 1048576 | 943718 | high, xhigh |
-| `z-ai/glm-5.2:batch` | Z.ai: GLM 5.2 (batch) | 1048576 | 943718 | high, xhigh |
 | `z-ai/glm-5.3` | Z.ai: GLM 5.3 | 1048576 | 943718 | low, high, max |
-| `z-ai/glm-5.3-flash` | Z.ai: GLM 5.3 Flash | 1048575 | 943717 | low, high, max |
+| `z-ai/glm-5.3-flash` | Z.ai: GLM 5.3 Flash | 1048576 | 943718 | low, high, max |
 | `z-ai/glm-5.3-flash:batch` | Z.ai: GLM 5.3 Flash (batch) | 1048575 | 943717 | low, high, max |
+| `z-ai/glm-5.3-flash:tee` | Z.ai: GLM 5.3 Flash (TEE) | 1048576 | 943718 | low, high, max |
 | `z-ai/glm-5.3-flashx` | Z.ai: GLM 5.3 FlashX | 1048576 | 131072 | low, high, max |
 | `z-ai/glm-5.3-flashx-legal` | Z.ai: GLM 5.3 FlashX Legal | 1048576 | 131072 | low, high, max |
 | `z-ai/glm-5.3-prime` | Z.ai: GLM 5.3 Prime | 1000k | 131072 | low, high, max |
 | `z-ai/glm-5.3:batch` | Z.ai: GLM 5.3 (batch) | 1048575 | 943717 | low, high, max |
+| `z-ai/glm-5.4` | Z.ai: GLM 5.4 | 1048576 | 943718 | low, high, max |
 | `z-ai/glm-5v-turbo` | Z.ai: GLM 5V Turbo | 202752 | 131072 | minimal, low, medium, high |
 
 ## qwen-token-plan-cn
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | high, max |
+| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | low, high, max |
 | `deepseek-v4-pro` | DeepSeek V4 Pro | 1000k | 384k | high, max |
-| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | high, max |
+| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017 | 1000k | 384k | low, high, max |
 | `glm-5` | GLM-5 | 202752 | 16384 | high, max |
@@ -1474,9 +1438,9 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | high, max |
+| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | low, high, max |
 | `deepseek-v4-pro` | DeepSeek V4 Pro | 1000k | 384k | high, max |
-| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | high, max |
+| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017 | 1000k | 384k | low, high, max |
 | `glm-5.2` | GLM-5.2 | 1000k | 131072 | high, max |
@@ -1492,9 +1456,9 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | high, max |
+| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | low, high, max |
 | `deepseek-v4-pro` | DeepSeek V4 Pro | 1000k | 384k | high, max |
-| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | high, max |
+| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017 | 1000k | 384k | low, high, max |
 | `glm-5.2` | GLM-5.2 | 1000k | 131072 | high, max |
@@ -1510,9 +1474,9 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | high, max |
+| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 | 1000k | 384k | low, high, max |
 | `deepseek-v4-pro` | DeepSeek V4 Pro | 1000k | 384k | high, max |
-| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | high, max |
+| `deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | 1000k | 384k | low, high, max |
 | `deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017 | 1000k | 384k | low, high, max |
 | `glm-5` | GLM-5 | 202752 | 16384 | high, max |
@@ -1546,7 +1510,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `claude-opus-4-8` | Claude Opus 4.8 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `claude-opus-5` | Claude Opus 5 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `claude-opus-5-5` | Claude Opus 5.5 | 1000k | 128k | low, medium, high, xhigh, max |
-| `claude-sonnet-4-5` | Claude Sonnet 4.5 | 200k | 64k | minimal, low, medium, high |
 | `claude-sonnet-5` | Claude Sonnet 5 | 1000k | 128k | minimal, low, medium, high, xhigh, max |
 | `claude-sonnet-5-5` | Claude Sonnet 5.5 | 1000k | 128k | low, medium, high, xhigh, max |
 | `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | 1000k | 131072 | low, high, max |
@@ -1554,8 +1517,10 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `gemini-4-argon` | Gemini 4 Argon | 1048576 | 32768 | low, medium, high |
 | `gemini-4-hydrogen` | Gemini 4 Hydrogen | 1048576 | 65536 | low, medium, high, xhigh |
 | `gemini-4-neon` | Gemini 4 Neon | 1048576 | 65536 | low, medium, high, xhigh |
+| `gemini-4-neon-fast` | Gemini 4 Neon Fast | 1048576 | 65536 | low, medium, high, xhigh |
 | `glm-5.3` | GLM-5.3 | 1048576 | 128k | low, high, max |
-| `glm-5.3-flash` | GLM-5.3 Flash | 1048575 | 131072 | low, high, max |
+| `glm-5.3-flash` | GLM-5.3 Flash | 1048576 | 131072 | low, high, max |
+| `glm-5.4` | GLM-5.4 | 1048576 | 131072 | low, high, max |
 | `gpt-5.6-luna` | GPT 5.6 Luna | 272k | 128k | low, medium, high, xhigh, max |
 | `gpt-5.6-sol` | GPT 5.6 Sol | 272k | 128k | low, medium, high, xhigh, max |
 | `gpt-5.6-terra` | GPT 5.6 Terra | 272k | 128k | low, medium, high, xhigh, max |
@@ -1573,7 +1538,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `minimax-m3.1-flash` | MiniMax M3.1 Flash | 1000k | 524288 | low, medium, high, xhigh, max |
 | `mistral-large-4` | Mistral Large 4 | 1048576 | 262144 | high |
 | `precise` | Precise | 272k | 128k | low, medium, high, xhigh, max |
-| `recursive/flint` | Flint (free, trains on data) | 262144 | 65536 | low |
+| `recursive/flint` | Flint (free, trains on data) | 262144 | 235929 | low, medium, high |
 
 ## together
 
@@ -1589,7 +1554,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `moonshotai/Kimi-K3` | Kimi K3 | 1048576 | 1048576 | high |
 | `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro | 1048576 | 1048576 | high |
 | `nvidia/NVIDIA-Nemotron-3.5-Super-VL` | Nemotron 3.5 Super VL 120B A12B | 262144 | 262144 | high |
-| `Prism-ML/Ternary-Bonsai-27B` | Ternary Bonsai 27B | 262144 | 65536 | high |
 | `Qwen/Qwen3.5-9B` | Qwen3.5 9B | 262144 | 65536 | high |
 | `Qwen/Qwen3.6-Plus` | Qwen3.6 Plus | 1000k | 65536 | high |
 | `Qwen/Qwen3.7-Max` | Qwen3.7 Max | 1000k | 131072 | high |
@@ -1599,7 +1563,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `reflection/Beam-1.0-501B-A23B` | Beam 1.0 501B A23B | 1048576 | 131072 | high |
 | `ricursive-ai/Ripple-65B-Preview` | Ripple 65B Preview | 131072 | 131072 | high |
 | `tencent/Hy4` | Hy4 | 1048576 | 65536 | high |
-| `thinkingmachines/Inkling-2-Small` | Inkling 2 Small | 1048576 | 131072 | high |
+| `thinkingmachines/Inkling-2-Small` | Inkling 2 Small | 1048576 | 262144 | high |
 | `zai-org/GLM-5.2` | GLM-5.2 | 1048575 | 164k | high |
 | `zai-org/GLM-5.3` | GLM-5.3 | 1048575 | 262144 | high |
 | `zai-org/GLM-5.3-Flash` | GLM-5.3-Flash | 1048575 | 400k | high |
@@ -1631,6 +1595,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `alibaba/qwen3.8-max-prime` | Qwen 3.8 Max Prime | 1000k | 131072 | minimal, low, medium, high |
 | `alibaba/qwen3.8-omni-flash` | Qwen 3.8 Omni Flash | 1000k | 131072 | minimal, low, medium, high |
 | `alibaba/qwen4-max` | Qwen 4 Max | 1000k | 384k | minimal, low, medium, high |
+| `amazon/ergo-1.0` | Ergo 1.0 | 1048576 | 131072 | minimal, low, medium, high |
 | `amazon/nova-2-lite` | Nova 2 Lite | 1000k | 1000k | minimal, low, medium, high |
 | `amazon/nova-lite` | Nova Lite | 300k | 8192 | — |
 | `amazon/nova-micro` | Nova Micro | 128k | 8192 | — |
@@ -1680,18 +1645,16 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `deepseek/deepseek-v4-flash-vision-exp` | DeepSeek V4 Flash Vision Exp | 1048576 | 1048576 | minimal, low, medium, high |
 | `deepseek/deepseek-v4-pro` | DeepSeek V4 Pro | 1048600 | 1048600 | minimal, low, medium, high |
 | `deepseek/deepseek-v4-pro-0813` | DeepSeek V4 Pro 0813 | 1048600 | 1048600 | minimal, low, medium, high |
-| `deepseek/deepseek-v4.1-flash` | DeepSeek V4.1 Flash | 1048576 | 1048576 | minimal, low, medium, high |
+| `deepseek/deepseek-v4.1-flash` | DeepSeek V4.1 Flash | 1048576 | 32768 | minimal, low, medium, high |
 | `deepseek/deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017 | 1048576 | 262144 | minimal, low, medium, high |
 | `deepseek/deepseek-v4.1-flash-1017-fast` | DeepSeek V4.1 Flash 1017 Fast | 1048576 | 262144 | minimal, low, medium, high |
 | `deepseek/deepseek-v4.1-flash-1017-ultrafast` | DeepSeek V4.1 Flash 1017 Ultrafast | 1048576 | 1048576 | minimal, low, medium, high |
 | `deepseek/deepseek-v4.1-flash-fast` | DeepSeek V4.1 Flash Fast | 1048576 | 32768 | minimal, low, medium, high |
 | `fireworks/ember-1` | Ember-1 | 1048576 | 1048576 | minimal, low, medium, high |
 | `google/gemini-2.5-flash` | Gemini 2.5 Flash | 1000k | 65535 | minimal, low, medium, high |
-| `google/gemini-2.5-flash-batch` | Gemini 2.5 Flash (Batch) | 1000k | 64k | minimal, low, medium, high |
 | `google/gemini-2.5-flash-lite` | Gemini 2.5 Flash Lite | 1048576 | 65535 | minimal, low, medium, high |
 | `google/gemini-2.5-flash-lite-batch` | Gemini 2.5 Flash Lite (Batch) | 1048576 | 65535 | minimal, low, medium, high |
 | `google/gemini-2.5-pro` | Gemini 2.5 Pro | 1048576 | 65535 | minimal, low, medium, high |
-| `google/gemini-2.5-pro-batch` | Gemini 2.5 Pro (Batch) | 1048576 | 65535 | minimal, low, medium, high |
 | `google/gemini-3-flash` | Gemini 3 Flash | 1000k | 65k | minimal, low, medium, high |
 | `google/gemini-3-flash-batch` | Gemini 3 Flash (Batch) | 1000k | 64k | minimal, low, medium, high |
 | `google/gemini-3.1-flash-lite` | Gemini 3.1 Flash Lite | 1000k | 65k | minimal, low, medium, high |
@@ -1859,13 +1822,14 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `particle/particle-1` | Particle-1 | 1048576 | 1048576 | minimal, low, medium, high |
 | `quiverai/arrow-2` | Arrow 2 | 131072 | 131072 | minimal, low, medium, high |
 | `quiverai/arrow-2-telos` | Arrow 2 Telos | 131072 | 131072 | minimal, low, medium, high |
-| `recursive/flint-v1.0` | Flint | 262144 | 262144 | minimal, low, medium, high |
+| `recursive/flint-v1.1` | Flint v1.1 | 262144 | 262144 | minimal, low, medium, high |
 | `reflection/beam` | Beam 1.0 | 1048576 | 131072 | minimal, low, medium, high |
-| `reflection/beam-free` | Beam 1.0 (Free) | 1048576 | 131072 | minimal, low, medium, high |
+| `reflection/beam-contributor` | Beam 1.0 Contributor | 1048576 | 131072 | minimal, low, medium, high |
 | `sakana/fugu-max` | Fugu Max | 1000k | 1000k | minimal, low, medium, high |
 | `sakana/fugu-ultra` | Fugu Ultra | 1000k | 1000k | minimal, low, medium, high |
 | `sakana/fugu-ultra-v2` | Fugu Ultra v2 | 1000k | 1000k | minimal, low, medium, high |
 | `sakana/namazu` | Sakana Namazu | 256k | 256k | minimal, low, medium, high |
+| `scaledown/toolcall` | Toolcall | 1000k | 4096 | — |
 | `spacexai/grok-4.20-multi-agent` | Grok 4.20 Multi-Agent | 2000k | 2000k | minimal, low, medium, high |
 | `spacexai/grok-4.20-multi-agent-batch` | Grok 4.20 Multi-Agent (Batch) | 2000k | 2000k | minimal, low, medium, high |
 | `spacexai/grok-4.20-multi-agent-beta` | Grok 4.20 Multi Agent Beta | 2000k | 2000k | minimal, low, medium, high |
@@ -1883,7 +1847,9 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `spacexai/grok-voice-3.0` | Grok Voice 3.0 | 4096 | 4096 | minimal, low, medium, high |
 | `stealth/glyph-cluster` | Glyph Cluster | 256k | 256k | minimal, low, medium, high |
 | `stepfun/step-3.7-flash` | Step 3.7 Flash | 256k | 256k | minimal, low, medium, high |
+| `stepfun/step-5` | Step 5 | 1000k | 64k | minimal, low, medium, high |
 | `stepfun/step-5-preview` | Step 5 Preview | 1000k | 1000k | minimal, low, medium, high |
+| `subquadratic/subq-savant-1.4` | SubQ Savant 1.4 | 4194304 | 4194304 | minimal, low, medium, high |
 | `tencent/hy3` | Tencent Hy3 | 262144 | 262144 | minimal, low, medium, high |
 | `tencent/hy4` | Tencent Hy4 | 1024k | 64k | minimal, low, medium, high |
 | `tencent/hy4-flash` | Hy4 Flash | 1024k | 64k | minimal, low, medium, high |
@@ -1912,6 +1878,7 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `zai/glm-5.3-flash` | GLM 5.3 Flash | 1000k | 131k | minimal, low, medium, high |
 | `zai/glm-5.3-flashx` | GLM 5.3 FlashX | 1000k | 131072 | minimal, low, medium, high |
 | `zai/glm-5.3-flashx-legal` | GLM 5.3 FlashX Legal | 1000k | 131072 | minimal, low, medium, high |
+| `zai/glm-5.4` | GLM 5.4 | 1048576 | 262144 | minimal, low, medium, high |
 | `zai/glm-5v-turbo` | GLM 5V Turbo | 200k | 128k | minimal, low, medium, high |
 
 ## xai
@@ -1956,18 +1923,16 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `glm-4.6v` | GLM-4.6V | 128k | 32768 | minimal, low, medium, high |
 | `glm-5.3` | GLM-5.3 | 1000k | 131072 | low, high, max |
 | `glm-5.3-flash` | GLM-5.3-Flash | 1000k | 131072 | low, high, max |
-| `glm-5.3-highspeed` | GLM-5.3 Highspeed | 1000k | 131072 | low, high, max |
 | `glm-5.4` | GLM-5.4 | 1000k | 131072 | low, high, max |
 
 ## zai
 
 | Model | Name | Context | Max output | Reasoning levels |
 | --- | --- | --- | --- | --- |
-| `glm-4.7` | GLM-4.7 | 204800 | 131072 | minimal, low, medium, high |
-| `glm-5-turbo` | GLM-5-Turbo | 200k | 131072 | minimal, low, medium, high |
+| `glm-4.7` | GLM-4.7 | 202752 | 131072 | minimal, low, medium, high |
+| `glm-5-turbo` | GLM-5-Turbo | 202752 | 131072 | minimal, low, medium, high |
 | `glm-5.2` | GLM-5.2 | 1000k | 131072 | high, max |
 | `glm-5.2-highspeed` | GLM-5.2 Highspeed | 1000k | 131072 | high, max |
 | `glm-5.3` | GLM-5.3 | 1000k | 131072 | low, high, max |
