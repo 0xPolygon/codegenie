@@ -4,7 +4,7 @@
 - Issue: #562. Owner of plan: `architect`. Inputs: data inventory (`lead-dev`), end-to-end trace walk (`lead-dev-2`), prior-evidence synthesis (`architect-2`). The inputs and every case-level file stay private.
 - Code and builds read at master 6c2a02e.
 - This plan designs an offline characterisation. It does not design a fix. A lever needs the owner's review of the result first (#562).
-- Revision 1: answers `architect-2`'s challenge on a145ccb9 (outcome-first trace, notice evidence, non-circular comparison, held-out isolation, replay dropped, prior work split).
+- Revision 1: answers `architect-2`'s challenge on a145ccb9 (outcome-first trace, notice evidence, non-circular comparison, held-out isolation, replay dropped, prior work split) and `reviewer`'s finding (sheets sealed until evidence maps are reconciled).
 
 ## Decision summary
 
@@ -176,7 +176,7 @@ Positive text wins whatever the visibility level. Returned thinking is partial e
 **Lanes.** Each lane codes each unit in a clean, independent context that sees only that unit's sheet.
 
 **Lock order:**
-1. Evidence maps are locked before any trace access.
+1. Evidence maps are locked and reconciled before any trace access. Generated sheets stay sealed until then (see section 5).
 2. All Phase A locks are made before any Phase B sheet or key is released.
 3. The grade key opens only after both lanes lock Phase B.
 
@@ -289,7 +289,7 @@ If the owner later wants the hidden-reasoning share reduced, that needs a separa
 | H | Both lanes | Held-out maps, then sheets, using the frozen rules; reported separately | ½ day |
 | Out | `architect` → `operator` → owner | Final report | — |
 
-**Order:** steps 0 and 1 can run in parallel (step 1 does not depend on the maps until the sheets are assembled). Steps C, 2a, 2b, R and A are strictly sequential, then H.
+**Order:** steps 0 and 1 can run in parallel. Step 1's sheets and tables are sealed (path and SHA-256 only) and withheld from both lanes until every dev evidence map is locked **and reconciled**. Only then are the maps inserted and the Phase A sheets released. Steps C, 2a, 2b, R and A are strictly sequential, then H. The same applies to held-out maps and sheets in H.
 
 **Final output:**
 - **Private:** ranked breakdown patterns with counts and two or three example traces each, the per-unit locks, the reconciliation and the agreement figures.
