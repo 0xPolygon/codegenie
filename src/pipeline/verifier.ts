@@ -622,7 +622,7 @@ async function verifyCandidate(
     skills
   });
   let toolResults: import("../llm/llm-runner.js").LlmToolResultSummary[] = [];
-  const submitted = await runVerifierStructured(candidate, prompt, tools, config, { ...opts, onToolResults: results => { toolResults = results; } }, workerId, telemetry, runtimeStats);
+  const submitted = await runVerifierStructured(candidate, packet, prompt, tools, config, { ...opts, onToolResults: results => { toolResults = results; } }, workerId, telemetry, runtimeStats);
   const normalized = normalizeSubmittedVerdict(candidate, submitted, telemetry);
   const submittedFinalFinding = normalized.finalFinding;
   const revised = submittedFinalFinding !== undefined
@@ -852,6 +852,7 @@ function normalizeSubmittedVerdict(
 
 async function runVerifierStructured(
   candidate: CandidateFinding,
+  packet: ReviewPacket | undefined,
   prompt: { prompt: string; templateVersion: string },
   tools: RepositoryTools,
   config: CodegenieConfig,
@@ -872,7 +873,8 @@ async function runVerifierStructured(
         required: [...SubmitVerificationVerdictSchema.required, "proofAssessment"] },
       ...(opts.signal ? { signal: opts.signal } : {}),
       templateVersion: prompt.templateVersion,
-      tools: buildRepositoryToolDefinitions(tools, { toolSurface, includeLikelyTests: candidate.category === "testing" }),
+      tools: buildRepositoryToolDefinitions(tools, { toolSurface, includeLikelyTests: candidate.category === "testing",
+        ...(toolSurface === "current" && packet ? { currentHunks: packet.hunks.map(hunk => hunk.hunkId) } : {}) }),
       toolBudget: scaleToolBudget(VERIFIER_TOOL_BUDGET, config.review.budgetBoost),
       timeoutMs: config.review.perPassTimeoutMs,
       telemetryContext: { workerId, candidateId: candidate.id, packetId: candidate.producedBy.packetId, toolSurface },
