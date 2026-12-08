@@ -26,11 +26,11 @@ This note follows `20261208-051425-562-why-reviewers-miss.md`, which analysed st
 - **Reasoning visibility:** 60.7% of logged deep-review model calls returned a non-empty thinking block (2,083/3,431). The historical baseline was 59.7% (5,354/8,975), so visibility has not changed.
 
 ## Conclusion
-The misses split into two groups of roughly equal size. Neither shows a cause on its own.
+Of the 25 misses, 22 have evidence entirely in the repository, so their delivery can be classified. Those 22 split into two groups of roughly equal size. The other 3 need evidence from outside the repository and belong to neither group. Neither group shows a cause on its own.
 - **Full evidence delivered but not recognised:** 12/25. The accepting worker had every deciding row before it submitted and still did not report the bug. The traces cannot explain why, because the reasoning behind these decisions is only partly visible.
 - **Deciding evidence not reached:** 10/25. The missing rows were in the repository but never reached an accepting worker. Where the trace shows how, it was the model's own search scope, such as a path glob that left the gap file out, not a harness cap or a read window.
 
-This agrees with the earlier note on stored runs. The changed-first bounded reads from #499 did not remove either group.
+The earlier note on stored runs found the same two patterns. Both were also seen in this run, which came after #499. The two sets are not a controlled comparison, so this does not estimate the effect of #499.
 
 ## Read-window proposal: closed
 The earlier note left one harness change on hold: completing `read_range` windows to the enclosing function. Its trigger was that near-read gaps still had to occur on master. In this run only 1 of 10 partial-delivery misses had a near read, which caps what that change could recover at 1 draw. The proposal is closed without spend, its offline gate is not run, and no harness change follows from it.
