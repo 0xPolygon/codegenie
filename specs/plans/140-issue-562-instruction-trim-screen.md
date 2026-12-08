@@ -10,23 +10,24 @@ Run one small paired screen pinned to master a18b86412b67716ae3bbc1e04c4c1e8b8a0
 - Codex advances only to investigation.
 
 ## Why
-- #515's gain came from deleting instruction text.
-- The fresh master run (PR #571) shows half the misses had complete evidence. Delivery levers are closed (read-window, search-scope warning).
-- What remains is what the Stage 7 prompt asks the reviewer to look for.
+- The #515 build improved dev detections from 11/36 to 19/36 while also changing closeout and the SDK. The instruction change's contribution is unresolved.
+- In the fresh baseline, 12/25 misses had complete mapped evidence at one accepting reviewer. Across 845 first packet requests, the medians were 3,571 characters of general guidance and 3,700 of skill guidance in a 22,780-character user message. These measures exclude tool schemas. The experiment tests the effect on discovery with a contemporary control on the new tool surface.
 
-## Cases (private lock: architect-2 precheck, `screen-838/precheck-lock.json` 530dc3d0…)
-- **3 targets.** Each missed 3/3 in the fresh run with the full deciding set delivered to an accepting worker. In none of those nine draws did any accepted Stage 7 item carry the exact cause, across all workers, repairs, hints and uncertainties.
-  - A fourth candidate is excluded: one of its full-delivery misses had an exact accepted finding, so the loss was downstream.
-  - All 3 targets are TypeScript. That limits generalization, and this plan records it as a limit.
-- **1 safeguard:** a TypeScript cause found reliably (3/3) in the fresh run.
-- **1 clean control:** a no-cause case, for false publications.
-- The private lock names and pins each case (base, head, oracle hash) before launch.
+## Case selection
+
+The offline precheck covered all four definitions with at least two fresh publication misses despite full delivery of the mapped evidence to one accepting reviewer. It joined all 157 accepted submissions in those 11 draws, including effective arguments after repairs. It checked the bodies and supporting evidence of 52 findings, three follow-up hints and two uncertainties against the registered Expected finding.
+
+- **Three targets.** Each missed publication in all three draws. All nine delivered the complete mapped evidence and lacked an exact accepted finding, hint or uncertainty across all workers. The fourth definition had an exact accepted finding in one of its two eligible misses and was excluded. Other defects in these diffs keep their own identities during grading.
+- **One positive safeguard.** A distinct TypeScript definition with an exact published finding in each of three fresh draws.
+- **One clean control.** A registered negative case with no registered cause and three completed fresh draws. Adjudicate apparent defects against source even on this control.
+
+The private selection manifest pins the five target diffs by merge base and head, the four positive cause IDs, the oracle digests and the historical slots. Its SHA-256 is `ad9f0fb929375df3473c6dc2ac2245d551ef4f7e9701932d07e8c34daf8fe320`. The underlying precheck digest is `530dc3d028b579121aaf37e268fdb2eb16ffa64de72941a3977427e5868b1953`. Lock these identities before scheduling and keep the selection history out of grader inputs. The three deliberately selected TypeScript targets support a screen only.
 
 ## Arms (Codegenie)
 Held fixed in every arm:
 - model and effort (Luna, high), the pinned build, packets, tool surface (the read_change default from PR #573), budgets, submit schema, the verifier and composition;
 - lens and skill selection;
-- the Stage 5 planner output. It is captured once per case and replicate on the pinned build, and replayed in all four arms of that block through the existing `plannerReplay`, so Stage 6 packets are identical across arms.
+- the Stage 5 planner output. Capture it once per case and replicate on the pinned build, then replay it in all four arms through `plannerReplay`. Verify the Stage 6 packet payload digests, selected skill IDs and tool schemas match across the block before counting it. Use independent run/cache namespaces to prevent cross-arm model response reuse.
 
 Only the Stage 7 packet-review prompt varies. Arm D is a one-sentence-scale swap; the cut in arm C is far larger.
 
@@ -46,16 +47,18 @@ Only the Stage 7 packet-review prompt varies. Arm D is a one-sentence-scale swap
 6. "PR text and comments describe intent, not behavior. Do not report style, design preferences, or checks already enforced by code you read. A test or doc problem counts when a regression would pass the test or a reader would be misled."
 7. "Use exact file, side, line and hunk coordinates you inspected. attentionNotes, relatedChangedContext and staticSignals are leads, not proof."
 
-The conditional reviewer-hints line, the dependents line and the tool line stay unchanged.
+Keep the conditional hint, dependent, tool, no-tools and patch-recovery lines and the submit schema text byte-identical to A. Count the static guidance strings from one in the pinned source.
 
 Compact core/code-review skill text, replacing its projection: "## Skill: core/code-review — Look for wrong logic or boundaries, mishandled errors and cleanup, lifecycle and concurrency mistakes, security-boundary violations, API contract misuse, and changed values that break what callers are promised. Require a concrete path where the change makes behavior worse."
+
+Replace only the core fragment that A actually rendered, after applying the normal projection caps. Keep every other rendered skill fragment byte-identical and preserve omissions and truncation. Arm B omits the entire Stage 7 skill block after selection. Stage 5 and Stage 9 use their existing projections in every arm.
 
 **Arm D, question block** (replaces exactly those two lines): "For each hunk, answer from code you have read: what defect does this change introduce or make reachable, what input, state or ordering triggers it, and what wrong effect follows? Each defect for which you can answer all three is its own finding; keep going after the first. Put any fact you could not confirm in verification and set confidence to match; do not move a concrete defect into followUpHints or uncertainties because one fact is unconfirmed. A later stage verifies every finding before anything is published."
 
 **Mechanism:**
 - A temporary experiment-only config, `review.stage7PromptVariant: "current" | "skills-off" | "compact" | "question"`, defaults to current. Each variant gets a distinct template-version suffix, so packet-template binding and blind export can tell the arms apart.
 - The flag and the variant text are deleted after the screen, whatever the result. If an arm advances, the confirmation plan reintroduces it as needed.
-- The runner's schedule arm labels extend from control/treatment to the four arm names. Blind export's refusal on treatment vocabulary must cover the new template markers.
+- The experiment runner binds the four private arm labels to one interleaved schedule, one physical-call ledger, and one cap. Bind the selected variant in `derivePacketTemplatesForConfig`, validation and packet receipts, including repair and closeout calls. Preserve location-clarification's separate binding. Keep current's prompt byte-identical. Blind export strips scheduler and template metadata and refuses residual treatment markers.
 
 ## Codex baseline (arm X)
 - Stock `codex exec review` (local Codex 0.174.0), base-branch mode:
@@ -65,7 +68,7 @@ Compact core/code-review skill text, replacing its projection: "## Skill: core/c
 - `model` and `review_model` are pinned to gpt-6-luna, reasoning high. JSON events are kept for export.
 - **Route, in preference order:**
   1. OpenRouter, through a custom Responses provider and the campaign key. Each slot runs exclusively, bracketed by fresh meter readings, and its reservation and any unknown cost are charged to the same cap.
-  2. Only if (1) cannot prove model and effort parity on a zero-cost local fake: direct OpenAI. It is owner-approved for this baseline only and charged to the same aggregate cap with equivalent bracketing.
+  2. The zero-cost local fake qualifies request shape and export, including the actual review subtask's model and wire effort. Only a scheduled, budgeted slot can establish live route availability. If OpenRouter cannot serve the specified model and effort, document the failure and use the already approved direct OpenAI route with equivalent accounting. Count failed-route charges and unknown-cost holds against the same cap.
   - Record the route used.
 - Codex has no packets, Stage 7 or verifier. It is compared only on publication and false publications. Its final findings are normalized into the sheet's finding format (title, body, location) and graded with the same rubric. Graders can probably still tell its style apart; that is recorded as a limit.
 
@@ -76,8 +79,8 @@ Compact core/code-review skill text, replacing its projection: "## Skill: core/c
 - **Cap: $25 cumulative across both providers**, counting charged, held and in-flight reservations. Historic conservative exposure was about $0.167 per Codegenie review, including holds, so about $10 for the 60.
 - **Codex budget:**
   - Its first paid slot is a scheduled draw.
-  - If first-slot cost × 15 would push the projection over the cap, Codex runs only the 9 target slots.
-  - If that projection is still over, Codex stops after the first slot and is reported as cost-limited.
+  - Reserve for planner captures, Codegenie, health checks and the Codex review's physical requests before dispatch. Run the Codex review alone on its billing route with a conservative bounded reservation. Meter bracketing measures spend after a review and cannot enforce a maximum on its own. If neither route can bound exposure before starting, stop the comparator as cost-limited.
+  - If the first-slot cost projected across 15 leaves insufficient headroom, stop the comparator as cost-limited and retain the results collected. A target-only comparator would lose the prespecified safety checks.
   - Unknown Codex spend is never assumed free.
 - **Stop rules:**
   - #569/#570 as merged: recovered HTTP-200 resets or 5xx continue only with same-request recovery and an accepted submit;
@@ -88,17 +91,17 @@ Compact core/code-review skill text, replacing its projection: "## Skill: core/c
 
 ## Grading (frozen before launch, then blind)
 - **Graders:** two, reviewer and lead-dev. Each unit is graded in a fresh context with no team messaging. Disagreements are reconciled from the cited records; a tie goes to a fresh reader run by lead-dev-2. Sheets hide the arm.
-- **Stage 7 endpoint (Codegenie arms only):** per target cause-draw, any accepted Stage 7 item across all workers, including repairs. Each is graded **exact finding** (an accepted finding naming the oracle's cause: trigger, mechanism and location per the frozen rubric), **exact question** (a hint or uncertainty naming it), or **none**. Only an exact finding earns discovery credit.
+- **Stage 7 endpoint (Codegenie arms only).** Check the effective accepted submissions across all workers and repairs. A finding earns discovery credit when its own text and cited evidence identify the registered trigger, wrong outcome, and affected location or contract under the frozen Expected-finding rubric. Grade a matched hint or uncertainty separately as an exact question. A draw earns at most one discovery credit per target. A no-finding explanation cannot earn it.
 - **Publication endpoint (all arms):** finding or summary-only earns credit; attention questions never do (E1).
-- **False publications:** published findings graded as not a real defect. "Serious" means severity high or above, or published inline.
+- **False publications.** Source-adjudicate every published finding, including those outside the target oracle. Keep true unrelated defects, confirmed false findings and unresolved items separate. Freeze a shared severity mapping for codegenie and Codex before export. Count a confirmed false high-or-higher finding or an inline false finding as serious, and report the totals for all false findings as well.
 
 ## Win and kill per arm, versus arm A in the same blocks (fixed now)
 **Prompt arms B, C, D.** All of the following must hold for an arm to advance:
 1. At least 3 more exact Stage 7 target draws than A, out of 9.
 2. Those gains come from at least 2 definitions.
 3. A positive gain in target publications.
-4. No loss on the safeguard.
-5. No new serious false publication.
+4. At least as many exact publications on the three positive-safeguard draws as A.
+5. No new serious false publication on any case and no new unrecovered submission-schema failure.
 
 Otherwise the arm is killed, or inconclusive if a paired block is incomplete. Advancing means a full dev-20 confirmation arm under its own plan. With three arms, one chance pass is possible, so no arm ships on this screen alone.
 
