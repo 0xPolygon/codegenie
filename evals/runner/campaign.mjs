@@ -19,6 +19,7 @@ import { validatePacketTemplates, verifyPacketCalls } from './packet-templates.m
 import { readCheckedFile } from './safe-read.mjs';
 import { loadScoringBundle } from './score-bundle.mjs';
 import { scoreCampaign } from './score.mjs';
+import { terminalDiagnostic } from './terminal-diagnostic.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const hash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
@@ -281,7 +282,8 @@ export async function openCampaign(configFile, expectedSHA256, { fetchImpl = glo
       else {
         const receiptSHA256 = supervisor.receipts.sealStop(slot.id, started.attempt, { ...result, caseId: slot.caseId });
         ledger.stop('terminal_evidence');
-        return { action: 'stop', reason: ledger.totals().stopped, slot: slot.id, receiptSHA256 };
+        const diagnostic = terminalDiagnostic(error);
+        return { action: 'stop', reason: ledger.totals().stopped, slot: slot.id, receiptSHA256, diagnostic };
       }
     }
     const receiptHash = supervisor.receipts.seal(slot.id, started.attempt, { ...result, caseId: slot.caseId, recoveredResets });

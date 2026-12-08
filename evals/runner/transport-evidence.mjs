@@ -31,9 +31,11 @@ export function validateTransportEvidence({ models, physical, events, attemptPre
     const next = models.slice(index + 1).find(sameRequest);
     const nextStart = next && physical.filter((item) => item.logical_id === `${attemptPrefix}/${next.callId}`).at(-1);
     const nextUsage = nextStart?.evidence_json ? JSON.parse(nextStart.evidence_json) : null;
+    const failedTransport = (starts[0]?.http_status === 200 && ['body_reset', 'provider_error_event'].includes(starts[0]?.stream_terminal)) ||
+      (starts[0]?.http_status >= 500 && starts[0]?.http_status < 600);
     const reset = row.status === 'transient_error' && noUsage && typeof row.structuredRequestId === 'string' && row.structuredRequestId &&
       requestAccepted(row) && Number.isSafeInteger(row.attempt) && row.attempt > 0 &&
-      starts.length === 1 && starts[0].http_status === 200 && starts[0].stream_terminal === 'body_reset' && starts[0].state === 'unknown' && starts[0].charge >= ledger.reserve &&
+      starts.length === 1 && failedTransport && starts[0].state === 'unknown' && starts[0].charge >= ledger.reserve &&
       next?.kind === row.kind && next.attempt === row.attempt + 1 && next.status === 'ok' && [next.inputTokens, next.outputTokens, next.totalTokens].every(count) &&
       nextStart && nextStart.http_status >= 200 && nextStart.http_status < 300 && nextUsage?.usagePresent === true &&
       ['inputTokens', 'outputTokens', 'totalTokens'].every((key) => count(nextUsage[key]) && nextUsage[key] === next[key]);

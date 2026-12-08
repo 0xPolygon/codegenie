@@ -281,7 +281,10 @@ describe('campaign driver', () => {
         expect(await campaign.step()).toMatchObject({ action: 'stop', reason: 'binding_mismatch' });
         expect({ gets, posts }).toEqual({ gets: 1, posts: 1 }); campaign.close(); return;
       }
-      expect(await campaign.step()).toMatchObject({ action: 'stop', reason: 'terminal_evidence' });
+      const terminalStop = await campaign.step();
+      expect(terminalStop).toMatchObject({ action: 'stop', reason: 'terminal_evidence', diagnostic: expect.any(String) });
+      expect(terminalStop.diagnostic.length).toBeGreaterThan(0);
+      expect(terminalStop.diagnostic.length).toBeLessThanOrEqual(500);
       const stopReceipt = campaign.supervisor.receipts.find('one', 1);
       expect(stopReceipt).toMatchObject({ receipt: { status: 'stop', reason: 'terminal_evidence' } });
       expect(lstatSync(stopReceipt.receipt.runDir).mode & 0o222).toBe(0);

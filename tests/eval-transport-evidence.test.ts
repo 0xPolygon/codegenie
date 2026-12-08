@@ -39,6 +39,24 @@ describe('shared campaign transport evidence', () => {
     expect(() => check([failed, recovered], physical, [accepted], 2)).toThrow('too many recovered');
   });
 
+  it.each([
+    [200, 'provider_error_event'],
+    [503, null],
+  ])('accepts a fully held recovered failure with HTTP %i and %s', (httpStatus, streamTerminal) => {
+    const failed = { ...call('failed', 'transient_error', 1), inputTokens: undefined, outputTokens: undefined, totalTokens: undefined };
+    const recovered = call('recovered', 'ok', 2);
+    const held = { ...priced('failed'), state: 'unknown', charge: 400_000, http_status: httpStatus, stream_terminal: streamTerminal, evidence_json: null };
+    const physical = [held, priced('recovered')];
+    expect(check([failed, recovered], physical, [accepted])).toEqual({ recoveredResets: 1 });
+    expect(held.charge).toBe(400_000);
+    expect(() => check([failed], [held], [accepted])).toThrow('model usage missing');
+    expect(() => check([failed, { ...recovered, status: 'transient_error' }], physical, [accepted])).toThrow('model usage missing');
+    expect(() => check([failed, recovered], [{ ...held, charge: 50_000 }, priced('recovered')], [accepted])).toThrow('model usage missing');
+    expect(() => check([failed, recovered], physical)).toThrow('model usage missing');
+    expect(() => check([failed, recovered], [held, { ...priced('recovered'), evidence_json: null }], [accepted])).toThrow('model usage missing');
+    expect(() => check([failed, recovered], physical, [accepted], 2)).toThrow('too many recovered');
+  });
+
   it('retains the existing typed local-abort rule for capture without inventing a retry', () => {
     const limit = { trigger: 'whitespace_run', limitChars: 4096, observedChars: 4097, toolArgumentChars: 4097, contentIndex: 0 };
     const aborted = { ...call('aborted', 'aborted', 1), inputTokens: undefined, outputTokens: undefined, totalTokens: undefined,

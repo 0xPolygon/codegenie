@@ -155,7 +155,13 @@ describe('campaign terminal evidence', () => {
         }
       };
       addReset(1); f.save(); expect(f.check()).toMatchObject({ recoveredResets: 1 });
-      for (const terminal of ['provider_error_event', 'unknown', 'local_cancel', 'done', null]) {
+      f.ledger.db.prepare("UPDATE physical SET stream_terminal='provider_error_event' WHERE logical_id=?").run(`${f.prefix}/reset-1`);
+      expect(f.check()).toMatchObject({ recoveredResets: 1 });
+      f.ledger.db.prepare('UPDATE physical SET http_status=503,stream_terminal=NULL WHERE logical_id=?').run(`${f.prefix}/reset-1`);
+      expect(f.check()).toMatchObject({ recoveredResets: 1 });
+      expect(() => f.check(2)).toThrow('too many recovered');
+      f.ledger.db.prepare('UPDATE physical SET http_status=200 WHERE logical_id=?').run(`${f.prefix}/reset-1`);
+      for (const terminal of ['unknown', 'local_cancel', 'done', null]) {
         f.ledger.db.prepare('UPDATE physical SET stream_terminal=? WHERE logical_id=?').run(terminal, `${f.prefix}/reset-1`);
         expect(() => f.check()).toThrow('model usage missing');
       }
