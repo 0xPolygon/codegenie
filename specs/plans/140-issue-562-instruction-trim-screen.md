@@ -5,7 +5,7 @@
 **Issue:** #562. Private case data stays private. This plan carries counts only and binds private locks by hash.
 
 ## Decision
-Run one small paired screen on current master, after the read_change-default PR (835) merges. It compares three Stage 7 prompt arms against the current prompt on the cases where Stage 7 reliably saw the full evidence and still missed the bug. Run a stock `codex review` baseline beside it on the same cases.
+Run one small paired screen pinned to master a18b86412b67716ae3bbc1e04c4c1e8b8a064d0e, the read_change-default merge (PR #573). It compares three Stage 7 prompt arms against the current prompt on the cases where Stage 7 reliably saw the full evidence and still missed the bug. Run a stock `codex review` baseline beside it on the same cases.
 - A prompt arm advances only to a confirmation run, never straight to product.
 - Codex advances only to investigation.
 
@@ -24,7 +24,7 @@ Run one small paired screen on current master, after the read_change-default PR 
 
 ## Arms (Codegenie)
 Held fixed in every arm:
-- model and effort (Luna, high), the pinned build, packets, tool surface (the post-835 default), budgets, submit schema, the verifier and composition;
+- model and effort (Luna, high), the pinned build, packets, tool surface (the read_change default from PR #573), budgets, submit schema, the verifier and composition;
 - lens and skill selection;
 - the Stage 5 planner output. It is captured once per case and replicate on the pinned build, and replayed in all four arms of that block through the existing `plannerReplay`, so Stage 6 packets are identical across arms.
 
@@ -105,7 +105,7 @@ Otherwise the arm is killed, or inconclusive if a paired block is incomplete. Ad
 **Codex X:** at least 3 more target publications than A across at least 2 definitions, with the same safeguards, warrants a structural investigation. It does not mean adoption.
 
 ## Steps
-1. **lead-dev-2:** merge 835. Freeze the case lock and the blind rubric, then send their hashes to the reviewer.
+1. **lead-dev-2:** build from the pinned master a18b8641. Freeze the case lock and the blind rubric, then send their hashes to the reviewer.
 2. **lead-dev:** implement `stage7PromptVariant` and the runner arm labels, with tests:
    - each variant's prompt differs from current only in the specified lines;
    - template suffixes are distinct;
