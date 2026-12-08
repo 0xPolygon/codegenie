@@ -212,8 +212,8 @@ async function runPacket(
   );
   const toolSurface = config.review.toolSurface ?? "current";
   const hasTools = packetHasRepositoryTools(packet);
-  const currentHunks = toolSurface === "six" ? packet.hunks.map(hunk => hunk.hunkId) : undefined;
-  const changeDirectory = currentHunks && tools.readChangePromptDirectory?.(currentHunks, hasTools);
+  const currentHunks = packet.hunks.map(hunk => hunk.hunkId);
+  const changeDirectory = toolSurface === "six" ? tools.readChangePromptDirectory?.(currentHunks, hasTools) : undefined;
   const prompt = opts.promptBuilder.buildPacketReviewPrompt({ packet, skills, ...(changeDirectory ? { changeDirectory } : {}) });
   const projectedIds = projectedSkillIds(prompt.projection);
   const passSkillIds = projectedIds;

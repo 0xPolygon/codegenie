@@ -4892,6 +4892,31 @@ describe("phase 5 pipeline regressions", () => {
     expect(packet!.contextText).toBe(`Whole file content for app.ts:\n${fullSource}`);
   });
 
+  it("offers scoped read_change and read_diff_blocks to default review and verification", async () => {
+    const requests: LlmStructuredRequest<unknown>[] = [];
+    const runner: LlmRunner = {
+      runStructured: async <T>(request: LlmStructuredRequest<T>): Promise<T> => {
+        requests.push(request as LlmStructuredRequest<unknown>);
+        return (requests.length === 1
+          ? { reviewStatus: "no_findings", findings: [], noFindingReason: "Reviewed", uncertainties: [], followUpHints: [] }
+          : { verdict: "keep", reason: "Confirmed", requiredEvidencePresent: true, falsePositiveRisk: "low" }) as T;
+      }
+    };
+    const packet = fakePacket();
+    const opts = { runner, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry(), diff: fakeDiff() };
+    await runLensPackets([packet], fakeTools(), config(), nullTelemetry(), opts);
+    await verifyFindings({ packets: [packet], packetResults: [{ packetId: packet.id, lenses: ["core/code-review"],
+      findings: [fakeFinding()], followUpHints: [], uncertainties: [], status: "completed" }] },
+    fakeTools(), config(), nullTelemetry(), opts);
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      const change = request.tools?.find(tool => tool.name === "read_change");
+      expect(change).toBeDefined();
+      expect(change?.resultCacheScope?.({})).toBe("h1");
+      expect(request.tools?.map(tool => tool.name)).toContain("read_diff_blocks");
+    }
+  });
+
   it("applies verifier revisedAnchor when no finalFinding is returned", async () => {
     const runner: LlmRunner = {
       runStructured: async <T>() =>

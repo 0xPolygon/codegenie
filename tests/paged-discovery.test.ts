@@ -19,7 +19,7 @@ function nextCursor(text: string): string {
 
 describe("six-tool discovery on pinned Git snapshots", () => {
   it.each([
-    ["current", ["list_files", "search_files"]],
+    ["current", ["list_files", "read_change", "search_files"]],
     ["six", ["find_usages", "list_files", "read_change", "read_definition", "read_range", "search_files"]]
   ] as const)("treats empty cursors as first-page requests for every %s paged tool", async (toolSurface, expectedNames) => {
     const path = "src/guard.ts";

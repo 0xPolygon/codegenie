@@ -33,6 +33,8 @@ async function diffFixture(before: Record<string, string>, change: (repo: string
       tool.execute(args, new AbortController().signal),
       change: (args: ReadChangeInput, currentHunks?: readonly string[]) =>
         buildSixReadChangeTool(tools, currentHunks ? { currentHunks } : {}).execute(args, new AbortController().signal),
+      currentChange: (args: ReadChangeInput) => buildRepositoryToolDefinitions(tools)
+        .find(entry => entry.name === "read_change")!.execute(args, new AbortController().signal),
       dispose: () => rmSync(repo, { recursive: true, force: true }) };
   } catch (error) {
     rmSync(repo, { recursive: true, force: true });
@@ -229,6 +231,7 @@ describe("read_change", () => {
       expect((await fixture.change({ hunkId })).text).not.toContain("writeArtifact('review')");
       const args = { path, hunkId, context: "function" as const };
       const result = await fixture.change(args);
+      expect(await fixture.currentChange(args)).toEqual(result);
       expect(result.text).toContain("Function intervals: base composer 1-26 | head composer 1-27.");
       expect(result.text).not.toContain("Alignment unavailable");
       for (const row of writes.trimEnd().split("\n")) expect(result.text.split(row)).toHaveLength(2);
@@ -331,6 +334,7 @@ describe("read_change", () => {
     try {
       const result = await fixture.change({ path, context: "function" });
       expect(result.text).toContain("Alignment unavailable; base and head are shown independently.");
+      expect(await fixture.currentChange({ path, context: "function" })).toEqual(result);
       expect(result.text).toContain("   1       export function existing()");
       expect(result.text).toContain("        1  export function replacement()");
       expect(result.text).not.toMatch(/[+-]export function/u);

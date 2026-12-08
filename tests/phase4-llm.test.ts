@@ -383,9 +383,10 @@ describe("Phase 4 schemas and repository tool definitions", () => {
     expect(() => validate({ verdict: "revise", ...common, finalFinding, extra: true })).toThrow();
   });
 
-  it("defines all nine repository tools and renders tool failures as model-visible errors", async () => {
+  it("defines all ten repository tools and renders tool failures as model-visible errors", async () => {
     const defs = buildRepositoryToolDefinitions(fakeRepositoryTools());
     expect(defs.map((tool) => tool.name)).toEqual([
+      "read_change",
       "read_range",
       "read_file_outline",
       "read_symbol",
@@ -414,6 +415,7 @@ describe("Phase 4 schemas and repository tool definitions", () => {
     const defs = buildRepositoryToolDefinitions(fakeRepositoryTools(), { includeLikelyTests: false });
 
     expect(defs.map((tool) => tool.name)).toEqual([
+      "read_change",
       "read_range",
       "read_file_outline",
       "read_symbol",

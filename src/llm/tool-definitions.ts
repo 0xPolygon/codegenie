@@ -155,6 +155,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     ...(tools.searchFilesPage ? { cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })) } : {})
   }, { additionalProperties: false });
   const definitions: ToolDefinition[] = [
+    buildSixReadChangeTool(tools, options),
     buildBoundedReadRangeTool(tools, options),
     {
       name: "read_file_outline",
