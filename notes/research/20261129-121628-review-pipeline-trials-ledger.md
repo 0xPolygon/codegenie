@@ -49,7 +49,7 @@ When a new trial is decided, add its entry here.
 
 | Analysis | Evidence | Result and next |
 |---|---|---|
-| Recognition calibration (#562) | Two rounds of eight draws each ([aggregate report](https://github.com/0xPolygon/codegenie/issues/562#issuecomment-7504076948)) | Loss-point agreement was 6/6 in both rounds. Agreement on why silent misses happened was 1/4, then 4/6 against a 5/6 round-2 bar, so stored reasoning summaries do not support reliable “why” measurement. The custody audit passed with two small documented deviations; the dev panel and held-out set were untouched. Owner stopped panel coding and approved loss-point-only classification on 108 stored dev draws (declared deviation from plan 139 §6) and one fresh dev-20 with full debug telemetry. See the [calibration note](20261208-025530-562-recognition-calibration.md). |
+| Recognition calibration (#562) | Two rounds of eight draws each ([aggregate report](https://github.com/0xPolygon/codegenie/issues/562#issuecomment-7504076948)) | Loss-point agreement was 6/6 in both rounds. Agreement on why silent misses happened was 1/4, then 4/6 against a 5/6 round-2 bar, so stored reasoning summaries do not support reliable “why” measurement. The custody audit passed with two small documented deviations; the dev panel and held-out set were untouched. Panel coding stopped under plan 139 §6; the owner approved loss-point-only classification on 108 stored dev draws (declared deviation from plan 139 §6) and one fresh dev-20 with full debug telemetry. See the [calibration note](20261208-025530-562-recognition-calibration.md). |
 
 ## What the misses look like now (2026-11-29)
 

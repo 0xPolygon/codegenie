@@ -21,7 +21,7 @@ The reviewer’s custody audit passed with two small documented deviations. The 
 
 ## Approved next steps
 
-The owner stopped panel coding after the round-2 P4 sub-state gate failed. Next steps are:
+Panel coding stopped under plan 139 §6 after the round-2 P4 sub-state gate failed. Next steps are:
 
 1. Classify loss points only on the 108 stored dev draws, as a declared deviation from plan 139 §6.
 2. Run one fresh dev-20 on current master with full debug telemetry.
