@@ -45,6 +45,12 @@ When a new trial is decided, add its entry here.
 |---|---|---|
 | Luna xhigh vs Luna high on Stage 7, using frozen packets (#480, stopped 2026-12-01) | About $3.54 in known charges, plus $2.40 held for calls with unknown cost. Draws 2–3 hit their budget cap with 361 of 368 sessions complete. Neither grading round gave two certifiably valid sets per sheet, so there is no three-draw result ([#480 comment](https://github.com/0xPolygon/codegenie/issues/480#issuecomment-7299110286)). | **No verdict: this is not a pass, fail or inconclusive result, and it doesn't show whether xhigh is better or worse.** Luna high stays the default because nothing changed. Draw 1 found 8/45 eligible rows for high and 10/45 for xhigh. That is directional only, and its control grades may have the same wording problem. Don't grade these runs later. A new test needs a new preregistration, fresh draws and owner approval. |
 
+## Analyses (not product changes)
+
+| Analysis | Evidence | Result and next |
+|---|---|---|
+| Recognition calibration (#562) | Two rounds of eight draws each ([aggregate report](https://github.com/0xPolygon/codegenie/issues/562#issuecomment-7504076948)) | Loss-point agreement was 6/6 in both rounds. Agreement on why silent misses happened was 1/4, then 4/6 against a 5/6 round-2 bar, so stored reasoning summaries do not support reliable “why” measurement. The custody audit passed with two small documented deviations; the dev panel and held-out set were untouched. Panel coding stopped under plan 139 §6; the owner approved loss-point-only classification on 108 stored dev draws (declared deviation from plan 139 §6) and one fresh dev-20 with full debug telemetry. See the [calibration note](20261208-025530-562-recognition-calibration.md). |
+
 ## What the misses look like now (2026-11-29)
 
 Two independent audits covered all 59 missed required cause-draws in the latest dev-20 and held-out runs ([#514 comment](https://github.com/0xPolygon/codegenie/issues/514#issuecomment-7255812858)):
