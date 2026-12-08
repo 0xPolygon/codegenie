@@ -7,7 +7,7 @@ status: verified
 
 # Instruction trimming and stock Codex review in Plan 140
 
-**No arm advanced.** On three TypeScript defects that Luna high had repeatedly missed despite receiving the deciding code, shortening the instructions produced no target findings. Replacing the existing discovery instructions with a question about trigger and effect produced one exact finding in nine draws. Stock `codex review`, using the same model and reasoning effort, published none. On these targets, model recognition remained the limiting step under both harnesses. The experiment closed without a product change.
+**No arm advanced.** On three TypeScript defects that Luna high had repeatedly missed despite receiving the deciding code, shortening the instructions produced no target findings. Replacing the existing discovery instructions with a question about trigger and effect produced one exact finding in nine draws. Stock `codex review`, using the same model and reasoning effort, published no exact target finding in nine draws. On these targets, model recognition remained the limiting step under both harnesses. The experiment closed without a product change.
 
 ## Method
 
