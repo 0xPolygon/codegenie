@@ -63,7 +63,12 @@ L0, C, L1 and L2 form a 2×2 (context × focus). C and L1 are siblings, not step
 
 **Packet-context cap.** Focused packets may exceed the product's 8,000-character packet-context cap. This is an approved diagnostic exception for this experiment only (operator 1128): one target's function alone is about 21k numbered characters.
 
-**Render proof (free, before any spend), for each target and rung:**
+**Render proof (free, before any spend), for each target and rung.** It is split so that graders never see cue strings.
+- **Raw proof, to the ungraded checker only** (`architect`, who holds the cues and does not grade): the raw rendered prompts and diffs, including the L3/L4 cue strings. The checker attests the declared per-rung changes and the leakage check.
+- **Structural proof, to reviewer** (a later grader), bound by hash. For each rung it holds the rendered-prompt hash, the sections added or removed, byte counts, and the cue-slot hashes, plus the checker's attestation. No cue strings.
+- Reviewer approves on the structural proof. That approval is the pre-spend gate.
+
+Each proof covers:
 - the complete rendered-prompt SHA and coordinates;
 - a diff against L0 that shows only the declared change;
 - no residual full-file text through fileContext, hunks[].lines, packetSymbols, the change directory or other duplicated fields;
@@ -71,15 +76,16 @@ L0, C, L1 and L2 form a 2×2 (context × focus). C and L1 are siblings, not step
 
 ## Readout (descriptive, fixed now)
 - **Exact credit per session:** an accepted finding whose own text names the registered trigger, wrong outcome and location. Matched hints and uncertainties are counted separately and never as credit.
-- **Strong flag for a contrast:**
-  - ≥3/5 on the higher arm;
-  - ≥2 more than its comparator;
+- **Contrasts (treatment − comparator):**
+  - context: C − L0 and L2 − L1;
+  - focus: L1 − L0 and L2 − C;
+  - attention: L3 − L2;
+  - ceiling: L4 − L3, diagnostic only.
+- **Strong flag for a contrast.** The flag is directional, and all three must hold:
+  - the treatment rung is ≥3/5;
+  - the treatment is ≥2 above its named comparator;
   - L0 ≤1/5 for that target.
-- **Contrasts:**
-  - context: C−L0 and L2−L1;
-  - focus: L1−L0 and L2−C;
-  - attention: L3−L2;
-  - ceiling: L4−L3, diagnostic only.
+- **Reverse differences.** Any contrast where the comparator scores above the treatment is reported separately as a reverse difference. It never flags the treatment.
 - **Mapping:**
   - a context flag on C points to retrieval;
   - a context flag confined to L2 is a possible interaction with focus, not proof that context works only with focus;
@@ -99,7 +105,7 @@ L0, C, L1 and L2 form a 2×2 (context × focus). C and L1 are siblings, not step
 - **Sheets:** submissions are kept verbatim. Experiment headers and annotations are excluded from sheet metadata and rungs are hidden. Any unblinding from voluntary echoes is documented.
 - **Freezing:** the rubric and the case and asset hashes are frozen before launch. The map stays sealed until both grade locks are in.
 - **Disagreements:** the custodian reconciles from the locked grades, with a fresh isolated tie-break reader.
-- **Cue strings:** the actual L3 questions and L4 class lines stay in an ungraded private lock, apart from the grade key. Reviewer receives only their hashes, since reviewer later grades. An ungraded architect reviews the strings for leakage.
+- **Cue strings:** the actual L3 questions and L4 class lines stay in an ungraded private lock, apart from the grade key. Reviewer receives only their hashes and the redacted render proof, since reviewer later grades. `architect`, who does not grade, reviews the strings for leakage.
 
 ## Cost and stop rules
 - 3 targets × 6 rungs × 5 = **90 sessions**, against the 75 in the brief. The extra 15 are rung C.
@@ -116,7 +122,7 @@ L0, C, L1 and L2 form a 2×2 (context × focus). C and L1 are siblings, not step
 3. **lead-dev:** build the experiment-only replay kit in a worktree (no src changes; nothing merges), with:
    - synthetic tests;
    - the free render proof for all 18 target-rungs, including the T3 parity and tool-schema attestation.
-   Then reviewer approval.
+   The raw proof goes to the ungraded checker for attestation. The structural proof goes to reviewer for approval.
 4. **lead-dev:** run the 90 sessions, interleaved per target, under one ledger.
 5. **reviewer and lead-dev:** grade blind. **Custodian:** reconcile. **lead-dev:** unblind and score. Aggregates go to operator.
 6. Delete the kit and worktree after the readout.
