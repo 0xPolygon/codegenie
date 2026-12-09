@@ -11,7 +11,7 @@
 Replay only the Stage 7 reviewer, one frozen packet per target, under a small set of fixed changes to the packet and prompt. The question is which change, if any, makes Luna high submit the exact registered bug on targets it misses every time. The owner's hypothesis is that the reviewer sees the changed code but lacks the context from other source files that shows it is a bug. Each comparison is descriptive and maps to a product lever. Nothing ships from this screen.
 
 ## Why
-- Plan 140 found no prompt arm that helps on its three stable targets, and stock Codex on the same model was 0/9 too.
+- In Plan 140, no prompt arm met its advancement rule on its three stable targets (the best, arm D, had 1/9 exact target credit on one definition). Stock Codex on the same model was 0/9 on target publications.
 - The ranking gate showed that a simple deterministic selector can't find the deciding rows in other files (0/10 fresh, 0/12 stored).
 - Still open: if the deciding source is placed in front of the reviewer, does it recognise the bug?
 
