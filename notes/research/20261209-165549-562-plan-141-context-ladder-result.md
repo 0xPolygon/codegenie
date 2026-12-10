@@ -17,6 +17,8 @@ status: verified
 
 ## Plan 141 results
 
+For the same inputs with a second model, see the [Plan 141d DeepSeek and Luna comparison](20261210-042845-562-plan-141d-deepseek-context-ladder-result.md).
+
 Each cell counts sessions, out of five, in which the reviewer submitted an accepted finding that identified the registered trigger, wrong outcome and location. The experiment isolated Stage 7 on three TypeScript targets with deciding evidence in other files. Each target used one frozen packet, the same model (`gpt-6-luna`, high reasoning effort), tools and tool budgets. [Plan 141](../../specs/plans/141-issue-562-stage7-context-ladder.md)
 
 | Stage 7 input | T1 | T2 | T3 |
