@@ -7,7 +7,7 @@ status: verified
 
 # DeepSeek and Luna on the same Stage 7 context ladder
 
-DeepSeek recognised T2 (error propagation) on the original packet in **3/5** sessions. Luna scored 0/5 on T2 in every condition except L4. On T1, adding just the generic bug class yielded **4/5** for DeepSeek and **1/5** for Luna. For T3 (sensitive-data exposure), DeepSeek scored **0/35** across all seven inputs, including L4, where Luna scored **4/5**. Graders saw DeepSeek reach the relevant location and raise the exposure as a conditional question without asserting that it occurred. With five sessions per cell, these differences are directional and specific to the targets tested.
+DeepSeek recognised T2 (error propagation) on the original packet in **3/5** sessions. Luna scored 0/5 on T2 in every condition except L4. On T1, adding just the generic bug class yielded **4/5** for DeepSeek and **1/5** for Luna. For T3 (sensitive-data exposure), DeepSeek scored **0/35** across all seven inputs, including L4, where Luna scored **4/5**. Across those 35 T3 sessions, the DeepSeek grades recorded one exact hint, zero exact uncertainties and one voluntary echo. With five sessions per cell, these differences are directional and specific to the targets tested.
 
 ## Exact findings
 
@@ -37,10 +37,23 @@ Each pair is **DeepSeek / Luna** and counts sessions out of five with at least o
 | Low-effort submission repair calls | 16 | 7 |
 | Low-effort location clarification calls | 9 | 1 |
 
+Low-effort calls by target and input, shown as **DeepSeek / Luna**.
+
+| Target and call type | L0 | C | L1 | L2 | L3 | L4 | K0 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| T1 · Repair | 4 / 0 | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 0 | 2 / 0 |
+| T1 · Location | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| T2 · Repair | 0 / 0 | 0 / 4 | 1 / 0 | 0 / 0 | 1 / 0 | 0 / 3 | 0 / 0 |
+| T2 · Location | 2 / 0 | 0 / 0 | 2 / 0 | 0 / 0 | 0 / 0 | 1 / 1 | 3 / 0 |
+| T3 · Repair | 0 / 0 | 2 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| T3 · Location | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Every selected cell had zero stream-limit events and zero location calls whose reservation overlapped a different worker’s location call in the same session, for both models.
+
 **DeepSeek’s conservative campaign cost was $1.585401**, including the retained $0.40 Sail hold for usage that could not be settled. Superseded calls stayed in the cost total and were excluded from the recognition counts.
 
 ## Provider and replay checks
 
-The Sail FP4 preflight stopped when a tool argument stream exceeded the whitespace limit. OpenRouter then blocked the first-party DeepSeek route before inference because it did not meet the account’s zero-retention and paid-data training restrictions. The scored sessions used DeepInfra’s standard FP8 endpoint with provider fallbacks disabled.
+The Sail FP4 preflight stopped when a tool argument stream exceeded the whitespace limit. OpenRouter then blocked the first-party DeepSeek route before inference because it did not meet the account’s zero-retention and paid-data training restrictions. The scored sessions used DeepInfra’s standard FP8 endpoint with provider fallbacks disabled. For high-effort review calls, DeepInfra received `max_tokens=384000`. Sail and Luna requests carried the same output limit as `max_completion_tokens=384000`.
 
 Three corrections to the experiment kit let it reproduce native Stage 7 behaviour. First, it accepted the native lower reasoning effort and output cap for submission repair. Second, it checked each location clarification request against its own native effort policy. Third, it allowed different location workers to call concurrently, checking retries within each worker and matching each physical call to its attestation by call ID even when they finished out of order. A separate runtime-digest mismatch stopped a restart before admission, with zero provider calls or cost. The run resumed after the rebuilt runtime matched the approved digest.
