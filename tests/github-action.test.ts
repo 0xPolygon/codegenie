@@ -35,6 +35,10 @@ import type { runGh } from "../src/git/subprocess.js";
 import * as reviewRunner from "../src/pipeline/review-runner.js";
 import type { ReviewResult } from "../src/types.js";
 import { CodegenieError } from "../src/util/errors.js";
+import { createPiRunner } from "../src/llm/pi-runner.js";
+import { SubmitPlanSchema } from "../src/llm/schemas.js";
+import { renderCodegenieError } from "../src/cli/render-error.js";
+import { nullTelemetry } from "./helpers/git.js";
 
 type RunGh = typeof runGh;
 
@@ -1656,6 +1660,96 @@ describe("github-action entrypoint", () => {
     expect(generic.body).toContain("`config_error`");
     expect(generic.body).not.toContain("/home/runner/private/path");
     expect(generic.failure).not.toHaveProperty("modelResolution");
+  });
+
+  it.each([
+    {
+      label: "guardrails without named endpoints",
+      message: "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. We removed them for the following reasons (an endpoint may have matched multiple reasons):\nPaid model training violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy\nZDR violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy",
+      metadata: { failed_routing_step: "Filter by Guardrails", ineligibility_reasons: [
+        { reason: "paid-model-training-violation-by-account", endpoint_count: 1 },
+        { reason: "zdr-violation-by-account", endpoint_count: 1 }
+      ] },
+      expected: ["Paid model training violation (account settings)", "ZDR violation (account settings)"],
+      guardrail: true,
+      absent: ["DeepSeek was excluded"]
+    },
+    {
+      label: "guardrails with a named endpoint",
+      message: "DeepSeek was excluded by account ZDR. sk-or-v1-" + "a".repeat(64),
+      metadata: { failed_routing_step: "Filter by Guardrails" },
+      expected: ["DeepSeek was excluded by account ZDR"],
+      guardrail: true,
+      absent: ["Paid model training", "sk-or-v1-"]
+    },
+    {
+      label: "legacy data-policy message",
+      message: "No endpoints found matching your data policy (Zero data retention).",
+      metadata: {},
+      expected: ["Zero data retention"],
+      guardrail: true,
+      absent: ["DeepSeek was excluded", "Paid model training"]
+    },
+    {
+      label: "unknown model",
+      message: "Unknown model fixture/model.",
+      metadata: {},
+      expected: ["Unknown model fixture/model."],
+      guardrail: false,
+      absent: ["current routing policy"]
+    },
+    {
+      label: "tool compatibility",
+      message: "No endpoints found that support tool use.",
+      metadata: { failed_routing_step: "Filter by Tool Compatibility" },
+      expected: ["No endpoints found that support tool use."],
+      guardrail: false,
+      absent: ["current routing policy"]
+    }
+  ])("renders OpenRouter HTTP 404 for $label in CLI and Action summaries", async ({ message, metadata, expected, guardrail, absent }) => {
+    const home = mkdtempSync(path.join(scratch, "openrouter-404-"));
+    const summaryPath = path.join(home, "step-summary.md");
+    const fake = createFakeComments();
+    const refused = vi.fn(async () => Response.json({ error: { message, code: 404, metadata } }, { status: 404 }));
+    vi.stubEnv("CODEGENIE_HOME", home);
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only-openrouter-key");
+    try {
+      let error: unknown;
+      await expect(executeGitHubActionCommand([], {
+        env: actionEnv(pullRequestPayload(), "pull_request", { GITHUB_STEP_SUMMARY: summaryPath }),
+        issueComments: fake.client, minEditIntervalMs: 0, writeOutput() {},
+        runReview: async () => {
+          const runner = await createPiRunner({
+            llmConfig: { provider: "openrouter", model: "deepseek/deepseek-v4.1-flash-1017",
+              reasoning: "high", maxConcurrentCalls: 1 },
+            telemetry: nullTelemetry(), logger: { debug() {}, info() {}, warn() {}, error() {} },
+            runSignal: new AbortController().signal,
+            fetchForCall: () => ({ fetch: refused }),
+            hooks: { checkpoint: () => "ok", onUsage() {} }
+          });
+          try {
+            await runner.runStructured({ stage: 5, prompt: "fixture", schema: SubmitPlanSchema,
+              templateVersion: "fixture", timeoutMs: 1000 });
+          } catch (cause) {
+            error = cause;
+            throw cause;
+          }
+          throw new Error("fixture HTTP 404 unexpectedly completed");
+        }
+      })).rejects.toMatchObject({ code: "llm_call_failed", context: {
+        reason: guardrail ? "openrouter_guardrail_404" : "request_error"
+      } });
+      expect(refused).toHaveBeenCalledOnce();
+      expect(error).toBeInstanceOf(CodegenieError);
+      for (const text of [renderCodegenieError(error as CodegenieError), readFileSync(summaryPath, "utf8")]) {
+        expect(text).toContain("HTTP 404");
+        for (const excerpt of expected) expect(text).toContain(excerpt);
+        for (const excerpt of absent) expect(text).not.toContain(excerpt);
+        if (guardrail) expect(text).toContain("Select a model with an endpoint allowed by that policy.");
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("sanitizes every failure comment: mentions, HTML comments and secrets", async () => {
