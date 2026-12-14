@@ -2877,6 +2877,31 @@ describe("eval repeats (plan 79)", () => {
     expect(aggregateRepeatScores(boundary, executions).score.status).toBe("pass");
   });
 
+  it("fails an unknown live cost cap and preserves the partial sum across repeats", () => {
+    const evalCase: EvalCase = { name: "cost-cap", expect: { maxCostUSD: 0.1 } };
+    const priced = emptyArtifacts({ metricsSources: { costProfile: { totalCostUSD: 0, unknownCostCalls: 0, costComplete: true } } });
+    const partial = emptyArtifacts({ metricsSources: { costProfile: {
+      totalCostUSD: 0.025, unknownCostCalls: 1, costComplete: false
+    } } });
+    const knownScore = scoreEvalRun(evalCase, priced, "live");
+    const unknownScore = scoreEvalRun(evalCase, partial, "live");
+    expect(knownScore.metrics.costUSD).toBe(0);
+    expect(knownScore.budgetResults).toContainEqual(expect.objectContaining({ check: "maxCostUSD", status: "pass", actual: 0 }));
+    expect(unknownScore.metrics).toMatchObject({ knownCostUSD: 0.025, unknownCostCalls: 1 });
+    expect(unknownScore.metrics.costUSD).toBeUndefined();
+    expect(unknownScore.budgetResults).toContainEqual(expect.objectContaining({ check: "maxCostUSD", status: "fail", reason: "cost unknown" }));
+    expect(scoreEvalRun(evalCase, emptyArtifacts(), "replay").budgetResults).toContainEqual(
+      expect.objectContaining({ check: "maxCostUSD", status: "skipped" })
+    );
+    const { aggregate, score } = aggregateRepeatScores(evalCase, [
+      { runDir: "a", artifacts: partial, score: unknownScore },
+      { runDir: "b", artifacts: priced, score: knownScore }
+    ]);
+    expect(aggregate.totals).toMatchObject({ knownCostUSD: 0.025, unknownCostExecutions: 1 });
+    expect(aggregate.totals.costUSD).toBeUndefined();
+    expect(score.metrics).toMatchObject({ knownCostUSD: 0.025, unknownCostCalls: 1 });
+  });
+
   it("counts and reports failed repeat draws separately and retains observed negative violations", () => {
     const evalCase: EvalCase = { name: "mixed", should_not_find: [{ id: "sentinel", path: "src/app.ts" }] };
     const passing = scoreEvalRun(evalCase, emptyArtifacts(), "live");

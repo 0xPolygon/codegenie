@@ -1,3 +1,4 @@
+import { projectShardRow } from "../src/provider/local-models.js";
 import { renderCodegenieError } from "../src/cli/render-error.js";
 import { parseDiff } from "../src/git/diff-parser.js";
 import { buildAttentionReconciliation, attentionResolutionErrors, createAttentionResolutionRepair } from "../src/pipeline/attention-reconciliation.js";
@@ -9696,6 +9697,32 @@ function scriptedPiStreamRunner(
   });
   return { runner, telemetry, onUsage };
 }
+
+it.each([
+  { local: true, total: 0.024, billed: true, expected: 0.024 },
+  { local: true, total: 0, billed: true, expected: 0 },
+  { local: true, total: 0.01, billed: false, expected: undefined },
+  { local: false, total: 0.01, billed: false, expected: 0.01 }
+])("accounts only for billed local cost ($local, $total, $billed)", async ({ local, total, billed, expected }) => {
+  const projected = projectShardRow(JSON.parse(readFileSync(new URL("./fixtures/pi-dev-openrouter-1214.json", import.meta.url), "utf8")));
+  if (!("entry" in projected)) throw new Error(projected.skip);
+  const message = assistant([validSubmitReviewCall("cost-submit")]);
+  message.usage = { ...message.usage, cost: { total, totalFromProvider: billed, input: 0.01 } };
+  const adapter = scriptedAdapter([message]);
+  if (local) adapter.resolveModel = () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model", api: "faux" }, localCatalogEntry: projected.entry });
+  const telemetry = fakeTelemetry();
+  const onUsage = vi.fn();
+  const runner = createPiRunner({
+    llmConfig: { provider: "fake", model: "fake-model", reasoning: "high", maxConcurrentCalls: 1 },
+    telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+    adapter, hooks: { checkpoint: () => "ok", onUsage }
+  });
+  await runner.runStructured(submitReviewRequest("cost"));
+  expect(telemetry.modelCalls).toHaveLength(1);
+  expect(telemetry.modelCalls[0]?.costUSD).toBe(expected);
+  expect(telemetry.modelCalls[0]?.inputCostUSD).toBe(local ? undefined : 0.01);
+  expect(onUsage.mock.calls[0]?.[0].costUSD).toBe(expected);
+});
 
 function scriptedAdapter(messages: PiAssistantMessage[]): PiAiAdapter & { contexts: string[]; options: Record<string, unknown>[]; toolNames: string[][] } {
   const contexts: string[] = [];

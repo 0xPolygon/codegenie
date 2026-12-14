@@ -1562,6 +1562,7 @@ export class BudgetLedger {
   private modelCalls = 0;
   private totalTokens = 0;
   private costUSD = 0;
+  private unknownCostCalls = 0;
   private inFlightModelCalls = 0;
   private inFlightTokens = 0;
   private readonly effectiveMaxModelCalls: number | undefined;
@@ -1602,7 +1603,11 @@ export class BudgetLedger {
     const previousTotalTokens = this.totalTokens;
     this.modelCalls += usage.providerCalls;
     this.totalTokens += usage.totalTokens ?? 0;
-    this.costUSD += usage.costUSD ?? 0;
+    if (usage.costUSD === undefined) {
+      this.unknownCostCalls += usage.providerCalls;
+    } else {
+      this.costUSD += usage.costUSD;
+    }
     this.recordStageUsage(usage);
     this.recordPostCallOverruns(usage, previousModelCalls, previousTotalTokens);
   }
@@ -1667,7 +1672,8 @@ export class BudgetLedger {
       usage: {
         modelCalls: this.modelCalls,
         totalTokens: this.totalTokens,
-        ...(this.costUSD > 0 ? { costUSD: this.costUSD } : {}),
+        ...(this.unknownCostCalls > 0 ? { unknownCostCalls: this.unknownCostCalls }
+          : this.modelCalls > 0 ? { costUSD: this.costUSD } : {}),
         byStage: [...this.usageByStage.values()].sort((a, b) => a.stage - b.stage)
       },
       overruns: [...this.overrunRecords],

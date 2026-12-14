@@ -449,6 +449,10 @@ describe("run telemetry", () => {
       posting: { attempted: 1, postedComments: 1, skippedDuplicates: 1, failed: 0 }
     });
 
+    expect(readJson(runFilePath(attached.runDir, "cost-profile.json"))).toMatchObject({
+      totalCostUSD: 0.01, unknownCostCalls: 1, costComplete: false
+    });
+
     const modelSummary = readJson(runFilePath(attached.runDir, "model-calls-summary.json"));
     expect(modelSummary).toMatchObject({
       totalRecords: 3,

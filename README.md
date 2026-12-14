@@ -157,6 +157,8 @@ List named models once. `model` stays the default for automatic reviews and a ba
 - **A mistyped name still cancels.** `codegenie review opsu` starts a run that supersedes the running review, then only posts the reply — the same "any comment supersedes" trade-off described below.
 - **Inline comments accumulate across models.** A `codegenie review opus` run after an automatic review posts its own inline findings. Duplicate suppression only matches unchanged wording, so two models reporting the same issue both appear. That is expected for a second opinion.
 
+The GitHub Action uses only the built-in pi-ai model catalog.
+
 ### Advanced: per-stage Action models
 
 Use `stage-models` with the Action's global `model` on a release that documents this input. Each of `plan`, `review`, `verify`, and `compose` can set `model` (a `provider/model` ID) or `reasoning`. Omitted fields inherit the global choice independently.
@@ -217,6 +219,18 @@ The full list of supported models — every provider, model id, context window, 
 `provider use` fuzzy-matches model IDs in this order: exact ID, prefix, tail, substring. A provider selector scopes that same search to one authenticated provider. Without a selector, the command prints the chosen provider and other close matches. If providers tie for the best match, it keeps your current provider if it is among them. Otherwise it asks you to choose. Within one provider, the later-listed model wins a tie.
 
 A `:reasoning` suffix sets the level in the same step (`use deepseek-v4.1-flash:max`); an unsupported level is normalized to a supported one and the command prints and saves the effective level. Exact supported levels are preserved. Fallback preferences are `minimal → low`, `medium → high`, and `xhigh → max`; if that target is unavailable, choose the next supported level above it, or the highest available. This also applies to `provider config set-reasoning`; `:auto` clears the stored level. Models with no advertised reasoning levels retain the existing behavior. Credentials and defaults live under `~/.codegenie/`, never in the repository. Supported lanes include Anthropic (API key) and OpenAI via both the API and ChatGPT-plan Codex OAuth — all on each provider's current APIs.
+
+### Sync newer OpenRouter models
+
+```bash
+codegenie models sync openrouter
+codegenie provider models --all 1214
+codegenie use openrouter/deepseek/deepseek-v4.1-flash-1214:high
+```
+
+The sync command fetches pi.dev's catalog for your installed pi-ai version without sending provider credentials. It writes `models.json` under `CODEGENIE_HOME` (default `~/.codegenie`) and lists additions, built-in entries it pruned, and skipped rows. OpenRouter chat models are supported. Run sync again after upgrading pi-ai to refresh the file. The built-in catalog always takes precedence when it contains the same provider and model ID. The GitHub Action uses the built-in catalog exclusively.
+
+Synced prices in `provider models` are listed rates for reference. Reviews use provider-reported charges for synced models. If a charge is missing, the review reports unknown cost and live evals with a cost cap fail that cap check.
 
 ## Configuration
 

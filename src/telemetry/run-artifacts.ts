@@ -7,6 +7,9 @@ import {
   writeFileSync
 } from "node:fs";
 import path from "node:path";
+import { PI_AI_VERSION } from "@earendil-works/pi-ai";
+import { getCodegeniePaths } from "../config/paths.js";
+import { localCatalogStatus } from "../provider/local-models.js";
 import { randomBytes } from "node:crypto";
 import type {
   CodegenieConfig,
@@ -19,7 +22,7 @@ import type {
   TelemetryEvent,
   ToolCallRecord
 } from "../types.js";
-import type { LlmCallRecord, TelemetryRecorder } from "./telemetry-recorder.js";
+import type { LlmCallRecord, ModelCatalogUse, TelemetryRecorder } from "./telemetry-recorder.js";
 import { stripCredentialsAtSink } from "./redaction.js";
 import { isLocalToolBudgetRejectionReason } from "../util/context-pressure.js";
 import { resolveCodegenieRuntimeProvenance } from "../util/runtime-provenance.js";
@@ -468,6 +471,8 @@ class RunTelemetryImpl {
   readonly recorder: TelemetryRecorder;
 
   private readonly codegenieRuntime = resolveCodegenieRuntimeProvenance();
+  private readonly localModelCatalog: Omit<ReturnType<typeof localCatalogStatus>, "state"> | null;
+  private readonly modelsUsed = new Map<string, ModelCatalogUse>();
 
   constructor(opts: CreateRunTelemetryOptions) {
     this.clock = opts.clock ?? (() => new Date());
@@ -478,6 +483,8 @@ class RunTelemetryImpl {
     this.managesRunRetention = opts.directoryNameFactory === undefined;
     this.maxTimeMs = opts.maxTimeMs ?? defaultConfig.review.maxTimeMs;
     this.codegenieHome = opts.codegenieHome;
+    const { state, ...catalog } = localCatalogStatus(getCodegeniePaths(opts.codegenieHome));
+    this.localModelCatalog = state === "absent" || state === "disabled" ? null : catalog;
     this.startedAt = this.clock().toISOString();
     const thisImpl = this;
     this.recorder = {
@@ -489,6 +496,7 @@ class RunTelemetryImpl {
       },
       event: (event) => this.recordEvent(event),
       recordModelCall: (record) => this.recordModelCall(record),
+      recordModelCatalogUse: (provider, model, entry) => { this.modelsUsed.set(`${provider}/${model}`, entry); },
       recordToolCall: (record) => this.recordToolCall(record),
       snapshotStageTimings: () => this.snapshotStageTimings(),
       snapshotContextPressure: () => this.snapshotContextPressure(),
@@ -558,6 +566,7 @@ class RunTelemetryImpl {
       runId: this.runId,
       codegenieVersion: codegenieRuntime.packageVersion,
       codegenieRuntime,
+      modelCatalog: { piAi: PI_AI_VERSION, local: this.localModelCatalog, modelsUsed: Object.fromEntries(this.modelsUsed) },
       nodeVersion: process.version,
       argv: this.metadata.argv ?? process.argv,
       repoRoot: this.metadata.repoRoot ?? this.repoRoot ?? null,
@@ -1100,6 +1109,7 @@ class RunTelemetryImpl {
     );
     return {
       totalCostUSD: this.modelSummary.costUSD,
+      costComplete: this.modelSummary.unknownCostCalls === 0,
       unknownCostCalls: this.modelSummary.unknownCostCalls,
       usageUnknownCalls: this.modelSummary.usageUnknownCalls,
       localModelCallCache: copyCacheCounts(this.modelSummary.cache),
@@ -1190,6 +1200,7 @@ class RunTelemetryImpl {
       reasoningTokens: this.modelSummary.reasoningTokens,
       totalTokens: this.modelSummary.totalTokens,
       totalCostUSD: this.modelSummary.costUSD,
+      costComplete: this.modelSummary.unknownCostCalls === 0,
       inputCostUSD: this.modelSummary.inputCostUSD,
       outputCostUSD: this.modelSummary.outputCostUSD,
       cacheReadCostUSD: this.modelSummary.cacheReadCostUSD,

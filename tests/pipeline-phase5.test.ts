@@ -5186,6 +5186,16 @@ describe("phase 5 pipeline regressions", () => {
     expect(budget.checkpoint(9)).toBe("ok");
   });
 
+  it("reports incomplete cost separately from a verified zero", () => {
+    const budget = new BudgetLedger(config());
+    budget.recordUsage({ stage: 7, providerCalls: 1, costUSD: 0 });
+    expect(budget.summary().usage.costUSD).toBe(0);
+    budget.recordUsage({ stage: 7, providerCalls: 1, costUSD: 0.025 });
+    budget.recordUsage({ stage: 7, providerCalls: 1 });
+    expect(budget.summary().usage).toMatchObject({ unknownCostCalls: 1 });
+    expect(budget.summary().usage).not.toHaveProperty("costUSD");
+  });
+
   it("reserves in-flight model calls and tokens before provider dispatch", () => {
     const callBudget = new BudgetLedger({ ...config(), review: { ...config().review, maxModelCalls: 2 } });
     expect(callBudget.reserve(7, 1)).toBe("ok");

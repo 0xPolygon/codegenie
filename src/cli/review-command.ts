@@ -126,6 +126,11 @@ export function parseReviewCommand(
   provider.command("auth-status").description("list authenticated providers and their auth methods").argument("[provider]")
     .option("--json", "show status for all selected providers in JSON");
   provider.command("models").description("list available models").argument("[query]").option("--all", "include unauthenticated providers");
+  provider.command("sync-models").description("sync missing model IDs into the local catalog")
+    .argument("[providers...]").option("--all", "sync every supported provider");
+  program.command("models").description("manage the local model catalog")
+    .command("sync").description("shorthand for `provider sync-models`").argument("[providers...]")
+    .option("--all", "sync every supported provider");
   provider.command("use").description("set the default provider/model by fuzzy model id").argument("<model>")
     .option("--provider <name>", "limit model matching to this provider");
   const providerConfig = provider.command("config").description("show or update provider defaults");

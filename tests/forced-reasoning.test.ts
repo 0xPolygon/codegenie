@@ -61,7 +61,8 @@ describe("forced submits keep Pi's native reasoning mapping", () => {
       forcedChoice: ["config.toolConfig.functionCallingConfig.mode", "ANY"] },
     { issue: "#75", provider: "mistral", model: "codestral-2508", env: "MISTRAL_API_KEY", ordinary: {},
       forcedChoice: ["toolChoice", { type: "function", function: { name: "submit_review" } }] },
-    { issue: "#76", provider: "radius", model: "balanced", env: "RADIUS_API_KEY", ordinary: { "options.reasoning": "high" },
+    // pi-ai 1.10 removed the Radius balanced alias. This model uses the same pi-messages transport.
+    { issue: "#76", provider: "radius", model: "gpt-6-luna", env: "RADIUS_API_KEY", ordinary: { "options.reasoning": "high" },
       forcedChoice: ["options.toolChoice", "required"] }
   ])("$issue $provider/$model sends the ordinary reasoning fields when forcing submit", async ({ provider, model, env, ordinary, forcedChoice }) => {
     const home = mkdtempSync(path.join(tmpdir(), "codegenie-forced-reasoning-"));

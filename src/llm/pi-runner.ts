@@ -10,6 +10,7 @@ import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-r
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
 import { applyModelOverrides, effortWireProtocol, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../provider/models-override.js";
+import { localCatalogEntry, localCatalogStatus } from "../provider/local-models.js";
 import { createStreamProgress, type StreamProgress } from "./stream-progress.js";
 import { observeOpenRouterResponse } from "./openrouter-response-observer.js";
 import { createToolArgumentStreamGuard, type ToolArgumentStreamLimit } from "./tool-argument-stream-limit.js";
@@ -1079,9 +1080,10 @@ type RealPiAiAdapter = PiAiAdapter<Promise<PiModelRef | undefined>> & {
 };
 
 export function createRealPiAiAdapter(deps: RealPiAiAdapterDeps = {}): RealPiAiAdapter {
-  const authStorage = deps.authStorage ?? createFileAuthStorage(getCodegeniePaths(deps.codegenieHome));
-  const models = deps.models ?? getCodegeniePiModels(createPiCredentialStore(authStorage));
-  const resolveModelWithReason = (request: ModelRequest, signal?: AbortSignal) => resolveRealModelWithReason(request, models, signal);
+  const paths = getCodegeniePaths(deps.codegenieHome);
+  const authStorage = deps.authStorage ?? createFileAuthStorage(paths);
+  const models = deps.models ?? getCodegeniePiModels(createPiCredentialStore(authStorage), paths);
+  const resolveModelWithReason = (request: ModelRequest, signal?: AbortSignal) => resolveRealModelWithReason(request, models, paths, signal);
   return {
     resolveModelWithReason,
     resolveModel: async (request, signal) => {
@@ -1720,6 +1722,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
           toolNames: tools.map((tool) => tool.name)
         });
         providerStarted = true;
+        opts.telemetry.recordModelCatalogUse?.(model.provider, model.id, model.catalogUse ?? { source: "builtin", overrides: {} });
         const callStartedAt = Date.now();
         const progress = createStreamProgress((streamProgress) => {
           if (taskSignal.aborted) return;
@@ -1909,13 +1912,14 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
           ...(cost?.totalFromProvider === true && typeof cost.total === "number" && Number.isFinite(cost.total) && cost.total >= 0 ? { providerCost: cost.total } : {}) });
       }
       const message = removeProvenanceLessSubmitArguments(
-        redactAssistantForReplay(rawMessage),
+        redactAssistantForReplay(model.localCatalogEntry === undefined ? rawMessage : withBilledCostOnly(rawMessage)),
         submitToolNameForStage(request.stage)
       );
       const durationMs = Date.now() - startedAt;
       const normalizedUsage = normalizeUsage(message.usage);
       // Pi sends a zero-filled initializer when no stream usage was received.
-      const usage = usageReported === false && !hasNonzeroUsage(normalizedUsage) ? undefined : normalizedUsage;
+      const usage = usageReported === false && message.usage?.cost?.totalFromProvider !== true && !hasNonzeroUsage(normalizedUsage)
+        ? undefined : normalizedUsage;
       const providerFailure = providerFailureFromMessage(message, taskTimedOut(), providerObservation);
       if (providerFailure) {
         if (model.provider === "openrouter" && !upstreamFailureObserved) delete responseCapture.upstreamProvider;
@@ -4013,6 +4017,18 @@ function persistedAssistantMessage(message: PiAssistantMessage, usage: Normalize
   return persisted;
 }
 
+function withBilledCostOnly(message: PiAssistantMessage): PiAssistantMessage {
+  if (message.usage === undefined) return message;
+  const { cost, ...tokens } = message.usage;
+  const total = cost?.totalFromProvider === true ? firstNumber(cost.total) : undefined;
+  return {
+    ...message,
+    usage: total !== undefined && total >= 0
+      ? { ...tokens, cost: { total, totalFromProvider: true } }
+      : tokens
+  };
+}
+
 function normalizeUsage(input: unknown): NormalizedUsage | undefined {
   if (!input || typeof input !== "object") {
     return undefined;
@@ -4782,6 +4798,7 @@ type ModelResolution = { model: PiModelRef } | { failure: ModelResolutionFailure
 async function resolveRealModelWithReason(
   { provider, model }: ModelRequest,
   models: Pick<Models, "getModel" | "getModels" | "getProviders" | "getProvider" | "checkAuth">,
+  paths: ReturnType<typeof getCodegeniePaths>,
   signal?: AbortSignal
 ): Promise<ModelResolution> {
   const qualified = provider === undefined && model ? splitProviderQualifiedModel(model, models) : undefined;
@@ -4798,7 +4815,12 @@ async function resolveRealModelWithReason(
           return { failure: { kind: "deprecated_model", ...target } };
         }
         raw = models.getModel(resolvedProvider, resolvedModel);
-        if (!raw) return { failure: { kind: "unknown_model", ...target } };
+        if (!raw) {
+          const catalog = localCatalogStatus(paths);
+          const reason = catalog.rejected.find(item => item.provider === resolvedProvider && item.id === resolvedModel)?.reason
+            ?? (catalog.state === "ignored" ? catalog.warnings[0]?.replace(/^models\.json /u, "") : undefined);
+          return { failure: { kind: "unknown_model", ...target, ...(reason ? { localCatalogReason: reason } : {}) } };
+        }
       } else if (!models.getProvider(resolvedProvider)) {
         return { failure: { kind: "unresolved", ...target } };
       }
@@ -4807,7 +4829,7 @@ async function resolveRealModelWithReason(
       }
       raw ??= filterDeprecatedProviderModels([...models.getModels(resolvedProvider)])[0];
       return raw
-        ? { model: { provider: resolvedProvider, id: raw.id, raw: applyModelOverrides(raw) } }
+        ? { model: resolvedPiModel(raw, paths) }
         : { failure: { kind: "unresolved", ...target } };
     } catch {
       signal?.throwIfAborted();
@@ -4820,7 +4842,7 @@ async function resolveRealModelWithReason(
     const match = resolvedModel ? providerModels.find((candidate) => candidate.id === resolvedModel) : providerModels[0];
     try {
       if (match && await models.checkAuth(provider.id, authOptions)) {
-        return { model: { provider: provider.id, id: match.id, raw: applyModelOverrides(match) } };
+        return { model: resolvedPiModel(match, paths) };
       }
     } catch {
       signal?.throwIfAborted();
@@ -4830,6 +4852,20 @@ async function resolveRealModelWithReason(
   return { failure: { kind: "unresolved", ...(resolvedModel !== undefined ? { model: resolvedModel } : {}) } };
 }
 
+function resolvedPiModel(model: Model<Api>, paths: ReturnType<typeof getCodegeniePaths>): PiModelRef {
+  const entry = model.label === "synced" ? localCatalogEntry(model.provider, model.id, paths) : undefined;
+  const raw = applyModelOverrides(model);
+  const before = model.compat ?? {};
+  const overrides = Object.fromEntries(Object.entries(raw.compat ?? {})
+    .filter(([key, value]) => stableJson(value) !== stableJson((before as Record<string, unknown>)[key])));
+  return {
+    provider: model.provider, id: model.id, raw,
+    ...(entry === undefined
+      ? { catalogUse: { source: "builtin", overrides } }
+      : { localCatalogEntry: entry, catalogUse: { source: "local", local: entry, endpoint: model.baseUrl, overrides } })
+  };
+}
+
 const UNRESOLVED_MODEL_MESSAGE = "no usable LLM model could be resolved; run `codegenie provider login <provider>` or configure --provider/--model";
 
 // Only codegenie-authored text with workflow- or CLI-supplied ids; the
@@ -4837,7 +4873,10 @@ const UNRESOLVED_MODEL_MESSAGE = "no usable LLM model could be resolved; run `co
 export function modelResolutionMessage(failure: ModelResolutionFailure): string {
   const target = failure.provider !== undefined && failure.model !== undefined ? `${failure.provider}/${failure.model}` : undefined;
   if (failure.kind === "unknown_model" && target !== undefined) {
-    return `unknown model ${target}; run \`codegenie provider models --all\` to list available models`;
+    const base = `unknown model ${target}; run \`codegenie provider models --all\` to list available models`;
+    return failure.localCatalogReason === undefined
+      ? base
+      : `${base}\nmodels.json: ${failure.model} not loaded: ${failure.localCatalogReason}`;
   }
   if (failure.kind === "deprecated_model" && target !== undefined) {
     return `model ${target} is deprecated; choose a current model`;

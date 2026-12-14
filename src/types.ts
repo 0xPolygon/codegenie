@@ -1360,6 +1360,7 @@ export type EvalBudgetResult = {
   stage?: ReviewStage;
   status: "pass" | "fail" | "skipped";
   skipReason?: string;
+  reason?: "cost unknown";
   limit?: number;
   actual?: number;
   expected?: string;
@@ -1402,6 +1403,8 @@ export type EvalRunMetrics = {
   candidateFindings: number;
   duplicateGroups: number;
   costUSD?: number;
+  knownCostUSD?: number;
+  unknownCostCalls?: number;
   elapsedSeconds?: number;
   modelCalls?: number;
   verificationCalls?: number;
@@ -1615,7 +1618,7 @@ export type EvalRepeatAggregate = {
   repeat: number;
   executions: Array<{ runDir: string; status: EvalScore["status"]; error?: EvalScore["error"] }>;
   expectations: EvalRepeatExpectationAggregate[];
-  totals: { costUSD: number; elapsedSeconds: number; errors: number };
+  totals: { costUSD?: number; knownCostUSD?: number; unknownCostExecutions?: number; elapsedSeconds: number; errors: number };
 };
 
 export type EvalCompareReport = {
@@ -1985,6 +1988,7 @@ export type BudgetSummary = {
     modelCalls: number;
     totalTokens: number;
     costUSD?: number;
+    unknownCostCalls?: number;
     byStage: BudgetUsageByStage[];
   };
   overruns: BudgetLimitEvent[];

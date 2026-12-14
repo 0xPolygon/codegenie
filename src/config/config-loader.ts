@@ -125,7 +125,7 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
   }
 
   applyEnvironment(config, env, sources);
-  applyCliOverrides(config, opts.cli ?? {}, sources);
+  applyCliOverrides(config, opts.cli ?? {}, sources, paths);
   const cliModelOverride = opts.cli?.provider !== undefined || opts.cli?.model !== undefined;
   const cliReasoningOverride = opts.cli?.reasoning !== undefined && opts.cli.reasoning !== "auto";
   const cliOverridesStage = Object.values(config.llm.stages ?? {}).some(selection =>
@@ -534,7 +534,8 @@ function applyEnvironment(
 function applyCliOverrides(
   config: CodegenieConfig,
   cli: CliConfigOverrides,
-  sources: Record<string, ConfigSource>
+  sources: Record<string, ConfigSource>,
+  paths: ReturnType<typeof getCodegeniePaths>
 ): void {
   if (cli.compositionReasoningStepDown !== undefined) {
     config.review.compositionReasoningStepDown = cli.compositionReasoningStepDown;
@@ -559,11 +560,12 @@ function applyCliOverrides(
   let provider = cli.provider;
   let model = cli.model;
   if (provider === undefined && model !== undefined) {
-    const qualified = splitProviderQualifiedModel(model);
+    const models = getCodegeniePiModels(undefined, paths);
+    const qualified = splitProviderQualifiedModel(model, models);
     const currentProvider = config.llm.provider;
     // Preserve exact provider-native IDs such as OpenRouter's openai/gpt-6-luna.
     if (qualified !== undefined && (currentProvider === undefined
-      || getCodegeniePiModels().getModel(currentProvider, model) === undefined)) {
+      || models.getModel(currentProvider, model) === undefined)) {
       ({ provider, model } = qualified);
     }
   }

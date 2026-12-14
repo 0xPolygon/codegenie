@@ -1,8 +1,11 @@
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { CredentialStore, ModelAuth, Models, ProviderAuth } from "@earendil-works/pi-ai";
+import { getCodegeniePaths } from "../config/paths.js";
 import { registerSecret } from "../telemetry/redaction.js";
+import { localCatalogModels, localCatalogStatus, SUPPORTED_LOCAL_APIS } from "./local-models.js";
 
 const piModels = builtinModels();
+const modelsByCatalog = new Map<string, Models>();
 
 // Explicit GitHub Action key routing and its generated documentation. The
 // runtime obtains credentials from Pi, including header-only bearer tokens.
@@ -63,8 +66,15 @@ const AMBIENT_CREDENTIAL_NOTES: Record<string, string> = {
   "openai-codex": "stored ChatGPT-plan login only (`codegenie provider login openai-codex`); in CI this needs a self-hosted runner with that login"
 };
 
-export function getCodegeniePiModels(credentials?: CredentialStore): Models {
-  if (credentials === undefined) return piModels;
+export function getCodegeniePiModels(credentials?: CredentialStore, paths = getCodegeniePaths()): Models {
+  if (credentials === undefined) {
+    if (localCatalogStatus(paths).loaded === 0) return piModels;
+    const existing = modelsByCatalog.get(paths.modelsPath);
+    if (existing) return existing;
+    const models = appendLocalModels(builtinModels(), paths);
+    modelsByCatalog.set(paths.modelsPath, models);
+    return models;
+  }
   const models = builtinModels({ credentials });
   // Register the actual request credentials for redaction as Pi resolves them.
   // The preflight only needs checkAuth's metadata and never refreshes OAuth.
@@ -93,9 +103,25 @@ export function getCodegeniePiModels(credentials?: CredentialStore): Models {
     }
     models.setProvider({ ...provider, auth });
   }
-  return models;
+  return appendLocalModels(models, paths);
 }
 
+function appendLocalModels(models: ReturnType<typeof builtinModels>, paths: ReturnType<typeof getCodegeniePaths>): Models {
+  for (const { provider: id } of SUPPORTED_LOCAL_APIS) {
+    const provider = models.getProvider(id);
+    if (!provider) continue;
+    const builtins = provider.getModels();
+    const local = localCatalogModels(id, builtins, paths);
+    if (local.length === 0) continue;
+    const all = provider.getAllModels?.() ?? builtins;
+    models.setProvider({
+      ...provider,
+      getModels: () => [...builtins, ...local],
+      getAllModels: () => [...all, ...local]
+    });
+  }
+  return models;
+}
 export function splitProviderQualifiedModel(
   model: string,
   models: Pick<Models, "getProvider"> = getCodegeniePiModels()

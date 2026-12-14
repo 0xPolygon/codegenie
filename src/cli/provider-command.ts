@@ -25,6 +25,8 @@ export async function executeProviderCommand(
 // Returns the expanded provider argv, or undefined for any other command.
 export function expandProviderAlias(argv: string[]): string[] | undefined {
   if (argv[0] === "provider" || (argv[0] === "help" && argv[1] === "provider")) return argv;
+  if (argv[0] === "models" && argv[1] === "sync") return ["provider", "sync-models", ...argv.slice(2)];
+  if (argv[0] === "help" && argv[1] === "models" && argv[2] === "sync") return ["provider", "sync-models", "--help"];
   if (argv[0] === "use") return ["provider", ...argv];
   if (argv[0] === "help" && argv[1] === "use") return ["provider", "use", "--help"];
   return undefined;
@@ -105,6 +107,14 @@ Examples:
         options: { all: options.all === true }
       };
     });
+  provider
+    .command("sync-models")
+    .description("sync missing model IDs into the local catalog")
+    .argument("[providers...]")
+    .option("--all", "sync every supported provider")
+    .action((providers: string[], options: { all?: boolean }) => {
+      parsed = { args: ["provider", "sync-models", ...providers], options: { all: options.all === true } };
+    });
   const useCommand = provider
     .command("use")
     .description("set the default provider/model by fuzzy model id, with an optional :reasoning suffix (e.g. opus:max)")
@@ -152,7 +162,7 @@ Examples:
   }
 
   if (!parsed) {
-    throw new CodegenieError("invalid_args", "expected provider command: list, login, logout, auth-status, models, use, or config");
+    throw new CodegenieError("invalid_args", "expected provider command: list, login, logout, auth-status, models, sync-models, use, or config");
   }
   return parsed;
 }

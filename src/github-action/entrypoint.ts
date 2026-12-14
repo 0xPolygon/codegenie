@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { executeReviewCommand, parseReviewCommand } from "../cli/review-command.js";
+import { disableLocalCatalog } from "../provider/local-models.js";
 import { getCodegeniePaths } from "../config/paths.js";
 import { createFileAuthStorage, type PiAuthStorage } from "../provider/provider-services.js";
 import { renderMarkdownReview } from "../output/markdown-renderer.js";
@@ -97,6 +98,7 @@ export async function executeGitHubActionCommand(
   argv: string[],
   opts: ExecuteGitHubActionOptions = {}
 ): Promise<void> {
+  disableLocalCatalog();
   const env = opts.env ?? process.env;
   const write = opts.writeOutput ?? ((text: string) => process.stdout.write(text));
   const repoRoot = opts.repoRoot ?? process.cwd();
