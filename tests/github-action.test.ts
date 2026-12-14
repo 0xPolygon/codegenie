@@ -1687,6 +1687,46 @@ describe("github-action entrypoint", () => {
     }
   });
 
+  it("keeps Action model resolution built-in-only on a self-hosted runner with a local catalog", async () => {
+    vi.resetModules();
+    const { PI_AI_VERSION } = await import("@earendil-works/pi-ai");
+    const { executeGitHubActionCommand: execute } = await import("../src/github-action/entrypoint.js");
+    const { projectShardRow } = await import("../src/provider/local-models.js");
+    const { createRealPiAiAdapter, modelResolutionMessage } = await import("../src/llm/pi-runner.js");
+    const row = JSON.parse(readFileSync(new URL("./fixtures/pi-dev-openrouter-1214.json", import.meta.url), "utf8"));
+    const projected = projectShardRow(row);
+    if (!("entry" in projected)) throw new Error(projected.skip);
+    const home = mkdtempSync(path.join(scratch, "local-catalog-"));
+    const provider = "openrouter";
+    const model = projected.entry.id;
+    writeFileSync(path.join(home, "models.json"), JSON.stringify({
+      schemaVersion: 1, source: "https://pi.dev/api/models/providers", syncedAt: new Date(0).toISOString(),
+      syncedForPiAi: PI_AI_VERSION, providers: { openrouter: { models: [projected.entry] } }
+    }));
+
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only-action-key");
+    vi.stubEnv("CODEGENIE_HOME", home);
+    const comments = createFakeComments();
+    try {
+      expect(await createRealPiAiAdapter().resolveModel({ provider, model })).toMatchObject({ id: model });
+      const runReview = vi.fn(async (argv: string[]) => {
+        expect(argv).toContain(model);
+        expect(argv).toContain("high");
+        const resolution = await createRealPiAiAdapter().resolveModelWithReason({ provider, model });
+        if (!("failure" in resolution)) throw new Error("Action accepted a local model");
+        expect(resolution.failure).toEqual({ kind: "unknown_model", provider, model });
+        throw new Error(modelResolutionMessage(resolution.failure));
+      });
+      await expect(execute(["--model", `${provider}/${model}:high`], {
+        env: actionEnv(pullRequestPayload(), "pull_request"),
+        issueComments: comments.client, minEditIntervalMs: 0, writeOutput() {}, runReview
+      })).rejects.toThrow(`unknown model ${provider}/${model}; run \`codegenie provider models --all\` to list available models`);
+      expect(runReview).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("rejects unknown flags and invalid booleans", () => {
     expect(() => parseGitHubActionArgs(["--bogus", "x"])).toThrow(/unknown github-action flag/u);
     expect(() => parseGitHubActionArgs(["--depth", "deep"])).toThrow("unknown github-action flag: --depth");
