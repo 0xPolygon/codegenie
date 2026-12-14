@@ -1,4 +1,4 @@
-import { closeSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, linkSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
@@ -36,6 +36,9 @@ test("projects the version-matched catalog, prunes built-ins, and atomically rep
     syncedForPiAi: "1.9.0", providers: { openrouter: { models: [old.entry] } }
   });
   writeFileSync(paths.modelsPath, previousCatalog, { mode: 0o644 });
+  // An in-place write would also change this link to the original inode.
+  const originalPath = path.join(paths.home, "original-models.json");
+  linkSync(paths.modelsPath, originalPath);
   const shard = [
     { ...sample, id: builtinId },
     sample,
@@ -51,14 +54,8 @@ test("projects the version-matched catalog, prunes built-ins, and atomically rep
   }));
 
   vi.stubEnv("CODEGENIE_BUILD_VERSION", "fixture-invalid-build-version");
-  const original = openSync(paths.modelsPath, "r");
-  let report: Awaited<ReturnType<typeof syncModels>>;
-  try {
-    report = await syncModels({ paths, fetch, now });
-    expect(readFileSync(original, "utf8")).toBe(previousCatalog);
-  } finally {
-    closeSync(original);
-  }
+  const report = await syncModels({ paths, fetch, now });
+  expect(readFileSync(originalPath, "utf8")).toBe(previousCatalog);
   const [url, init] = fetch.mock.calls[0]!;
   expect(String(url)).toBe(`https://pi.dev/api/models/providers/openrouter?types=chat&pi-version=${PI_AI_VERSION}`);
   const headers = new Headers(init?.headers);
@@ -74,7 +71,14 @@ test("projects the version-matched catalog, prunes built-ins, and atomically rep
       { id: "bad-endpoint", reason: "endpoint-mismatch" }
     ]
   });
-  const catalog = JSON.parse(readFileSync(paths.modelsPath, "utf8"));
+  const current = openSync(paths.modelsPath, "r");
+  let catalog;
+  try {
+    expect(fstatSync(current).mode & 0o777).toBe(0o600);
+    catalog = JSON.parse(readFileSync(current, "utf8"));
+  } finally {
+    closeSync(current);
+  }
   expect(catalog).toMatchObject({
     syncedForPiAi: PI_AI_VERSION, syncedAt: now().toISOString(),
     providers: { openrouter: { lastModified: now().valueOf(), etag: '"fixture"' } }
@@ -84,8 +88,7 @@ test("projects the version-matched catalog, prunes built-ins, and atomically rep
   expect(models[0]).not.toHaveProperty("baseUrl");
   expect(models[0].listedPrice).not.toHaveProperty("cacheWrite");
   expect(models[1].listedPrice).not.toHaveProperty("output");
-  expect(statSync(paths.modelsPath).mode & 0o777).toBe(0o600);
-  expect(readdirSync(paths.home)).toEqual(["models.json"]);
+  expect(readdirSync(paths.home).sort()).toEqual(["models.json", "original-models.json"]);
 });
 
 test.each([
