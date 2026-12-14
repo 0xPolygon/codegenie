@@ -1,0 +1,46 @@
+{
+  "type": "chat",
+  "id": "deepseek/deepseek-v4.1-flash-1214",
+  "name": "DeepSeek: DeepSeek V4.1 Flash 1214",
+  "api": "openai-completions",
+  "baseUrl": "https://openrouter.ai/api/v1",
+  "provider": "openrouter",
+  "reasoning": true,
+  "thinkingLevelMap": {
+    "off": "none",
+    "minimal": null,
+    "low": "low",
+    "medium": null,
+    "high": "high",
+    "xhigh": null,
+    "max": "max"
+  },
+  "input": [
+    "text",
+    "image"
+  ],
+  "cost": {
+    "input": 0.15,
+    "output": 0.6,
+    "cacheRead": 0.003,
+    "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 393216,
+  "compat": {
+    "thinkingFormat": "openrouter",
+    "supportsStrictMode": true,
+    "sendSessionAffinityHeaders": true,
+    "requiresReasoningContentOnAssistantMessages": true
+  },
+  "inputLimits": {
+    "images": {
+      "resize": {
+        "maxWidth": 2000,
+        "maxHeight": 2000,
+        "maxBytes": 4718592,
+        "jpegQuality": 80
+      }
+    }
+  }
+}
