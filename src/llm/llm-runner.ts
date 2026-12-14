@@ -4,6 +4,7 @@ import type { CodegenieConfig, DeliveredSourceRange, RepositoryTools, ReviewRunS
 import type { CodegenieErrorCode } from "../util/errors.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import type { Logger } from "../types.js";
+import type { ModelCatalogUse } from "../telemetry/telemetry-recorder.js";
 import type { LocalModelEntry } from "../provider/local-models.js";
 
 export type LlmRole = "planner" | "packetReview" | "verifier" | "composer";
@@ -364,6 +365,7 @@ export type PiModelRef = {
   id: string;
   raw: unknown;
   localCatalogEntry?: LocalModelEntry;
+  catalogUse?: ModelCatalogUse;
 };
 
 // Why resolveModel returned undefined. "unresolved" covers every case the

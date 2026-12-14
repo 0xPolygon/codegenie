@@ -1,3 +1,4 @@
+import type { LocalModelEntry } from "../provider/local-models.js";
 import type { StreamProgress } from "../llm/stream-progress.js";
 import type { ToolArgumentStreamLimit } from "../llm/tool-argument-stream-limit.js";
 import type { ContextPressureSummary, ReviewStage, ReviewToolSurface, TelemetryEvent, ToolCallRecord } from "../types.js";
@@ -85,11 +86,16 @@ export type LlmCallRecord = {
   retryExhausted?: boolean;
 };
 
+export type ModelCatalogUse = {
+  overrides: Record<string, unknown>;
+} & ({ source: "builtin" } | { source: "local"; local: LocalModelEntry; endpoint: string });
+
 export interface TelemetryRecorder {
   readonly runId: string;
   readonly runDir: string | undefined;
   event(e: Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">): void;
   recordModelCall(record: Omit<LlmCallRecord, "runId">): void;
+  recordModelCatalogUse?(provider: string, model: string, entry: ModelCatalogUse): void;
   recordToolCall(record: Omit<ToolCallRecord, "runId" | "toolCallId" | "timestamp">): string;
   snapshotStageTimings?(): Array<{ stage: number; runtimeMs: number }>;
   snapshotContextPressure?(): Pick<

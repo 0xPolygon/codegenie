@@ -1722,6 +1722,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
           toolNames: tools.map((tool) => tool.name)
         });
         providerStarted = true;
+        opts.telemetry.recordModelCatalogUse?.(model.provider, model.id, model.catalogUse ?? { source: "builtin", overrides: {} });
         const callStartedAt = Date.now();
         const progress = createStreamProgress((streamProgress) => {
           if (taskSignal.aborted) return;
@@ -4852,9 +4853,15 @@ async function resolveRealModelWithReason(
 
 function resolvedPiModel(model: Model<Api>, paths: ReturnType<typeof getCodegeniePaths>): PiModelRef {
   const entry = model.label === "synced" ? localCatalogEntry(model.provider, model.id, paths) : undefined;
+  const raw = applyModelOverrides(model);
+  const before = model.compat ?? {};
+  const overrides = Object.fromEntries(Object.entries(raw.compat ?? {})
+    .filter(([key, value]) => stableJson(value) !== stableJson((before as Record<string, unknown>)[key])));
   return {
-    provider: model.provider, id: model.id, raw: applyModelOverrides(model),
-    ...(entry === undefined ? {} : { localCatalogEntry: entry })
+    provider: model.provider, id: model.id, raw,
+    ...(entry === undefined
+      ? { catalogUse: { source: "builtin", overrides } }
+      : { localCatalogEntry: entry, catalogUse: { source: "local", local: entry, endpoint: model.baseUrl, overrides } })
   };
 }
 
