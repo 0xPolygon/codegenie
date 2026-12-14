@@ -155,7 +155,9 @@ export function renderCaseResult(result: EvalCaseResult): string {
     parts.push(`recommendation quality (non-gating): ${detail}`);
     if (quality.costUSD !== undefined) parts.push(`judge $${quality.costUSD.toFixed(4)} separately`);
   }
-  if (metrics.costUSD !== undefined) {
+  if (metrics.unknownCostCalls !== undefined) {
+    parts.push(`cost unknown for ${metrics.unknownCostCalls} calls`);
+  } else if (metrics.costUSD !== undefined) {
     parts.push(`$${metrics.costUSD.toFixed(4)}`);
   }
   if (metrics.elapsedSeconds !== undefined) {
@@ -193,7 +195,10 @@ export function renderCaseResult(result: EvalCaseResult): string {
   const lines = [parts.join(" | ")];
   if (result.info.repeats !== undefined) {
     const repeats = result.info.repeats;
-    lines.push(`  REPEAT x${repeats.repeat}: ${repeats.executions.map((execution) => execution.status).join(",")} | total $${repeats.totals.costUSD.toFixed(2)} ${repeats.totals.elapsedSeconds.toFixed(0)}s${repeats.totals.errors > 0 ? ` | ${repeats.totals.errors} errored` : ""}`);
+    const cost = repeats.totals.costUSD === undefined
+      ? `cost unknown (${repeats.totals.unknownCostExecutions} runs)`
+      : `total $${repeats.totals.costUSD.toFixed(2)}`;
+    lines.push(`  REPEAT x${repeats.repeat}: ${repeats.executions.map((execution) => execution.status).join(",")} | ${cost} ${repeats.totals.elapsedSeconds.toFixed(0)}s${repeats.totals.errors > 0 ? ` | ${repeats.totals.errors} errored` : ""}`);
     repeats.executions.forEach(({ error }, index) => {
       if (error) lines.push(`  ERROR draw ${index + 1} ${safeDiagnosticLine(`${error.code}: ${error.message}`)}`);
     });
@@ -282,6 +287,7 @@ function schemaRecoverySummaryPart(metrics: EvalCaseResult["info"]["score"]["met
 }
 
 function formatBudgetComparison(budget: EvalCaseResult["info"]["score"]["budgetResults"][number]): string {
+  if (budget.reason !== undefined) return budget.reason;
   if (budget.direction === "equals") {
     return `${budget.actualText ?? "n/a"} != ${budget.expected ?? "n/a"}`;
   }

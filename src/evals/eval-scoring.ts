@@ -582,8 +582,11 @@ export function aggregateRepeatScores(
   }
 
   const errors = executions.filter((execution) => execution.score.status === "error").length;
-  const totals = {
-    costUSD: executions.reduce((sum, execution) => sum + (execution.score.metrics.costUSD ?? 0), 0),
+  const knownCostUSD = executions.reduce((sum, { score }) => sum + (score.metrics.costUSD ?? score.metrics.knownCostUSD ?? 0), 0);
+  const unknownCostCalls = executions.reduce((sum, { score }) => sum + (score.metrics.unknownCostCalls ?? 0), 0);
+  const unknownCostExecutions = executions.filter(({ score }) => (score.metrics.unknownCostCalls ?? 0) > 0).length;
+  const totals: EvalRepeatAggregate["totals"] = {
+    ...(unknownCostExecutions > 0 ? { knownCostUSD, unknownCostExecutions } : { costUSD: knownCostUSD }),
     elapsedSeconds: executions.reduce((sum, execution) => sum + (execution.score.metrics.elapsedSeconds ?? 0), 0),
     errors
   };
@@ -637,7 +640,7 @@ export function aggregateRepeatScores(
     ),
     duplicateGroups: 0,
     stageLossCounts: sumStageLossCounts(executions.map((execution) => execution.score.metrics.stageLossCounts)),
-    costUSD: totals.costUSD,
+    ...(unknownCostCalls > 0 ? { knownCostUSD, unknownCostCalls } : { costUSD: knownCostUSD }),
     elapsedSeconds: totals.elapsedSeconds
   };
 
@@ -827,7 +830,9 @@ function scoreBudgets(
   }
   const replaySkip = mode === "replay" ? "stage not executed in artifact replay" : undefined;
   if (expect.maxCostUSD !== undefined) {
-    results.push(metricBudgetResult("maxCostUSD", expect.maxCostUSD, metrics.costUSD, replaySkip));
+    results.push(replaySkip === undefined && (metrics.unknownCostCalls ?? 0) > 0
+      ? { check: "maxCostUSD", status: "fail", reason: "cost unknown", limit: expect.maxCostUSD, direction: "maximum" }
+      : metricBudgetResult("maxCostUSD", expect.maxCostUSD, metrics.costUSD, replaySkip));
   }
   if (expect.maxElapsedSeconds !== undefined) {
     results.push(metricBudgetResult("maxElapsedSeconds", expect.maxElapsedSeconds, metrics.elapsedSeconds, replaySkip));
@@ -1008,7 +1013,11 @@ function buildMetrics(artifacts: EvalArtifacts): EvalRunMetrics {
   }
   metrics.recoveryFidelity = !fidelityStarted || !runFinished || !completeEvents ? "unknown" : openObligations.size ? "unresolved" : unprovenFidelity ? "unknown" : "preserved";
   const costUSD = numberPath(artifacts.metricsSources.costProfile, ["totalCostUSD"]);
-  if (costUSD !== undefined) {
+  const unknownCostCalls = numberPath(artifacts.metricsSources.costProfile, ["unknownCostCalls"]) ?? 0;
+  if (unknownCostCalls > 0) {
+    metrics.unknownCostCalls = unknownCostCalls;
+    if (costUSD !== undefined) metrics.knownCostUSD = costUSD;
+  } else if (costUSD !== undefined) {
     metrics.costUSD = costUSD;
   }
   const elapsedMs = numberPath(artifacts.metricsSources.runJson, ["durationMs"]);

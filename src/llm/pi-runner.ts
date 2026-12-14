@@ -1911,13 +1911,14 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
           ...(cost?.totalFromProvider === true && typeof cost.total === "number" && Number.isFinite(cost.total) && cost.total >= 0 ? { providerCost: cost.total } : {}) });
       }
       const message = removeProvenanceLessSubmitArguments(
-        redactAssistantForReplay(rawMessage),
+        redactAssistantForReplay(model.localCatalogEntry === undefined ? rawMessage : withBilledCostOnly(rawMessage)),
         submitToolNameForStage(request.stage)
       );
       const durationMs = Date.now() - startedAt;
       const normalizedUsage = normalizeUsage(message.usage);
       // Pi sends a zero-filled initializer when no stream usage was received.
-      const usage = usageReported === false && !hasNonzeroUsage(normalizedUsage) ? undefined : normalizedUsage;
+      const usage = usageReported === false && message.usage?.cost?.totalFromProvider !== true && !hasNonzeroUsage(normalizedUsage)
+        ? undefined : normalizedUsage;
       const providerFailure = providerFailureFromMessage(message, taskTimedOut(), providerObservation);
       if (providerFailure) {
         if (model.provider === "openrouter" && !upstreamFailureObserved) delete responseCapture.upstreamProvider;
@@ -4013,6 +4014,18 @@ function persistedAssistantMessage(message: PiAssistantMessage, usage: Normalize
   // Keep the live transcript intact, but don't persist Pi's placeholder counters.
   const { usage: _unreportedUsage, ...persisted } = message;
   return persisted;
+}
+
+function withBilledCostOnly(message: PiAssistantMessage): PiAssistantMessage {
+  if (message.usage === undefined) return message;
+  const { cost, ...tokens } = message.usage;
+  const total = cost?.totalFromProvider === true ? firstNumber(cost.total) : undefined;
+  return {
+    ...message,
+    usage: total !== undefined && total >= 0
+      ? { ...tokens, cost: { total, totalFromProvider: true } }
+      : tokens
+  };
 }
 
 function normalizeUsage(input: unknown): NormalizedUsage | undefined {

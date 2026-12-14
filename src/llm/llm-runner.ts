@@ -351,6 +351,7 @@ export type PiAssistantMessage = {
       cacheRead?: number;
       cacheWrite?: number;
       total?: number;
+      totalFromProvider?: boolean;
     };
   };
   stopReason?: string;

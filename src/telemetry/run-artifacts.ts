@@ -1100,6 +1100,7 @@ class RunTelemetryImpl {
     );
     return {
       totalCostUSD: this.modelSummary.costUSD,
+      costComplete: this.modelSummary.unknownCostCalls === 0,
       unknownCostCalls: this.modelSummary.unknownCostCalls,
       usageUnknownCalls: this.modelSummary.usageUnknownCalls,
       localModelCallCache: copyCacheCounts(this.modelSummary.cache),
@@ -1190,6 +1191,7 @@ class RunTelemetryImpl {
       reasoningTokens: this.modelSummary.reasoningTokens,
       totalTokens: this.modelSummary.totalTokens,
       totalCostUSD: this.modelSummary.costUSD,
+      costComplete: this.modelSummary.unknownCostCalls === 0,
       inputCostUSD: this.modelSummary.inputCostUSD,
       outputCostUSD: this.modelSummary.outputCostUSD,
       cacheReadCostUSD: this.modelSummary.cacheReadCostUSD,

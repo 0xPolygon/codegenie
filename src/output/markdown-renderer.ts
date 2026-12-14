@@ -180,7 +180,9 @@ function renderBudgetSummaryLines(summary: BudgetSummary | undefined): string[] 
   lines.push(`- **Review completeness:** ${summary.completeness}.`);
   const pressure = renderContextPressure(summary);
   const usage = [`model calls ${summary.usage.modelCalls}`, `tokens ${summary.usage.totalTokens}`];
-  if (summary.usage.costUSD !== undefined) {
+  if (summary.usage.unknownCostCalls !== undefined) {
+    usage.push(`cost unknown for ${summary.usage.unknownCostCalls} calls`);
+  } else if (summary.usage.costUSD !== undefined) {
     usage.push(`cost $${summary.usage.costUSD.toFixed(4)}`);
   }
   lines.push(`- **Usage:** ${usage.join(", ")}.`);
@@ -204,6 +206,7 @@ function shouldRenderBudgetSummary(summary: BudgetSummary): boolean {
   return summary.usage.modelCalls > 0 ||
     summary.usage.totalTokens > 0 ||
     summary.usage.costUSD !== undefined ||
+    summary.usage.unknownCostCalls !== undefined ||
     summary.multiplier !== 1 ||
     summary.effective.maxModelCalls !== undefined ||
     summary.effective.maxBudgetTokens !== undefined ||
