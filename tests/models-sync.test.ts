@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
@@ -7,7 +7,7 @@ import { executeProviderCommand, expandProviderAlias } from "../src/cli/provider
 import { getCodegeniePaths } from "../src/config/paths.js";
 import { syncModels } from "../src/provider/models-sync.js";
 import { projectShardRow } from "../src/provider/local-models.js";
-import { resolveCodegenieRuntimeProvenance } from "../src/util/runtime-provenance.js";
+import packageMetadata from "../package.json" with { type: "json" };
 
 const sample = JSON.parse(readFileSync(new URL("./fixtures/pi-dev-openrouter-1214.json", import.meta.url), "utf8"));
 const builtinId = "deepseek/deepseek-v4.1-flash-1017";
@@ -24,17 +24,18 @@ function fixtureHome() {
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 test("projects the version-matched catalog, prunes built-ins, and atomically replaces the file", async () => {
   const paths = fixtureHome();
   const old = projectShardRow({ ...sample, id: builtinId });
   if (!("entry" in old)) throw new Error(old.skip);
-  writeFileSync(paths.modelsPath, JSON.stringify({
+  const previousCatalog = JSON.stringify({
     schemaVersion: 1, source: "https://pi.dev/api/models/providers", syncedAt: now().toISOString(),
     syncedForPiAi: "1.9.0", providers: { openrouter: { models: [old.entry] } }
-  }), { mode: 0o644 });
-  const originalInode = statSync(paths.modelsPath).ino;
+  });
+  writeFileSync(paths.modelsPath, previousCatalog, { mode: 0o644 });
   const shard = [
     { ...sample, id: builtinId },
     sample,
@@ -49,11 +50,19 @@ test("projects the version-matched catalog, prunes built-ins, and atomically rep
     headers: { etag: '"fixture"', "last-modified": now().toUTCString() }
   }));
 
-  const report = await syncModels({ paths, fetch, now });
+  vi.stubEnv("CODEGENIE_BUILD_VERSION", "fixture-invalid-build-version");
+  const original = openSync(paths.modelsPath, "r");
+  let report: Awaited<ReturnType<typeof syncModels>>;
+  try {
+    report = await syncModels({ paths, fetch, now });
+    expect(readFileSync(original, "utf8")).toBe(previousCatalog);
+  } finally {
+    closeSync(original);
+  }
   const [url, init] = fetch.mock.calls[0]!;
   expect(String(url)).toBe(`https://pi.dev/api/models/providers/openrouter?types=chat&pi-version=${PI_AI_VERSION}`);
   const headers = new Headers(init?.headers);
-  expect(headers.get("user-agent")).toBe(`codegenie/${resolveCodegenieRuntimeProvenance().packageVersion} (pi-ai/${PI_AI_VERSION})`);
+  expect(headers.get("user-agent")).toBe(`codegenie/${packageMetadata.version} (pi-ai/${PI_AI_VERSION})`);
   expect(headers.get("accept")).toBe("application/json");
   expect(headers.get("authorization")).toBeNull();
   expect(report.perProvider.openrouter).toEqual({
@@ -76,7 +85,6 @@ test("projects the version-matched catalog, prunes built-ins, and atomically rep
   expect(models[0].listedPrice).not.toHaveProperty("cacheWrite");
   expect(models[1].listedPrice).not.toHaveProperty("output");
   expect(statSync(paths.modelsPath).mode & 0o777).toBe(0o600);
-  expect(statSync(paths.modelsPath).ino).not.toBe(originalInode);
   expect(readdirSync(paths.home)).toEqual(["models.json"]);
 });
 
@@ -99,6 +107,15 @@ test.each([
   })).rejects.toMatchObject({ code: "provider_unavailable" });
   expect(output).toHaveBeenCalledWith(`openrouter: ${expected}\n`);
   expect(readFileSync(paths.modelsPath, "utf8")).toBe(prior);
+});
+
+test("uses a valid build release version in the honest User-Agent", async () => {
+  vi.stubEnv("CODEGENIE_BUILD_VERSION", "3.1.4-rc.1+build.2");
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json([sample]));
+  await syncModels({ paths: fixtureHome(), fetch, now });
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("user-agent")).toBe(
+    `codegenie/3.1.4-rc.1+build.2 (pi-ai/${PI_AI_VERSION})`
+  );
 });
 
 test("rejects an unsupported provider before fetching", async () => {

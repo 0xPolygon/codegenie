@@ -6,7 +6,7 @@ import { getCodegeniePaths } from "../config/paths.js";
 import { redactThenTruncate } from "../telemetry/redaction.js";
 import type { CodegeniePaths } from "../types.js";
 import { CodegenieError } from "../util/errors.js";
-import { resolveCodegenieRuntimeProvenance } from "../util/runtime-provenance.js";
+import packageMetadata from "../../package.json" with { type: "json" };
 import {
   LOCAL_CATALOG_SOURCE, SUPPORTED_LOCAL_APIS, localBuiltinModels, localModelsFileSchema,
   projectShardRow, shardRowId, type LocalModelEntry
@@ -39,7 +39,9 @@ export async function syncModels(opts: {
   const providers = opts.all || requested.length === 0 ? supported : requested;
   const paths = opts.paths ?? getCodegeniePaths();
   const fetchCatalog = opts.fetch ?? fetch;
-  const { packageVersion } = resolveCodegenieRuntimeProvenance();
+  const buildVersion = process.env.CODEGENIE_BUILD_VERSION?.trim();
+  const packageVersion = buildVersion !== undefined && isReleaseVersion(buildVersion) ? buildVersion : packageMetadata.version;
+  if (!isReleaseVersion(packageVersion)) throw new CodegenieError("config_error", "invalid Codegenie package version");
   const prior = readPreviousCatalog(paths.modelsPath);
   const updated: Record<string, CatalogSection> = {};
   const limit = pLimit(4);
@@ -98,6 +100,10 @@ export async function syncModels(opts: {
     writeCatalog(paths, catalog);
   }
   return { perProvider: Object.fromEntries(results) };
+}
+
+function isReleaseVersion(version: string): boolean {
+  return version.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.test(version);
 }
 
 async function catalogHttpError(response: Response): Promise<string> {
