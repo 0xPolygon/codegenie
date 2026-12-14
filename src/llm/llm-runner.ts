@@ -4,6 +4,7 @@ import type { CodegenieConfig, DeliveredSourceRange, RepositoryTools, ReviewRunS
 import type { CodegenieErrorCode } from "../util/errors.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import type { Logger } from "../types.js";
+import type { LocalModelEntry } from "../provider/local-models.js";
 
 export type LlmRole = "planner" | "packetReview" | "verifier" | "composer";
 
@@ -361,6 +362,7 @@ export type PiModelRef = {
   provider: string;
   id: string;
   raw: unknown;
+  localCatalogEntry?: LocalModelEntry;
 };
 
 // Why resolveModel returned undefined. "unresolved" covers every case the
@@ -370,6 +372,7 @@ export type ModelResolutionFailure = {
   kind: "unknown_model" | "deprecated_model" | "missing_credentials" | "unresolved";
   provider?: string;
   model?: string;
+  localCatalogReason?: string;
 };
 
 export interface PiAiAdapter<Resolution = PiModelRef | undefined> {

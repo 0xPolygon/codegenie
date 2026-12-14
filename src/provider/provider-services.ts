@@ -5,6 +5,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 import path from "node:path";
 import {
+  PI_AI_VERSION,
   type AuthEvent,
   type AuthPrompt,
   type Api,
@@ -21,6 +22,7 @@ import { registerSecret } from "../telemetry/redaction.js";
 import type { CodegeniePaths, ProviderSettings, ReasoningLevel } from "../types.js";
 import { CodegenieError } from "../util/errors.js";
 import { filterDeprecatedProviderModels } from "./model-policy.js";
+import { localCatalogEntry, localCatalogStatus } from "./local-models.js";
 import { getCodegeniePiModels } from "./pi-ai-models.js";
 import { loadProviderSettings, saveProviderSettings } from "./provider-settings.js";
 import {
@@ -122,7 +124,7 @@ export type RunProviderCommandOptions = {
 export function createProviderServices(homeOverride?: string): ProviderServices {
   const paths = getCodegeniePaths(homeOverride);
   const authStorage = createFileAuthStorage(paths);
-  const models = getCodegeniePiModels(createPiCredentialStore(authStorage));
+  const models = getCodegeniePiModels(createPiCredentialStore(authStorage), paths);
   return {
     paths,
     authStorage,
@@ -415,6 +417,11 @@ async function commandUse(
 ): Promise<void> {
   const query = requireArg(modelQuery, "provider use <model>[:reasoning] [--provider <name>]");
   const spec = await parseUseTarget(query, flagProvider, services.modelRegistry);
+  const rejection = localCatalogStatus(services.paths).rejected.find(item =>
+    item.id === spec.model && (spec.provider === undefined || item.provider === spec.provider));
+  if (rejection && spec.provider !== undefined && !services.modelRegistry.modelExists(spec.provider, spec.model)) {
+    throw await unknownModelError(query, spec, services);
+  }
   const matches = spec.provider === undefined
     ? await findUsableModelMatches(spec.model, services)
     : rankModelMatches(spec.model, services.modelRegistry.listModels(spec.provider));
@@ -548,9 +555,15 @@ async function unknownModelError(query: string, spec: UseTarget, services: Provi
       { context: { provider: base.provider, model: base.id, reasoning, supported: [...base.thinkingLevels] } }
     );
   }
+  const catalog = localCatalogStatus(services.paths);
+  const rejected = catalog.rejected.find(item => item.id === spec.model
+    && (spec.provider === undefined || spec.provider === item.provider));
+  const detail = rejected
+    ? `models.json: ${rejected.id} not loaded: ${rejected.reason}`
+    : catalog.warnings[0];
   return new CodegenieError(
     "invalid_args",
-    `sorry cannot find model ${query}. please check codegenie provider models for complete list`
+    `sorry cannot find model ${query}. please check codegenie provider models for complete list${detail ? `\n${detail}` : ""}`
   );
 }
 
@@ -830,6 +843,12 @@ async function renderAuthStatus(provider: string | undefined, services: Provider
 }
 
 async function renderModels(query: string | undefined, all: boolean, services: ProviderServices, env?: NodeJS.ProcessEnv): Promise<string> {
+  const catalog = localCatalogStatus(services.paths);
+  const notices = [...catalog.warnings];
+  if (catalog.syncedForPiAi && catalog.syncedForPiAi !== PI_AI_VERSION) {
+    notices.push(`models.json synced for pi-ai ${catalog.syncedForPiAi}; run codegenie models sync`);
+  }
+  const prelude = notices.length ? `${notices.join("\n")}\n` : "";
   const providers = services.modelRegistry.listProviders();
   const current = currentModelSelection(services, env);
   const needle = query?.toLowerCase();
@@ -843,10 +862,10 @@ async function renderModels(query: string | undefined, all: boolean, services: P
 
   if (rows.length === 0) {
     if (query) {
-      return `No models matched ${query}${all ? "" : " among authenticated providers"}.\n`;
+      return `${prelude}No models matched ${query}${all ? "" : " among authenticated providers"}.\n`;
     }
     return [
-      "No models available for authenticated providers.",
+      `${prelude}No models available for authenticated providers.`,
       "Run `codegenie provider login <provider>` to authenticate, or `codegenie provider models --all` to include unauthenticated providers.",
       ""
     ].join("\n");
@@ -879,12 +898,16 @@ async function renderModels(query: string | undefined, all: boolean, services: P
     }
     lines.push(provider);
     for (const row of models) {
-      const base = `* ${row.name.padEnd(nameWidth)}  ${row.id.padEnd(idWidth)}  ${row.context.padEnd(contextWidth)}  ${row.thinking.padEnd(thinkingWidth)}`;
+      const entry = localCatalogEntry(row.model.provider, row.model.id, services.paths);
+      const listed = entry?.listedPrice;
+      const rate = (value: number | undefined) => value === undefined ? "unknown" : `$${value}`;
+      const price = listed ? `  [synced, listed USD/M: input ${rate(listed.input)}, output ${rate(listed.output)}, cache read ${rate(listed.cacheRead)}, cache write ${rate(listed.cacheWrite)}${listed.tiered ? ", tiered" : ""}]` : "";
+      const base = `* ${row.name.padEnd(nameWidth)}  ${row.id.padEnd(idWidth)}  ${row.context.padEnd(contextWidth)}  ${row.thinking.padEnd(thinkingWidth)}${price}`;
       lines.push(row.current ? `${base}  [✓ currently in use]` : base.trimEnd());
     }
   }
   lines.push("");
-  return lines.join("\n");
+  return prelude + lines.join("\n");
 }
 
 async function renderProviderConfig(

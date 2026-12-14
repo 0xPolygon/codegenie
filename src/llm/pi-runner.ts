@@ -10,6 +10,7 @@ import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-r
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
 import { applyModelOverrides, effortWireProtocol, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../provider/models-override.js";
+import { localCatalogEntry, localCatalogStatus } from "../provider/local-models.js";
 import { createStreamProgress, type StreamProgress } from "./stream-progress.js";
 import { observeOpenRouterResponse } from "./openrouter-response-observer.js";
 import { createToolArgumentStreamGuard, type ToolArgumentStreamLimit } from "./tool-argument-stream-limit.js";
@@ -1079,9 +1080,10 @@ type RealPiAiAdapter = PiAiAdapter<Promise<PiModelRef | undefined>> & {
 };
 
 export function createRealPiAiAdapter(deps: RealPiAiAdapterDeps = {}): RealPiAiAdapter {
-  const authStorage = deps.authStorage ?? createFileAuthStorage(getCodegeniePaths(deps.codegenieHome));
-  const models = deps.models ?? getCodegeniePiModels(createPiCredentialStore(authStorage));
-  const resolveModelWithReason = (request: ModelRequest, signal?: AbortSignal) => resolveRealModelWithReason(request, models, signal);
+  const paths = getCodegeniePaths(deps.codegenieHome);
+  const authStorage = deps.authStorage ?? createFileAuthStorage(paths);
+  const models = deps.models ?? getCodegeniePiModels(createPiCredentialStore(authStorage), paths);
+  const resolveModelWithReason = (request: ModelRequest, signal?: AbortSignal) => resolveRealModelWithReason(request, models, paths, signal);
   return {
     resolveModelWithReason,
     resolveModel: async (request, signal) => {
@@ -4782,6 +4784,7 @@ type ModelResolution = { model: PiModelRef } | { failure: ModelResolutionFailure
 async function resolveRealModelWithReason(
   { provider, model }: ModelRequest,
   models: Pick<Models, "getModel" | "getModels" | "getProviders" | "getProvider" | "checkAuth">,
+  paths: ReturnType<typeof getCodegeniePaths>,
   signal?: AbortSignal
 ): Promise<ModelResolution> {
   const qualified = provider === undefined && model ? splitProviderQualifiedModel(model, models) : undefined;
@@ -4798,7 +4801,11 @@ async function resolveRealModelWithReason(
           return { failure: { kind: "deprecated_model", ...target } };
         }
         raw = models.getModel(resolvedProvider, resolvedModel);
-        if (!raw) return { failure: { kind: "unknown_model", ...target } };
+        if (!raw) {
+          const catalog = localCatalogStatus(paths);
+          const reason = catalog.rejected.find(item => item.provider === resolvedProvider && item.id === resolvedModel)?.reason;
+          return { failure: { kind: "unknown_model", ...target, ...(reason ? { localCatalogReason: reason } : {}) } };
+        }
       } else if (!models.getProvider(resolvedProvider)) {
         return { failure: { kind: "unresolved", ...target } };
       }
@@ -4807,7 +4814,7 @@ async function resolveRealModelWithReason(
       }
       raw ??= filterDeprecatedProviderModels([...models.getModels(resolvedProvider)])[0];
       return raw
-        ? { model: { provider: resolvedProvider, id: raw.id, raw: applyModelOverrides(raw) } }
+        ? { model: resolvedPiModel(raw, paths) }
         : { failure: { kind: "unresolved", ...target } };
     } catch {
       signal?.throwIfAborted();
@@ -4820,7 +4827,7 @@ async function resolveRealModelWithReason(
     const match = resolvedModel ? providerModels.find((candidate) => candidate.id === resolvedModel) : providerModels[0];
     try {
       if (match && await models.checkAuth(provider.id, authOptions)) {
-        return { model: { provider: provider.id, id: match.id, raw: applyModelOverrides(match) } };
+        return { model: resolvedPiModel(match, paths) };
       }
     } catch {
       signal?.throwIfAborted();
@@ -4830,6 +4837,14 @@ async function resolveRealModelWithReason(
   return { failure: { kind: "unresolved", ...(resolvedModel !== undefined ? { model: resolvedModel } : {}) } };
 }
 
+function resolvedPiModel(model: Model<Api>, paths: ReturnType<typeof getCodegeniePaths>): PiModelRef {
+  const entry = model.label === "synced" ? localCatalogEntry(model.provider, model.id, paths) : undefined;
+  return {
+    provider: model.provider, id: model.id, raw: applyModelOverrides(model),
+    ...(entry === undefined ? {} : { localCatalogEntry: entry })
+  };
+}
+
 const UNRESOLVED_MODEL_MESSAGE = "no usable LLM model could be resolved; run `codegenie provider login <provider>` or configure --provider/--model";
 
 // Only codegenie-authored text with workflow- or CLI-supplied ids; the
@@ -4837,7 +4852,10 @@ const UNRESOLVED_MODEL_MESSAGE = "no usable LLM model could be resolved; run `co
 export function modelResolutionMessage(failure: ModelResolutionFailure): string {
   const target = failure.provider !== undefined && failure.model !== undefined ? `${failure.provider}/${failure.model}` : undefined;
   if (failure.kind === "unknown_model" && target !== undefined) {
-    return `unknown model ${target}; run \`codegenie provider models --all\` to list available models`;
+    const base = `unknown model ${target}; run \`codegenie provider models --all\` to list available models`;
+    return failure.localCatalogReason === undefined
+      ? base
+      : `${base}\nmodels.json: ${failure.model} not loaded: ${failure.localCatalogReason}`;
   }
   if (failure.kind === "deprecated_model" && target !== undefined) {
     return `model ${target} is deprecated; choose a current model`;
