@@ -3,6 +3,7 @@ import type { CodegenieConfig, ReasoningLevel } from "../types.js";
 
 export const REASONING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly ReasoningLevel[];
 export const reasoningLevelSchema = z.enum(REASONING_LEVELS);
+export const githubReviewModeSchema = z.enum(["comment", "approve"]);
 const stageModelSchema = z.string().regex(/^[^/\s]+\/[^\s]+$/u).refine(value => !/:(?:minimal|low|medium|high|xhigh|max|auto)$/u.test(value),
   "stage model must be provider/model without a reasoning suffix");
 const stageSelectionSchema = z.object({ model: stageModelSchema.optional(), reasoning: reasoningLevelSchema.optional() }).strict();
@@ -66,7 +67,8 @@ export const rawConfigSchema = z
       .optional(),
     github: z
       .object({
-        summaryWhenNoFindings: z.boolean().optional()
+        summaryWhenNoFindings: z.boolean().optional(),
+        reviewMode: githubReviewModeSchema.optional()
       })
       .strict()
       .optional(),
@@ -154,7 +156,8 @@ export const codegenieConfigSchema = z
       .strict(),
     github: z
       .object({
-        summaryWhenNoFindings: z.boolean()
+        summaryWhenNoFindings: z.boolean(),
+        reviewMode: githubReviewModeSchema
       })
       .strict(),
     git: z
@@ -230,7 +233,8 @@ export const defaultConfig: CodegenieConfig = {
     maxBudgetTokens: 8_000_000
   },
   github: {
-    summaryWhenNoFindings: false
+    summaryWhenNoFindings: false,
+    reviewMode: "comment"
   },
   git: {},
   classification: {

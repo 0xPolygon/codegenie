@@ -83,6 +83,51 @@ describe("review command", () => {
     );
   });
 
+  it("applies --review-mode over user and repo config", () => {
+    const ctx = testContext();
+    writeFileSync(path.join(ctx.homeOverride, "config.toml"), "[github]\nreviewMode = \"comment\"\n");
+    writeFileSync(path.join(ctx.repoRoot, "codegenie.toml"), "[github]\nreviewMode = \"comment\"\n");
+
+    const parsed = parseReviewCommand(["review", "--pr", "123", "--post-github-comments", "--review-mode", "approve"], ctx);
+
+    expect(parsed.config.github.reviewMode).toBe("approve");
+    expect(parsed.configSources["github.reviewMode"]).toBe("cli");
+  });
+
+  it("defaults the GitHub review mode to comment", () => {
+    const parsed = parseReviewCommand(["review", "--pr", "123", "--post-github-comments"], testContext());
+
+    expect(parsed.config.github.reviewMode).toBe("comment");
+    expect(parsed.options.skipGithubInlineComments).toBeUndefined();
+  });
+
+  it("requires --post-github-comments for --review-mode and --skip-github-inline-comments", () => {
+    const ctx = testContext();
+
+    expect(() => parseReviewCommand(["review", "--pr", "123", "--review-mode", "approve"], ctx)).toThrow(
+      /--review-mode requires --post-github-comments/
+    );
+    expect(() => parseReviewCommand(["review", "--pr", "123", "--skip-github-inline-comments"], ctx)).toThrow(
+      /--skip-github-inline-comments requires --post-github-comments/
+    );
+  });
+
+  it("rejects an unknown --review-mode", () => {
+    expect(() => parseReviewCommand(
+      ["review", "--pr", "123", "--post-github-comments", "--review-mode", "request_changes"],
+      testContext()
+    )).toThrow(/--review-mode must be one of: comment, approve/);
+  });
+
+  it("parses --skip-github-inline-comments", () => {
+    const parsed = parseReviewCommand(
+      ["review", "--pr", "123", "--post-github-comments", "--review-mode", "approve", "--skip-github-inline-comments"],
+      testContext()
+    );
+
+    expect(parsed.options.skipGithubInlineComments).toBe(true);
+  });
+
   it("parses branch review flags, repeated lenses, cache, and output format", () => {
     const ctx = testContext();
 

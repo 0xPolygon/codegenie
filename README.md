@@ -81,12 +81,13 @@ codegenie review --provider anthropic --model claude-opus-5   # one-run model ov
 codegenie review --model claude-opus-5:max         # model[:reasoning] shorthand
 codegenie review --reasoning high                  # minimal | low | medium | high | xhigh | max | auto
 codegenie review --format json                     # machine-readable review object
-codegenie review --pr 123 --post-github-comments   # publish inline comments (explicit flag, never config)
+codegenie review --pr 123 --post-github-comments   # publish inline comments (explicit flag, never implied)
+codegenie review --pr 123 --post-github-comments --review-mode approve
 ```
 
 In one dev-20 draw, Codex Luna `:xhigh` approached OpenRouter `high` in Stage 7 reasoning tokens per call and took about 1.8× as much summed review time as Codex `high`. A recall gain remains unproven. [#442](https://github.com/0xPolygon/codegenie/issues/442)
 
-Posting to GitHub is a single `COMMENT`-type review with inline comments anchored to changed lines — it never approves or requests changes, and only happens when you pass the flag. Interactive runs show a stderr progress spinner (auto-disabled in CI; `--no-progress` disables it explicitly). Non-posting Markdown/JSON runs emit the full report to stdout; posting runs emit a concise posting summary instead. Action mode separately renders the full report into the status comment, step summary, and report artifact.
+Posting to GitHub is a single review with inline comments anchored to changed lines, and only happens when you pass `--post-github-comments`. The review event is `COMMENT` unless `[github] reviewMode` is `approve`, which only user config, `--review-mode`, or the Action `review-mode` input can set; a repo `codegenie.toml` may only lower it to `comment`. A missing `reviewMode` is `comment`. `approve` requests changes when issues remain and approves a clean completed review, because only that reviewer can clear its own change request. Incomplete runs are never approved. Interactive runs show a stderr progress spinner (auto-disabled in CI; `--no-progress` disables it explicitly). Non-posting Markdown/JSON runs emit the full report to stdout; posting runs emit a concise posting summary instead. Action mode separately renders the full report into the status comment, step summary, and report artifact.
 
 For prose files (`.md`, `.mdx`, `.rst`, `.txt`), unchanged inline comment content is deduplicated across shifted anchors on the same file and diff side. Matching uses the complete sanitized body before truncation; changed wording remains eligible for posting. Executable examples under `docs/` retain code fingerprint matching. Separate findings are not merged merely because they occur in the same document.
 
@@ -182,6 +183,26 @@ Models, credentials, and reasoning support are checked before model calls. With 
 
 Mixed-model review quality is unmeasured. There is no recommended mix.
 
+### Approve and request changes
+
+By default the Action posts a `COMMENT` review. Set `review-mode: approve` to let codegenie approve pull requests and request changes:
+
+```yaml
+      - uses: 0xPolygon/codegenie@v0.11.0
+        with:
+          model: "openrouter/openai/gpt-6-luna:xhigh"
+          llm-api-key: ${{ secrets.LLM_API_KEY }}
+          review-mode: approve
+```
+
+- **Request changes.** When a confirmed finding remains, codegenie submits `REQUEST_CHANGES`. A finding from an earlier run stays open until a new commit changes the lines it points at, even when a later run does not raise it again.
+- **Approve.** A completed review with no open findings submits `APPROVE`. That approval also clears codegenie's own earlier change request, so there is no request-changes-only mode.
+- **Never approves an unfinished review.** A partial, failed, or unresolved run, a run that reviewed no hunks, and a run that cannot read its earlier reviews all post `COMMENT` instead.
+- **Stale approvals.** When new commits arrive after an approval, codegenie dismisses that approval before it reviews again.
+- **Who can turn it on.** Only the workflow input, `--review-mode`, or user config can set `approve`. A repository `codegenie.toml` is part of the reviewed change, so it can only keep `comment`.
+- **Repository setting.** The workflow token must be allowed to approve pull requests: turn on **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** (in the organization too, if it sets this). If GitHub refuses the verdict, or the token belongs to the pull request author, codegenie posts the review as `COMMENT` and records why in `github-posting.json`.
+- **Inline comments.** `post-inline-comments: "false"` still posts the verdict, without inline comments.
+
 ### Credentials
 
 Each provider reads its key from its own env var. The common ones:
@@ -246,6 +267,9 @@ baseBranch = "main"
 maxTime = 60        # positive number of minutes; --max-time overrides this per run
 budgetBoost = 1.0   # scales per-packet review budgets; does not change finding caps
 compositionReasoningStepDown = true # default; set false to keep configured reasoning for composition
+
+[github]
+reviewMode = "comment" # comment | approve. Omitted means comment. Repo config cannot set approve; use user config, --review-mode, or the Action input.
 
 [telemetry]
 enabled = true      # opt into local run artifacts under .codegenie/runs

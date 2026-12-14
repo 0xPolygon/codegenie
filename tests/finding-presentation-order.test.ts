@@ -715,6 +715,9 @@ function fakeGithub(opts: { createReview?: GitHubClient["createReview"] } = {}):
   return {
     viewPr: async () => pr(),
     listOwnComments: async () => [],
-    createReview: opts.createReview ?? (async () => undefined)
+    createReview: opts.createReview ?? (async () => undefined),
+    listOwnReviews: async () => [],
+    dismissReview: async () => undefined,
+    compareFiles: async () => []
   };
 }

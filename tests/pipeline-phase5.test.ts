@@ -13928,7 +13928,10 @@ describe("phase 5 pipeline regressions", () => {
       listOwnComments: async () => duplicate ? [{
         id: "previous", author: "bot", isCodegenie: true, path: eligible.path, side: "RIGHT", line: 1
       }] : [],
-      createReview: async (_number, payload) => { outgoing.push(payload); }
+      createReview: async (_number, payload) => { outgoing.push(payload); },
+      listOwnReviews: async () => [],
+      dismissReview: async () => undefined,
+      compareFiles: async () => []
     };
     const posting = await maybePublishToGitHub(result, resolved, cfg, telemetry, { github, diff });
 
