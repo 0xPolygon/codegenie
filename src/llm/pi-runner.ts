@@ -4817,7 +4817,8 @@ async function resolveRealModelWithReason(
         raw = models.getModel(resolvedProvider, resolvedModel);
         if (!raw) {
           const catalog = localCatalogStatus(paths);
-          const reason = catalog.rejected.find(item => item.provider === resolvedProvider && item.id === resolvedModel)?.reason;
+          const reason = catalog.rejected.find(item => item.provider === resolvedProvider && item.id === resolvedModel)?.reason
+            ?? (catalog.state === "ignored" ? catalog.warnings[0]?.replace(/^models\.json /u, "") : undefined);
           return { failure: { kind: "unknown_model", ...target, ...(reason ? { localCatalogReason: reason } : {}) } };
         }
       } else if (!models.getProvider(resolvedProvider)) {
