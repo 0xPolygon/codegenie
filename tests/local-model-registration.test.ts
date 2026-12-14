@@ -6,7 +6,7 @@ import { PI_AI_VERSION, type Api, type Model } from "@earendil-works/pi-ai";
 import { afterEach, expect, test } from "vitest";
 import { createPiRunner, createRealPiAiAdapter } from "../src/llm/pi-runner.js";
 import { projectShardRow } from "../src/provider/local-models.js";
-import { modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../src/provider/models-override.js";
+import { applyModelOverrides, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../src/provider/models-override.js";
 import { getCodegeniePiModels } from "../src/provider/pi-ai-models.js";
 import {
   createFileAuthStorage, createPiCredentialStore, getCodegeniePaths, loadProviderSettings, runProviderCommand
@@ -18,7 +18,12 @@ import { SubmitPacketReviewSchema } from "../src/llm/schemas.js";
 import { createRunTelemetry } from "../src/telemetry/run-artifacts.js";
 
 const id = "deepseek/deepseek-v4.1-flash-1214";
+const builtinId = "deepseek/deepseek-v4.1-flash-1017";
 const provider = "openrouter";
+const expectedRouting = {
+  order: ["deepseek", "fireworks", "together"],
+  quantizations: ["int8", "fp8", "fp16", "bf16", "fp32", "unknown"]
+};
 const key = "fixture-only-secret-for-model-registration";
 const dirs: string[] = [];
 const row: unknown = JSON.parse(readFileSync(new URL("./fixtures/pi-dev-openrouter-1214.json", import.meta.url), "utf8"));
@@ -69,7 +74,7 @@ test("review resolution retains request compatibility and wrapped credential red
   expect(resolved?.localCatalogEntry?.id).toBe(id);
   const raw = resolved?.raw as Model<Api>;
   expect(raw.compat).toMatchObject({ requiresReasoningContentOnAssistantMessages: true });
-  expect(modelProviderRouting(raw)).toMatchObject({ only: ["deepseek", "fireworks", "together"], allow_fallbacks: false });
+  expect(modelProviderRouting(raw)).toEqual(expectedRouting);
   expect(requiresAutomaticSubmitToolChoice(raw)).toBe(true);
 
   clearRegisteredSecretsForTests();
@@ -79,13 +84,61 @@ test("review resolution retains request compatibility and wrapped credential red
   expect(stripCredentials(key)).not.toContain(key);
 });
 
+test.each([builtinId, id])("serializes exact %s with fallback eligibility and DeepSeek submit compatibility", async (modelId) => {
+  const { home, paths } = fixtureHome();
+  const adapter = createRealPiAiAdapter({ codegenieHome: home });
+  const resolved = await adapter.resolveModel({ provider, model: modelId });
+  expect(resolved?.id).toBe(modelId);
+  expect(resolved?.localCatalogEntry?.id).toBe(modelId === id ? id : undefined);
+  const catalogModel = getCodegeniePiModels(undefined, paths).getModel(provider, modelId) as Model<"openai-completions">;
+  const restricted = { ...resolved!, raw: applyModelOverrides({
+    ...catalogModel, compat: { ...catalogModel.compat, openRouterRouting: { data_collection: "deny", zdr: true } }
+  }) };
+
+  const captured: unknown[] = [];
+  const fetch: typeof globalThis.fetch = async (_input, init) => {
+    captured.push(JSON.parse(String(init?.body)));
+    return Response.json({ error: { message: "capture complete" } }, { status: 400 });
+  };
+  const submit = { name: "submit_review", description: "Submit", parameters: { type: "object", properties: {} } };
+  const options = { fetch, reasoning: "high", maxRetries: 0, submitToolName: "submit_review" };
+  const user = { role: "user", content: "Review the fixture.", timestamp: 0 };
+  await adapter.complete(resolved!, {
+    messages: [user],
+    tools: [{ ...submit, name: "read_range" }, submit]
+  }, options);
+  const continuation = await adapter.complete(restricted, {
+    messages: [
+      user, { role: "assistant", api: "openai-completions", provider, model: modelId, timestamp: 1,
+        usage: { input: 4, output: 2, totalTokens: 6, cacheRead: 0, cacheWrite: 0 }, stopReason: "toolUse",
+        content: [
+          { type: "thinking", thinking: "Retain this reasoning.", thinkingSignature: "reasoning_content" },
+          { type: "toolCall", id: "fixture_call", name: "read_range", arguments: {} }
+        ] },
+      { role: "toolResult", toolCallId: "fixture_call", toolName: "read_range", timestamp: 2,
+        content: [{ type: "text", text: "Example file." }], isError: false }
+    ],
+    tools: [submit]
+  }, { ...options, toolChoice: { type: "tool", name: "submit_review" } });
+
+  expect(captured, continuation.errorMessage).toHaveLength(2);
+  expect(captured[0]).toMatchObject({ model: modelId, reasoning: { effort: "high" }, tools: [
+    { function: { name: "read_range" } }, { function: { name: "submit_review" } }
+  ] });
+  expect(captured[0]).toHaveProperty("provider", expectedRouting);
+  expect(captured[1]).toMatchObject({ model: modelId, reasoning: { effort: "high" }, tool_choice: "auto",
+    tools: [{ function: { name: "submit_review" } }],
+    messages: expect.arrayContaining([expect.objectContaining({ role: "assistant", reasoning_content: "Retain this reasoning." })])
+  });
+  expect(captured[1]).toHaveProperty("provider", { ...expectedRouting, data_collection: "deny", zdr: true });
+});
+
 test("binds the catalog bytes and effective model overrides in run.json", async () => {
   const { home, paths } = fixtureHome();
   const catalogHash = createHash("sha256").update(readFileSync(paths.modelsPath)).digest("hex");
   const run = createRunTelemetry({ codegenieHome: home, telemetryConfig: { ...defaultConfig.telemetry, enabled: true } });
   const { runDir } = await run.attachRunDirectory(home);
   const real = createRealPiAiAdapter({ codegenieHome: home });
-  const builtinId = "deepseek/deepseek-v4.1-flash-1017";
   const local = await real.resolveModel({ provider, model: id });
   const builtin = await real.resolveModel({ provider, model: builtinId });
   for (const model of [local!, builtin!]) {
@@ -108,9 +161,7 @@ test("binds the catalog bytes and effective model overrides in run.json", async 
   await run.finalize({ status: "completed_full", exitCode: 0 });
   const data = JSON.parse(readFileSync(path.join(runDir, "run.json"), "utf8"));
   for (const idUsed of [id, builtinId]) {
-    expect(data.modelCatalog.modelsUsed[`${provider}/${idUsed}`].overrides.openRouterRouting).toMatchObject({
-      only: ["deepseek", "fireworks", "together"], allow_fallbacks: false
-    });
+    expect(data.modelCatalog.modelsUsed[`${provider}/${idUsed}`].overrides.openRouterRouting).toEqual(expectedRouting);
   }
   expect(data.modelCatalog).toMatchObject({
     piAi: PI_AI_VERSION, local: { sha256: catalogHash, loaded: 1, shadowed: 1 },

@@ -1,0 +1,12 @@
+{
+  "asOf": "2026-12-14",
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "endpoints": [
+    { "tag": "inferact-vllm", "quantization": "unknown", "supportedParameters": ["reasoning", "reasoning_effort"] },
+    { "tag": "relace/prime", "quantization": "fp4", "supportedParameters": ["reasoning", "reasoning_effort", "tools", "tool_choice"] },
+    { "tag": "relace/fp4", "quantization": "fp4", "supportedParameters": ["reasoning", "reasoning_effort", "tools", "tool_choice"] },
+    { "tag": "cloudflare", "quantization": "unknown", "supportedParameters": ["reasoning", "reasoning_effort", "tools", "tool_choice"] },
+    { "tag": "deepseek", "quantization": "unknown", "supportedParameters": ["reasoning", "reasoning_effort", "tools", "tool_choice"] },
+    { "tag": "crusoe/fp8", "quantization": "fp8", "supportedParameters": ["reasoning", "reasoning_effort", "tools", "tool_choice"] }
+  ]
+}

@@ -5,6 +5,9 @@ import {
 } from "@earendil-works/pi-ai";
 
 const DEEPSEEK_UPSTREAMS = ["deepseek", "fireworks", "together"];
+// OpenRouter treats fp8 as including mxfp8. Unknown keeps hosts that do not
+// declare their precision eligible.
+const DEEPSEEK_QUANTIZATIONS = ["int8", "fp8", "fp16", "bf16", "fp32", "unknown"];
 
 type RequestLevelEffortCompat = {
   supportsMidConvoEffort: false;
@@ -42,22 +45,29 @@ export function applyModelOverrides(model: Model<Api>): Model<Api> {
   if (model.provider !== "openrouter" || model.api !== "openai-completions") {
     return model;
   }
-  const deepseek = model.id.startsWith("deepseek/");
-  const upstreams = deepseek ? DEEPSEEK_UPSTREAMS
-    : model.id.startsWith("z-ai/") ? ["together", "fireworks", "cloudflare"] : undefined;
-  if (!upstreams) return model;
   const compat = model.compat as OpenAICompletionsCompat | undefined;
+  const routing = compat?.openRouterRouting;
+  if (isOpenRouterDeepSeek(model)) {
+    return {
+      ...model,
+      compat: {
+        ...compat,
+        thinkingFormat: "openrouter",
+        openRouterRouting: {
+          ...routing,
+          order: routing?.order ?? [...DEEPSEEK_UPSTREAMS],
+          quantizations: routing?.quantizations ?? [...DEEPSEEK_QUANTIZATIONS]
+        }
+      }
+    };
+  }
+  if (!model.id.startsWith("z-ai/")) return model;
+  const upstreams = ["together", "fireworks", "cloudflare"];
   return {
     ...model,
     compat: {
       ...compat,
-      ...(deepseek ? { thinkingFormat: "openrouter" as const } : {}),
-      openRouterRouting: {
-        ...compat?.openRouterRouting,
-        only: [...upstreams],
-        order: [...upstreams],
-        allow_fallbacks: false
-      }
+      openRouterRouting: { ...routing, only: [...upstreams], order: [...upstreams], allow_fallbacks: false }
     }
   };
 }
@@ -105,17 +115,16 @@ export function modelProviderRouting(raw: unknown): OpenRouterRouting | undefine
   return (model.compat as OpenAICompletionsCompat | undefined)?.openRouterRouting;
 }
 
-// Use automatic selection for the pinned DeepSeek family (the V4.1 Flash
-// endpoint rejected named forced tool_choice in run 78) and for models on
-// Anthropic Messages that cannot disable thinking (below). Finalization
-// exposes only the submit tool and validates its arguments before acceptance.
+function isOpenRouterDeepSeek(model: Model<Api>): boolean {
+  return model.provider === "openrouter" && model.api === "openai-completions" && model.id.startsWith("deepseek/");
+}
+
+// V4.1 Flash rejected a named forced tool_choice in run 78. Use automatic
+// choice for this family regardless of the upstream and for Anthropic Messages
+// models that cannot disable thinking. Finalization still exposes only the
+// submit tool and validates its arguments.
 export function requiresAutomaticSubmitToolChoice(model: Model<Api>): boolean {
-  if (anthropicThinkingAlwaysOn(model)) return true;
-  const routing = modelProviderRouting(model);
-  return model.provider === "openrouter" && model.id.startsWith("deepseek/")
-    && routing?.only?.length === DEEPSEEK_UPSTREAMS.length
-    && DEEPSEEK_UPSTREAMS.every((upstream, i) => routing.only?.[i] === upstream)
-    && routing.allow_fallbacks === false;
+  return isOpenRouterDeepSeek(model) || anthropicThinkingAlwaysOn(model);
 }
 
 // Anthropic forced submit (plan 86 step 3) means a named tool_choice with

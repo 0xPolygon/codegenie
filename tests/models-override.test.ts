@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { zstdDecompressSync } from "node:zlib";
@@ -10,7 +10,10 @@ import { getCodegeniePiModels } from "../src/provider/pi-ai-models.js";
 import { createPiRunner, createRealPiAiAdapter } from "../src/llm/pi-runner.js";
 import { nullTelemetry } from "./helpers/git.js";
 
-const routing = { only: ["deepseek", "fireworks", "together"], order: ["deepseek", "fireworks", "together"], allow_fallbacks: false };
+const routing = {
+  order: ["deepseek", "fireworks", "together"],
+  quantizations: ["int8", "fp8", "fp16", "bf16", "fp32", "unknown"]
+};
 const catalogModel = () => getCodegeniePiModels().getModel("openrouter", "deepseek/deepseek-v4.1-flash")!;
 
 describe("OpenAI Responses tool and effort framing", () => {
@@ -381,11 +384,13 @@ describe("model routing overrides", () => {
   it("preserves catalog metadata and unrelated compatibility settings without mutation", () => {
     const original: Model<"openai-completions"> = {
       ...catalogModel(), api: "openai-completions",
-      compat: { supportsDeveloperRole: false, openRouterRouting: { data_collection: "deny", only: ["other"] } }
+      compat: { supportsDeveloperRole: false, requiresReasoningContentOnAssistantMessages: true,
+        openRouterRouting: { data_collection: "deny", zdr: true, only: ["crusoe/fp8"], order: ["crusoe/fp8"],
+          quantizations: ["fp8"], allow_fallbacks: false, require_parameters: true } }
     };
     const before = structuredClone(original);
     const result = applyModelOverrides(original);
-    expect(result).toMatchObject({ ...before, compat: { supportsDeveloperRole: false, thinkingFormat: "openrouter", openRouterRouting: { ...routing, data_collection: "deny" } } });
+    expect(result).toEqual({ ...before, compat: { ...before.compat, thinkingFormat: "openrouter" } });
     expect(result.thinkingLevelMap).toEqual(original.thinkingLevelMap);
     expect(original).toEqual(before);
     expect(applyModelOverrides(result)).toEqual(result);
@@ -405,12 +410,26 @@ describe("model routing overrides", () => {
     expect(requiresAutomaticSubmitToolChoice(model)).toBe(false);
   });
 
-  it.each(["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-pro", "deepseek/deepseek-r1", "deepseek/deepseek-chat", "deepseek/future-model:free"])("pins all DeepSeek model IDs on OpenRouter: %s", (id) => {
+  it.each(["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-pro", "deepseek/deepseek-r1", "deepseek/deepseek-chat", "deepseek/future-model:free"])("sets default upstream and precision preferences for OpenRouter DeepSeek model %s", (id) => {
     const original = { ...catalogModel(), id };
     const result = applyModelOverrides(original);
-    expect(modelProviderRouting(result)).toMatchObject(routing);
+    expect(modelProviderRouting(result)).toEqual(routing);
+    expect(requiresAutomaticSubmitToolChoice(original)).toBe(true);
     expect(requiresAutomaticSubmitToolChoice(result)).toBe(true);
     expect(result.thinkingLevelMap).toEqual(original.thinkingLevelMap);
+  });
+
+  it("filters explicitly sub-8-bit hosts from the dated 1214 catalog fixture", () => {
+    const fixture = JSON.parse(readFileSync(new URL("./fixtures/openrouter-deepseek-1214-endpoints.json", import.meta.url), "utf8")) as {
+      endpoints: Array<{ tag: string; quantization: string; supportedParameters: string[] }>;
+    };
+    const quantizations = modelProviderRouting(applyModelOverrides(catalogModel()))?.quantizations ?? [];
+    const eligible = fixture.endpoints.filter(endpoint => quantizations.includes(endpoint.quantization));
+    expect(eligible.map(endpoint => endpoint.tag)).toEqual(["inferact-vllm", "cloudflare", "deepseek", "crusoe/fp8"]);
+    expect(eligible.find(endpoint => endpoint.tag === "inferact-vllm")?.supportedParameters).toEqual(["reasoning", "reasoning_effort"]);
+    expect(eligible.find(endpoint => endpoint.tag === "crusoe/fp8")?.supportedParameters).toEqual(
+      expect.arrayContaining(["tools", "tool_choice"])
+    );
   });
 
   it.each(["z-ai/glm-5.3-flash", "z-ai/glm-5.3", "z-ai/future-model:free"])("routes OpenRouter Z.AI models without changing capabilities: %s", id => {

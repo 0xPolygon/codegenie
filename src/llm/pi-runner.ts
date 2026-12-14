@@ -4308,6 +4308,18 @@ function finishedProviderFailure(
   const cancelled = providerOutageCancellation(opts.runSignal);
   if (cancelled !== undefined) return cancelled;
   const httpStatus = providerFailureHttpStatus(cause, observation);
+  if (model.provider === "openrouter" && (observation.physicalHttpStatus ?? httpStatus) === 404) {
+    const providerMessage = openRouterGuardrailMessage(cause);
+    if (providerMessage !== undefined) {
+      return new CodegenieError("llm_call_failed",
+        "No eligible OpenRouter endpoint for this model under the current routing policy. Select a model with an endpoint allowed by that policy.", {
+          recoverable: false,
+          context: definedRecord({ ...location, provider: model.provider, model: model.id,
+            reason: "openrouter_guardrail_404", providerHttpStatus: 404, providerMessage }),
+          cause
+        });
+    }
+  }
   if (retry.reason === "provider_policy_block") {
     const provider = redactThenTruncate(model.provider, 100, "…", true).replace(/[\s\p{Cc}]+/gu, " ").trim();
     const modelId = redactThenTruncate(model.id, 100, "…", true).replace(/[\s\p{Cc}]+/gu, " ").trim();
@@ -4511,6 +4523,29 @@ function providerFailureSummary(raw: string, status: number | undefined, body: R
       ? `HTTP ${status}: ${collapsed}`
       : collapsed;
   return redactThenTruncate(withStatus, PROVIDER_MESSAGE_MAX_CHARS, "…");
+}
+
+function openRouterGuardrailMessage(cause: unknown): string | undefined {
+  const raw = providerErrorText(cause).trim();
+  const body = providerErrorBody(raw);
+  const metadata = isRecord(body?.metadata) ? body.metadata : undefined;
+  const message = typeof body?.message === "string" ? body.message : raw;
+  const hasPolicyMessage = /\b(?:0|no)\s+endpoints\b.{0,100}\bmatching your (?:guardrail restrictions|data policy)\b/isu.test(message);
+  const step = metadata?.failed_routing_step;
+  if (!hasPolicyMessage && step !== "Filter by Guardrails" && step !== "Filter by Data Policy") return undefined;
+
+  // Use the reported explanation. These responses can include counts and
+  // reasons without naming endpoints, so the requested route is no substitute.
+  let detail = message
+    .replace(/\s*We removed them for the following reasons \(an endpoint may have matched multiple reasons\):/iu, "")
+    .replace(/;\s*configurable at https?:\/\/[^\s;]+/giu, "");
+  if (!hasPolicyMessage && Array.isArray(metadata?.ineligibility_reasons)) {
+    const reasons = metadata.ineligibility_reasons.flatMap((entry: unknown) =>
+      isRecord(entry) && typeof entry.reason === "string" && /^[a-z0-9-]{1,80}$/u.test(entry.reason) ? [entry.reason] : []
+    );
+    if (reasons.length > 0) detail = `${detail} (${[...new Set(reasons)].join(", ")})`;
+  }
+  return providerFailureSummary(detail, 404, { message: detail });
 }
 
 function providerErrorBody(raw: string): Record<string, unknown> | undefined {
