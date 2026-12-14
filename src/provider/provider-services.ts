@@ -23,6 +23,7 @@ import type { CodegeniePaths, ProviderSettings, ReasoningLevel } from "../types.
 import { CodegenieError } from "../util/errors.js";
 import { filterDeprecatedProviderModels } from "./model-policy.js";
 import { localCatalogEntry, localCatalogStatus } from "./local-models.js";
+import { syncModels } from "./models-sync.js";
 import { getCodegeniePiModels } from "./pi-ai-models.js";
 import { loadProviderSettings, saveProviderSettings } from "./provider-settings.js";
 import {
@@ -235,10 +236,28 @@ export function createPiModelRegistry(
 
 export async function runProviderCommand(args: string[], opts: RunProviderCommandOptions = {}): Promise<void> {
   const commandArgs = args[0] === "provider" ? args.slice(1) : args;
-  const services = opts.services ?? createProviderServices(opts.homeOverride);
   const writeOut = opts.writeOut ?? ((text: string) => output.write(text));
-
   const [command, ...rawRest] = commandArgs;
+  if (command === "sync-models") {
+    const paths = opts.services?.paths ?? getCodegeniePaths(opts.homeOverride, opts.env);
+    const report = await syncModels({ providers: rawRest, all: opts.all === true, paths });
+    let failed = false;
+    for (const [provider, result] of Object.entries(report.perProvider)) {
+      if (result.status === "failed") {
+        writeOut(`${provider}: ${result.error}\n`);
+        failed = true;
+        continue;
+      }
+      const added = result.added.length > 0 ? ` (${result.added.join(", ")})` : "";
+      const pruned = result.nowBuiltIn.length > 0 ? ` (now built in: ${result.nowBuiltIn.join(", ")})` : "";
+      writeOut(`${provider}: +${result.added.length}${added}, ${result.nowBuiltIn.length} now built in${pruned}, ${result.skipped.length} skipped\n`);
+    }
+    writeOut(`${paths.modelsPath}\n`);
+    if (failed) throw new CodegenieError("provider_unavailable", "model catalog sync failed");
+    return;
+  }
+
+  const services = opts.services ?? createProviderServices(opts.homeOverride);
   const rest = rawRest.map((arg) => arg.startsWith("-") ? arg : resolveProviderAlias(arg));
   switch (command) {
     case "list":
@@ -277,7 +296,7 @@ export async function runProviderCommand(args: string[], opts: RunProviderComman
       await commandConfig(rest, services, writeOut, opts.env);
       return;
     default:
-      throw new CodegenieError("invalid_args", "expected provider command: list, login, logout, auth-status, models, use, or config");
+      throw new CodegenieError("invalid_args", "expected provider command: list, login, logout, auth-status, models, sync-models, use, or config");
   }
 }
 
