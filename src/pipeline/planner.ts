@@ -1,3 +1,4 @@
+import pLimit from "p-limit";
 import { normalizePlannerBookkeeping, normalizePlannerSubmission } from "../llm/submit-preservation.js";
 import type { LlmRunner, LlmSchemaInvalidSubmitRecoveryInput, LlmSchemaRepairInput } from "../llm/llm-runner.js";
 import { SubmitPlanSchema, type SubmitPlan } from "../llm/schemas.js";
@@ -799,31 +800,40 @@ async function runChunkedPlanner(
   }
 
   await telemetry.writeArtifact("planner-dossier-chunks.json", chunks.map((chunk) => chunk.prompt));
-  const callResults: PlannerCallResult[] = [];
-  const failedRoots: string[] = [];
-
-  for (const chunk of chunks) {
-    const chunkRoot = chunk.prompt.compaction.chunkRoot ?? `chunk-${String(chunk.prompt.compaction.chunkIndex ?? callResults.length + 1)}`;
+  const limit = pLimit(config.review.concurrency);
+  let fatalErrorSeen = false;
+  const outcomes = await Promise.allSettled(chunks.map((chunk, index) => limit(async () => {
+    if (fatalErrorSeen) return undefined;
+    const chunkRoot = chunk.prompt.compaction.chunkRoot ?? `chunk-${String(chunk.prompt.compaction.chunkIndex ?? index + 1)}`;
     if (opts.promptBuilder.renderDossier(chunk.prompt).length > MAX_DOSSIER_PROMPT_CHARS) {
-      failedRoots.push(chunkRoot);
-      callResults.push(fallbackPlannerCallResult(defaultPlan(chunk.full, opts.lenses, `degraded planning: chunk ${chunkRoot} exceeded planner prompt budget`)));
-      continue;
+      return { failedRoot: chunkRoot, result: fallbackPlannerCallResult(defaultPlan(chunk.full, opts.lenses,
+        `degraded planning: chunk ${chunkRoot} exceeded planner prompt budget`)) };
     }
     try {
-      callResults.push(await runPlannerCall(chunk.prompt, config, telemetry, opts));
+      return { result: await runPlannerCall(chunk.prompt, config, telemetry, opts) };
     } catch (error) {
       if ((isRunFatalLlmError(error) && !isSchemaInvalidError(error)) || isProviderOutageError(error)) {
+        fatalErrorSeen = true;
         throw error;
       }
-      failedRoots.push(chunkRoot);
       telemetry.event({
         stage: 5,
         level: "warn",
         message: "planner chunk fallback used",
         data: { chunkRoot, error: error instanceof Error ? error.message : String(error) }
       });
-      callResults.push(fallbackPlannerCallResult(defaultPlan(chunk.full, opts.lenses, `degraded planning: chunk ${chunkRoot} deterministic default`)));
+      return { failedRoot: chunkRoot, result: fallbackPlannerCallResult(defaultPlan(chunk.full, opts.lenses,
+        `degraded planning: chunk ${chunkRoot} deterministic default`)) };
     }
+  })));
+
+  const callResults: PlannerCallResult[] = [];
+  const failedRoots: string[] = [];
+  for (const outcome of outcomes) {
+    if (outcome.status === "rejected") throw outcome.reason;
+    if (outcome.value === undefined) continue;
+    callResults.push(outcome.value.result);
+    if (outcome.value.failedRoot !== undefined) failedRoots.push(outcome.value.failedRoot);
   }
 
   const plan = mergeChunkPlans(callResults.map((result) => result.plan), chunks, telemetry);

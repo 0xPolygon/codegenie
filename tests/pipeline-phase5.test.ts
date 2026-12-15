@@ -6362,11 +6362,18 @@ describe("phase 5 pipeline regressions", () => {
 
   it("greedily packs small planner roots into budget-sized chunks", async () => {
     const promptRoots: string[] = [];
+    const completionOrder: string[] = [];
+    let completeFirst!: () => void;
+    const waitForSecond = new Promise<void>(resolve => { completeFirst = resolve; });
     const runner: LlmRunner = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const dossier = JSON.parse(request.prompt) as PlannerDossier;
+        const root = dossier.compaction.chunkRoot ?? "single";
+        if (root === "pkg-a+pkg-b") await waitForSecond;
+        completionOrder.push(root);
+        if (root === "pkg-c") completeFirst();
         return {
-          diffUnderstanding: { declaredIntent: "chunk intent", inferredBehavior: dossier.compaction.chunkRoot ?? "single" },
+          diffUnderstanding: { declaredIntent: "chunk intent", inferredBehavior: root },
           coverage: dossier!.files.flatMap((file) =>
             file.hunks.map((hunk) => ({
               hunkId: hunk.hunkId,
@@ -6407,13 +6414,58 @@ describe("phase 5 pipeline regressions", () => {
 
     expect(result.chunked).toBe(true);
     expect(promptRoots).toEqual(["pkg-a+pkg-b", "pkg-c"]);
-    expect(result.plan.coverage.map((decision) => decision.hunkId).sort()).toEqual(["h1", "h2", "h3"]);
+    expect(completionOrder).toEqual(["pkg-c", "pkg-a+pkg-b"]);
+    expect(result.plan.coverage.map((decision) => decision.hunkId)).toEqual(["h1", "h2", "h3"]);
     expect(result.plannerCoverage).toEqual({
       submittedEntries: 3,
       acceptedEntries: 3,
       acceptedUniqueHunks: 3,
       rejectedUnknownHunk: 0
     });
+  });
+
+  it("drains active planner chunks after a fatal error and rethrows the first in chunk order", async () => {
+    const started: string[] = [];
+    let releaseFirst!: () => void;
+    let secondStarted!: () => void;
+    const firstActive = new Promise<void>(resolve => { releaseFirst = resolve; });
+    const secondActive = new Promise<void>(resolve => { secondStarted = resolve; });
+    const firstError = new CodegenieError("llm_call_failed", "first chunk failed");
+    const secondError = new CodegenieError("llm_call_failed", "second chunk failed");
+    const runner: LlmRunner = {
+      async runStructured(request) {
+        const dossier = JSON.parse(request.prompt) as PlannerDossier;
+        const root = dossier.compaction.chunkRoot!;
+        started.push(root);
+        if (root === "pkg-a") {
+          await firstActive;
+          throw firstError;
+        }
+        secondStarted();
+        throw secondError;
+      }
+    };
+    const promptBuilder = {
+      ...fakePromptBuilder(),
+      renderDossier: (dossier: PlannerDossier) => dossier.compaction.level === "chunked" && dossier.files.length === 1
+        ? "fits" : "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1),
+      buildPlannerPrompt: ({ dossier }: { dossier: PlannerDossier }) => ({
+        prompt: JSON.stringify(dossier), templateVersion: "test", untrustedBlockCount: 0
+      })
+    };
+    const cfg = config();
+    const settled = vi.fn(error => error);
+    const result = runPlanner(fakeDossier(["pkg-a/a.ts", "pkg-b/b.ts", "pkg-c/c.ts"]), {
+      ...cfg, review: { ...cfg.review, concurrency: 2 }
+    }, nullTelemetry(), { runner, promptBuilder, lenses: [], skills: [] }).then(settled, settled);
+
+    await secondActive;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(started).toEqual(["pkg-a", "pkg-b"]);
+    expect(settled).not.toHaveBeenCalled();
+    releaseFirst();
+    expect(await result).toBe(firstError);
+    expect(started).toEqual(["pkg-a", "pkg-b"]);
   });
 
   it("splits oversized planner roots by subdirectory and file before compaction", async () => {
