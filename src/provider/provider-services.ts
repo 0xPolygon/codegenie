@@ -22,7 +22,7 @@ import { registerSecret } from "../telemetry/redaction.js";
 import type { CodegeniePaths, ProviderSettings, ReasoningLevel } from "../types.js";
 import { CodegenieError } from "../util/errors.js";
 import { filterDeprecatedProviderModels } from "./model-policy.js";
-import { localCatalogEntry, localCatalogStatus } from "./local-models.js";
+import { localCatalogStatus, supplementalCatalogEntry } from "./local-models.js";
 import { syncModels } from "./models-sync.js";
 import { getCodegeniePiModels } from "./pi-ai-models.js";
 import { loadProviderSettings, saveProviderSettings } from "./provider-settings.js";
@@ -917,10 +917,10 @@ async function renderModels(query: string | undefined, all: boolean, services: P
     }
     lines.push(provider);
     for (const row of models) {
-      const entry = localCatalogEntry(row.model.provider, row.model.id, services.paths);
-      const listed = entry?.listedPrice;
+      const catalogEntry = supplementalCatalogEntry(row.model.provider, row.model.id, services.paths);
+      const listed = catalogEntry?.entry.listedPrice;
       const rate = (value: number | undefined) => value === undefined ? "unknown" : `$${value}`;
-      const price = listed ? `  [synced, listed USD/M: input ${rate(listed.input)}, output ${rate(listed.output)}, cache read ${rate(listed.cacheRead)}, cache write ${rate(listed.cacheWrite)}${listed.tiered ? ", tiered" : ""}]` : "";
+      const price = catalogEntry && listed ? `  [${catalogEntry.source}, listed USD/M: input ${rate(listed.input)}, output ${rate(listed.output)}, cache read ${rate(listed.cacheRead)}, cache write ${rate(listed.cacheWrite)}${listed.tiered ? ", tiered" : ""}]` : "";
       const base = `* ${row.name.padEnd(nameWidth)}  ${row.id.padEnd(idWidth)}  ${row.context.padEnd(contextWidth)}  ${row.thinking.padEnd(thinkingWidth)}${price}`;
       lines.push(row.current ? `${base}  [✓ currently in use]` : base.trimEnd());
     }

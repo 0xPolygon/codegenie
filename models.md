@@ -3,7 +3,7 @@
 > Generated from the pi model registry ([models.dev](https://models.dev)) — do not edit by hand.
 > Regenerate with `make models-list`.
 
-codegenie is multi-provider: **1692 models** across **42 providers**. Use any of them as:
+codegenie is multi-provider: **1690 models** across **42 providers**. Use any of them as:
 
 - `codegenie review --provider <provider> --model <model> [--reasoning <level>]`
 - `codegenie provider use <fuzzy>` (e.g. `use opus`) to set a default
@@ -1051,7 +1051,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `~z-ai/glm-flash-latest` | Z.ai: GLM Flash Latest | 1048576 | 131072 | low, high, max |
 | `~z-ai/glm-flash-latest:tee` | Z.ai: GLM Flash Latest (TEE) | 1048576 | 943718 | low, high, max |
 | `~z-ai/glm-latest` | Z.ai: GLM Latest | 1048576 | 943718 | low, high, max |
-| `~z-ai/glm-latest:free` | Z.ai: GLM Latest (free) | 1048576 | 943718 | low, high, max |
 | `aion-labs/aion-2.0` | AionLabs: Aion-2.0 | 131072 | 32768 | minimal, low, medium, high |
 | `aion-labs/aion-3.0` | AionLabs: Aion-3.0 | 131072 | 32768 | minimal, low, medium, high |
 | `aion-labs/aion-3.0-mini` | AionLabs: Aion-3.0-Mini | 131072 | 32768 | minimal, low, medium, high |
@@ -1438,7 +1437,6 @@ The env vars each provider's credentials are read from, in lookup order. In the 
 | `z-ai/glm-5.3-flashx-legal` | Z.ai: GLM 5.3 FlashX Legal | 1048576 | 131072 | low, high, max |
 | `z-ai/glm-5.3-prime` | Z.ai: GLM 5.3 Prime | 1000k | 131072 | low, high, max |
 | `z-ai/glm-5.3:batch` | Z.ai: GLM 5.3 (batch) | 1048575 | 943717 | low, high, max |
-| `z-ai/glm-5.3:free` | Z.ai: GLM 5.3 (free) | 1048576 | 943718 | low, high, max |
 | `z-ai/glm-5.4` | Z.ai: GLM 5.4 | 1048576 | 943718 | low, high, max |
 | `z-ai/glm-5v-turbo` | Z.ai: GLM 5V Turbo | 202752 | 131072 | minimal, low, medium, high |
 

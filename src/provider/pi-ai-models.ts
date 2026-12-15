@@ -2,9 +2,9 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { CredentialStore, ModelAuth, Models, ProviderAuth } from "@earendil-works/pi-ai";
 import { getCodegeniePaths } from "../config/paths.js";
 import { registerSecret } from "../telemetry/redaction.js";
-import { localCatalogModels, localCatalogStatus, SUPPORTED_LOCAL_APIS } from "./local-models.js";
+import { localCatalogStatus, supplementalCatalogModels, SUPPORTED_LOCAL_APIS } from "./local-models.js";
 
-const piModels = builtinModels();
+let bundledModels: Models | undefined;
 const modelsByCatalog = new Map<string, Models>();
 
 // Explicit GitHub Action key routing and its generated documentation. The
@@ -68,10 +68,10 @@ const AMBIENT_CREDENTIAL_NOTES: Record<string, string> = {
 
 export function getCodegeniePiModels(credentials?: CredentialStore, paths = getCodegeniePaths()): Models {
   if (credentials === undefined) {
-    if (localCatalogStatus(paths).loaded === 0) return piModels;
+    if (localCatalogStatus(paths).loaded === 0) return bundledModels ??= appendCatalogModels(builtinModels(), paths);
     const existing = modelsByCatalog.get(paths.modelsPath);
     if (existing) return existing;
-    const models = appendLocalModels(builtinModels(), paths);
+    const models = appendCatalogModels(builtinModels(), paths);
     modelsByCatalog.set(paths.modelsPath, models);
     return models;
   }
@@ -103,21 +103,21 @@ export function getCodegeniePiModels(credentials?: CredentialStore, paths = getC
     }
     models.setProvider({ ...provider, auth });
   }
-  return appendLocalModels(models, paths);
+  return appendCatalogModels(models, paths);
 }
 
-function appendLocalModels(models: ReturnType<typeof builtinModels>, paths: ReturnType<typeof getCodegeniePaths>): Models {
+function appendCatalogModels(models: ReturnType<typeof builtinModels>, paths: ReturnType<typeof getCodegeniePaths>): Models {
   for (const { provider: id } of SUPPORTED_LOCAL_APIS) {
     const provider = models.getProvider(id);
     if (!provider) continue;
     const builtins = provider.getModels();
-    const local = localCatalogModels(id, builtins, paths);
-    if (local.length === 0) continue;
+    const supplemental = supplementalCatalogModels(id, builtins, paths);
+    if (supplemental.length === 0) continue;
     const all = provider.getAllModels?.() ?? builtins;
     models.setProvider({
       ...provider,
-      getModels: () => [...builtins, ...local],
-      getAllModels: () => [...all, ...local]
+      getModels: () => [...builtins, ...supplemental],
+      getAllModels: () => [...all, ...supplemental]
     });
   }
   return models;

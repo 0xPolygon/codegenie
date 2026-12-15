@@ -89,7 +89,11 @@ export type LlmCallRecord = {
 
 export type ModelCatalogUse = {
   overrides: Record<string, unknown>;
-} & ({ source: "builtin" } | { source: "local"; local: LocalModelEntry; endpoint: string });
+} & (
+  { source: "builtin" } |
+  { source: "local"; local: LocalModelEntry; endpoint: string } |
+  { source: "bundled"; bundled: LocalModelEntry; endpoint: string }
+);
 
 export interface TelemetryRecorder {
   readonly runId: string;

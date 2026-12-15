@@ -57,7 +57,7 @@ jobs:
           # "codegenie review <alias>" reviews with that model instead.
           models: |
             luna:     openrouter/openai/gpt-6-luna:xhigh
-            deepseek: openrouter/deepseek/deepseek-v4.1-flash:max
+            deepseek: openrouter/deepseek/deepseek-v4.1-flash-1214:high
             glm:      openrouter/z-ai/glm-5.3:max
             opus:     anthropic/claude-opus-5:high
 

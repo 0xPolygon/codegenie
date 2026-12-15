@@ -10,7 +10,8 @@
     "dist",
     "bundled-skills",
     "bundled-grammars",
-    "models.md"
+    "models.md",
+    "bundled-models.json"
   ],
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/write-version.mjs && node scripts/copy-grammars.mjs",
@@ -20,6 +21,7 @@
     "test": "pnpm run check:workflows && vitest run",
     "test:watch": "vitest",
     "models-list": "node scripts/write-models-md.mjs",
+    "models-bundle": "pnpm run build && node scripts/write-models-bundle.mjs",
     "dev": "tsx src/cli/main.ts",
     "publish-release": "pnpm login && pnpm publish --access public --no-git-checks"
   },
