@@ -1,29 +1,48 @@
 import { buildDiffAnchorIndex, parseDiff, validateDiffAnchor } from "../git/diff-parser.js";
+import { createGitClient, type InternalGitClient } from "../git/git-client.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import type {
   CodegenieConfig,
   DiffAnchor,
   FinalFinding,
   GitHubClient,
+  GitHubReviewEvent,
+  GitHubReviewReason,
+  OwnPullRequestReview,
+  PullRequestMetadata,
   InlineCommentInput,
   ResolvedReviewInput,
   ReviewResult,
   RunPostingRecord,
-  UnifiedDiff
+  UnifiedDiff,
+  VerdictRefusal
 } from "../types.js";
-import { renderBudgetStopNotice, renderCoverageSummaryLines } from "../util/coverage-summary.js";
+import { coverageDisclosureLines, renderBudgetStopNotice, renderCoverageSummaryLines } from "../util/coverage-summary.js";
 import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import { FINDING_ORDER_NOTE, inlineCode, severityBadge } from "../util/markdown.js";
 import { codegenieVersionInfo, workflowRunUrl } from "../util/version-info.js";
 import { sanitizeGitHubCommentBody } from "./comment-sanitizer.js";
 import { createGitHubClient } from "./github-client.js";
 import { detectDuplicateFindings, formatCodegenieMarker, proseContentFingerprint } from "./duplicate-detector.js";
-import { isProsePath } from "../util/path-roles.js";
+import { isProsePath, isRepositoryTestPath } from "../util/path-roles.js";
+import { healthForResult } from "../util/review-health.js";
+import {
+  formatVerdictMarker, hasVerdictMarker, openIssuesAtHead, openKey, parseVerdictMarker,
+  renderCarriedIssues, submittedReviews, type OpenReviewIssue, type ReviewVerdict
+} from "./review-verdict.js";
 
 type PublishOptions = {
   github?: GitHubClient;
+  git?: Pick<InternalGitClient, "lsTreeEntry">;
   diff?: UnifiedDiff;
   provenance?: ReviewBodyProvenance;
+  skipInlineComments?: boolean;
+  policyExclusions?: ReadonlyArray<{ name: string; reason: string }>;
+  plannerSkipped?: boolean;
+  postRequested?: boolean;
+  verdictOnly?: boolean;
+  verdictIdentityAllowed?: boolean;
+  onPosting?: (posting: RunPostingRecord) => void;
 };
 
 type ReviewBodyProvenance = {
@@ -55,7 +74,7 @@ export async function maybePublishToGitHub(
   telemetry: TelemetryRecorder,
   opts: PublishOptions = {}
 ): Promise<RunPostingRecord | undefined> {
-  if (finalReview.postingPlan === undefined) {
+  if (finalReview.postingPlan === undefined && opts.postRequested !== true) {
     return undefined;
   }
   if (resolved.mode !== "github_pr" || resolved.pr === undefined) {
@@ -63,31 +82,28 @@ export async function maybePublishToGitHub(
   }
 
   const github = opts.github ?? createGitHubClient(resolved.repoRoot);
-  const currentPr = await github.viewPr(resolved.pr.number, { refresh: true });
-  if (currentPr.headSha !== resolved.pr.headSha || currentPr.baseSha !== resolved.pr.baseSha) {
-    throw new CodegenieError(
-      "github_post_failed",
-      `PR #${resolved.pr.number} changed while review was running; re-run codegenie before posting comments`,
-      {
-        context: {
-          resolvedBaseSha: resolved.pr.baseSha,
-          resolvedHeadSha: resolved.pr.headSha,
-          currentBaseSha: currentPr.baseSha,
-          currentHeadSha: currentPr.headSha
-        }
-      }
-    );
+  const pr = resolved.pr;
+  const previous = await previousVerdicts(github, pr.number);
+  const approve = opts.verdictIdentityAllowed !== false && (config.github.reviewMode === "approve" ||
+    (previous.hasMarker && await github.getReviewIdentity().catch(() => undefined) === "bot"));
+  if (!approve) {
+    if (!previous.readable) telemetry.event({ stage: 11, level: "warn", message: "github_review_history_unavailable" });
+    if (opts.skipInlineComments === true || opts.verdictOnly === true || finalReview.postingPlan === undefined) return;
   }
+  const moved = (snapshot: PullRequestMetadata) => snapshot.headSha !== pr.headSha || snapshot.baseSha !== pr.baseSha;
   const diff = opts.diff ?? parseDiff(resolved.rawDiff);
   const index = buildDiffAnchorIndex(diff);
   const deletedAnchors = deletedFileAnchorKeys(diff);
+  const published = [...finalReview.findings, ...finalReview.summaryOnlyFindings];
+  const notes = approve ? published.filter(isNonBlockingNote) : [];
+  const blockingFindings = published.filter((finding) => !notes.includes(finding));
   const byId = new Map(finalReview.findings.map((finding) => [finding.id, finding]));
   const demoted: FinalFinding[] = [];
   const inlineCandidates: Array<{ finding: FinalFinding; anchor: DiffAnchor }> = [];
 
-  for (const planned of finalReview.postingPlan.inline) {
+  for (const planned of finalReview.postingPlan?.inline ?? []) {
     const finding = byId.get(planned.findingId);
-    if (finding === undefined || finding.publication !== "inline") {
+    if (finding === undefined || finding.publication !== "inline" || notes.includes(finding)) {
       continue;
     }
     const anchor = finding.anchor ?? planned.anchor;
@@ -106,90 +122,309 @@ export async function maybePublishToGitHub(
     inlineCandidates.push({ finding, anchor: normalizedAnchor });
   }
 
-  const comments = await github.listOwnComments(resolved.pr.number);
+  let unreadableComments = false;
+  const comments = opts.skipInlineComments === true ? [] :
+    await github.listOwnComments(pr.number).catch((error: unknown) => {
+      if (!approve) throw error;
+      unreadableComments = true;
+      return [];
+    });
   const duplicateDecisions = detectDuplicateFindings(
     inlineCandidates.map(({ finding, anchor }) => ({ ...finding, anchor })), comments
   );
   const duplicateById = new Map(duplicateDecisions.map((decision) => [decision.findingId, decision]));
-  const prepared = inlineCandidates
+  const prepared = opts.skipInlineComments === true || unreadableComments ? [] : inlineCandidates
     .filter(({ finding }) => duplicateById.get(finding.id)?.action === "post")
     .map(({ finding, anchor }) => prepareInlineComment(finding, anchor, telemetry.runId, deletedAnchors.has(anchorKey(anchor))));
   const skippedDuplicates = duplicateDecisions.filter((decision) => decision.action !== "post").length;
+  const anchors = openIssuesAtHead(opts.git ?? createGitClient(resolved.repoRoot), pr.headSha, diff);
+  const open = new Map<string, OpenReviewIssue>();
+  let verdict: ReviewVerdict | undefined;
+  let carried: OpenReviewIssue[] = [];
+  let policyTriggers: string[] = [];
+  if (approve) {
+    for (const finding of blockingFindings) {
+      open.set(finding.fingerprint, await anchors.finding(finding));
+    }
+    const health = healthForResult(finalReview).status;
+    policyTriggers = policyTriggerLines(diff, opts.policyExclusions ?? []);
+    const noHunks = finalReview.coverage.reviewedHunks === 0;
+    let blocked: Exclude<GitHubReviewReason, "refused"> | undefined = previous.unknown || unreadableComments ? "prior-unknown" :
+      policyTriggers.length > 0 ? "policy-changed" : health === "failed" ? "failed" :
+        opts.plannerSkipped === true || health === "incomplete" ? "incomplete" : undefined;
+    const prior = new Map<string, OpenReviewIssue>();
+    for (const { open: issues } of previous.markers) {
+      for (const issue of issues) {
+        if (!open.has(issue.fingerprint) && !prior.has(issue.fingerprint)) prior.set(issue.fingerprint, issue);
+      }
+    }
+    carried = [...prior.values()];
+    if (blocked === undefined && !noHunks) {
+      try {
+        carried = (await Promise.all(carried.map((issue) => anchors.carry(issue)))).filter((issue) => issue !== undefined);
+      } catch {
+        // A read error invalidates settling for the whole verdict.
+        blocked = "prior-unknown";
+      }
+    }
+    for (const issue of carried) open.set(issue.fingerprint, issue);
+    const reason = blocked ?? (open.size > 0 ? "findings" : noHunks ? "no-hunks" : undefined);
+    verdict = reason === undefined ? { event: "APPROVE", commit: pr.headSha, open: [] } :
+      { event: "REQUEST_CHANGES", reason, commit: pr.headSha, open: [...open.values()] };
+  }
+
   const reviewBody = buildPostingBody(finalReview, demoted, config, { includeInlineSummary: prepared.length > 0 });
-  const shouldPostBody = reviewBody.trim().length > 0;
 
   const record: RunPostingRecord = {
-    attempted: false,
-    status: "failed",
-    inlinePosted: 0,
-    demotedToBody: demoted.length,
-    skippedDuplicates,
-    attempts: [],
-    duplicateDecisions
+    attempted: false, status: "failed", inlinePosted: 0, demotedToBody: demoted.length,
+    skippedDuplicates, attempts: [], duplicateDecisions
   };
-
-  if (prepared.length === 0 && !shouldPostBody) {
-    record.status = skippedDuplicates > 0 ? "skipped_all_duplicates" : "skipped_no_findings";
+  async function save(): Promise<RunPostingRecord> {
     await persistPostingRecord(record, telemetry);
+    opts.onPosting?.(record);
     return attachPosting(finalReview, record);
+  }
+
+  if (verdict === undefined && prepared.length === 0 && reviewBody.trim() === "") {
+    record.status = skippedDuplicates > 0 ? "skipped_all_duplicates" : "skipped_no_findings";
+    return save();
+  }
+
+  const provenance = resolveReviewBodyProvenance(opts);
+  const current = await github.viewPr(pr.number, { refresh: true });
+  let active = verdict;
+  let snapshot = current;
+  let pending = prepared;
+  let body = reviewBody;
+  function markMoved(newSnapshot: PullRequestMetadata): void {
+    snapshot = newSnapshot;
+    pending = [];
+    active = { event: "REQUEST_CHANGES", reason: "head-moved", commit: snapshot.headSha, open: [...open.values()] };
+    body = "";
+  }
+  if (moved(snapshot)) {
+    if (verdict === undefined) throw movedError(pr.number);
+    markMoved(snapshot);
+  }
+  const existing = previous.latest === undefined ? undefined : markerForReview(previous.latest);
+  if (active !== undefined && existing !== undefined && existing.event === active.event &&
+      existing.commit === active.commit && existing.reason === active.reason && openKey(existing.open) === openKey(active.open)) {
+    record.status = "unchanged";
+    record.reviewId = previous.latest!.id;
+    record.requestedReviewEvent = active.event;
+    record.reviewEvent = existing.event;
+    if (existing.reason !== undefined) record.reviewReason = existing.reason;
+    record.reviewedSha = existing.commit;
+    return save();
   }
 
   record.attempted = true;
-  const provenance = resolveReviewBodyProvenance(opts);
-  const finalize = (input: string): string => finalizeReviewBody(input, provenance);
-  const body = finalize(reviewBody);
-  try {
-    const result = await postWithRecovery(github, resolved.pr.number, body, prepared, record, finalize);
+  const fingerprintByInput = new Map(prepared.map(({ input, finding }) => [input, finding.fingerprint]));
+  const submit: SubmitReview = async (request) => {
+    const live = await github.viewPr(pr.number, { refresh: true });
+    if (live.headSha !== snapshot.headSha || live.baseSha !== snapshot.baseSha) {
+      if (active?.reason !== "head-moved") throw new ReviewMoved(live);
+      markMoved(live);
+      request = { ...request, body };
+    }
+    let report = request.body;
+    let marker: string | undefined;
+    if (active !== undefined) {
+      const inlineFingerprints = new Set(request.comments.map((comment) => fingerprintByInput.get(comment)));
+      const fingerprinted = new Map(blockingFindings.map((finding) => [finding.fingerprint, finding]));
+      const bodyFindings = [...fingerprinted.values()].filter((finding) => !inlineFingerprints.has(finding.fingerprint));
+      const openFindings = renderFindingSection("Open findings", bodyFindings, carried);
+      const nonBlockingNotes = renderFindingSection("Non-blocking notes", notes);
+      const refused = record.verdictFallback !== undefined;
+      const summary = refused ? REFUSAL_BODY : verdictSummary(active);
+      const approvalQuestions = !refused && active.event === "APPROVE" ? renderApprovalQuestions(finalReview) : undefined;
+      const policy = !refused && active.reason === "policy-changed" ? [
+        "## Policy changes and exclusions", "", ...policyTriggers, "", "A person needs to review and approve this PR."
+      ].join("\n") : "";
+      report = [summary, policy, openFindings, nonBlockingNotes, approvalQuestions ?? report].filter(Boolean).join("\n\n");
+      marker = formatVerdictMarker(refused ? { ...active, event: "COMMENT", reason: "refused" } : active);
+    }
+    return github.createReview(pr.number, { ...request, body: finalizeReviewBody(report, provenance, marker), commitId: snapshot.headSha });
+  };
+  const post = async () => {
+    delete record.verdictFallback;
+    delete record.reviewReason;
+    record.requestedReviewEvent = active?.event ?? "COMMENT";
+    const result = await postWithRecovery(submit, body, pending, record, active?.event ?? "COMMENT");
     record.status = result.summaryOnly ? "summary_only_fallback" : "posted";
     record.inlinePosted = result.inlinePosted;
-    await persistPostingRecord(record, telemetry);
-    telemetry.event({
-      stage: 11,
-      level: "info",
-      message: "github_review_posted",
-      data: { status: record.status, inlinePosted: record.inlinePosted, demotedToBody: record.demotedToBody }
-    });
-    return attachPosting(finalReview, record);
+    record.reviewedSha = snapshot.headSha;
+    if (record.verdictFallback !== undefined) record.reviewReason = "refused";
+    else if (active?.reason !== undefined) record.reviewReason = active.reason;
+  };
+  try {
+    try {
+      await post();
+    } catch (error) {
+      if (!(error instanceof ReviewMoved)) throw error;
+      if (active === undefined) throw movedError(pr.number);
+      markMoved(error.snapshot);
+      await post();
+    }
+    if (record.reviewEvent === "APPROVE") {
+      const after = await github.viewPr(pr.number, { refresh: true });
+      if (moved(after)) {
+        markMoved(after);
+        await post();
+      }
+    }
   } catch (error) {
     record.status = "failed";
     record.error = error instanceof Error ? error.message : String(error);
-    await persistPostingRecord(record, telemetry);
-    telemetry.event({
-      stage: 11,
-      level: "error",
-      message: "github_posting_failed",
-      data: { error: record.error }
-    });
-    if (isCodegenieError(error)) {
-      throw error;
-    }
+    await save();
+    if (isCodegenieError(error)) throw error;
     throw new CodegenieError("github_post_failed", record.error, { cause: error });
+  }
+
+  await save();
+  if (record.verdictFallback !== undefined) {
+    throw new GitHubVerdictRefused(record);
+  }
+  return record;
+}
+
+export class GitHubVerdictRefused extends CodegenieError {
+  constructor(readonly posting: RunPostingRecord) {
+    super("github_post_failed", `GitHub refused the review verdict (${posting.verdictFallback}); posted a comment instead`);
   }
 }
 
+type SubmitReview = (review: { body: string; event: GitHubReviewEvent; comments: InlineCommentInput[] }) => Promise<string>;
+
+class ReviewMoved extends Error {
+  constructor(readonly snapshot: PullRequestMetadata) { super("pull request moved before review submission"); }
+}
+
+function movedError(number: number): CodegenieError {
+  return new CodegenieError("github_post_failed", `PR #${number} changed while review was running; re-run codegenie before posting comments`);
+}
+
+function policyTriggerLines(diff: UnifiedDiff, exclusions: NonNullable<PublishOptions["policyExclusions"]>): string[] {
+  const paths = new Set(diff.files.flatMap(({ path, oldPath }) => [path, oldPath].filter((name): name is string =>
+    name !== undefined && (name === "codegenie.toml" || name === ".codegenie" || name.startsWith(".codegenie/") ||
+      name === ".github/workflows" || name.startsWith(".github/workflows/")))));
+  const reasons = [...paths].sort().map((name) => `- ${inlineCode(name)} · protected path changed`);
+  for (const { name, reason } of exclusions) {
+    reasons.push(`- ${inlineCode(name)} · ${reason}`);
+  }
+  return reasons;
+}
+
+function isNonBlockingNote(finding: FinalFinding): boolean {
+  return finding.category === "testing" &&
+    (finding.mergedCategories ?? []).every((category) => category === "testing") &&
+    finding.anchor !== undefined && isRepositoryTestPath(finding.anchor.path);
+}
+
+function renderFindingSection(heading: string, findings: FinalFinding[], carried: OpenReviewIssue[] = []): string {
+  if (findings.length === 0 && carried.length === 0) return "";
+  const lines = findings.map(({ path, anchor, title }) => {
+    const location = anchor === undefined ? path : `${anchor.path}:${anchor.line}`;
+    return `- ${inlineCode(location)} · ${title.replace(/\s+/gu, " ").trim()}`;
+  });
+  return [`## ${heading}`, "", ...lines, ...renderCarriedIssues(carried)].join("\n");
+}
+
+function renderApprovalQuestions(result: ReviewResult): string | undefined {
+  const questions = result.needsHumanAttention.map(({ question }) => `- ${question}`);
+  const omitted = result.needsHumanAttentionOmittedCount ?? 0;
+  if (questions.length === 0 && omitted === 0) return;
+  if (omitted > 0) questions.push(`- ${omitted} additional question(s) omitted.`);
+  const disclosure = coverageDisclosureLines(result.coverage);
+  return [
+    "## Questions for a human", "", ...questions,
+    "", ...renderCoverageSummaryLines(result.coverage).slice(0, 2),
+    ...(disclosure.length === 0 ? [] : ["", "**Coverage disclosure:**", ...disclosure])
+  ].join("\n");
+}
+
+function verdictSummary(verdict: ReviewVerdict): string {
+  return verdict.event === "APPROVE"
+    ? "Approved: codegenie reported no blocking findings. This review does not guarantee correctness."
+    : `Changes requested · ${verdict.reason}.`;
+}
+
+function markerForReview(review: OwnPullRequestReview): ReturnType<typeof parseVerdictMarker> {
+  const marker = parseVerdictMarker(review.body ?? "");
+  return marker?.commit === review.commitId &&
+    ((marker?.event === "APPROVE" && review.state === "APPROVED") ||
+     (marker?.event === "REQUEST_CHANGES" && review.state === "CHANGES_REQUESTED") ||
+     (marker?.event === "COMMENT" && review.state === "COMMENTED")) ? marker : undefined;
+}
+
+async function previousVerdicts(github: GitHubClient, number: number): Promise<{
+  latest?: OwnPullRequestReview; readable: boolean; hasMarker: boolean; unknown: boolean;
+  markers: NonNullable<ReturnType<typeof parseVerdictMarker>>[];
+}> {
+  let history;
+  try { history = await github.listOwnReviews(number); }
+  catch { return { readable: false, hasMarker: false, unknown: true, markers: [] }; }
+  const reviews = submittedReviews(history);
+  const latest = reviews[0];
+  const markers: NonNullable<ReturnType<typeof parseVerdictMarker>>[] = [];
+  const hasMarker = reviews.some((review) => hasVerdictMarker(review.body ?? ""));
+  let unknown = history.some((review) => review.state !== "PENDING" && review.submittedAt === undefined);
+  for (const review of reviews) {
+    if (review.state === "DISMISSED") break;
+    const marker = markerForReview(review);
+    if (marker === undefined) {
+      if (review.state === "CHANGES_REQUESTED" || hasVerdictMarker(review.body ?? "")) unknown = true;
+      if (review.state === "APPROVED" && !unknown) break;
+      continue;
+    }
+    markers.push(marker);
+    // A prior-unknown verdict contains the issues it could see. Read back to
+    // a complete snapshot so a transient read failure can be retried safely.
+    if (marker.reason !== "prior-unknown" && marker.reason !== "refused" && marker.reason !== "head-moved") break;
+  }
+  return { ...(latest !== undefined ? { latest } : {}), readable: true, hasMarker, unknown, markers };
+}
+
+const REFUSAL_BODY = "GitHub refused the automated verdict. Check the posting identity and repository permissions.";
+
 async function postWithRecovery(
-  github: GitHubClient,
-  prNumber: number,
+  submit: SubmitReview,
   body: string,
   initialComments: PreparedInlineComment[],
   record: RunPostingRecord,
-  finalize: (input: string) => string
+  event: GitHubReviewEvent
 ): Promise<{ inlinePosted: number; summaryOnly: boolean }> {
   let comments = [...initialComments];
   let currentBody = body;
   let summaryOnly = false;
+  let currentEvent = event;
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const attemptingSummaryOnly = summaryOnly && comments.length === 0;
     try {
-      await github.createReview(prNumber, {
+      record.reviewId = await submit({
         body: currentBody,
-        event: "COMMENT",
+        event: currentEvent,
         comments: comments.map((comment) => comment.input)
       });
+      record.reviewEvent = currentEvent;
       record.attempts.push({ commentCount: comments.length, outcome: attemptingSummaryOnly ? "fallback_summary_only" : "ok" });
       return { inlinePosted: comments.length, summaryOnly };
     } catch (error) {
+      if (error instanceof ReviewMoved) throw error;
+      const refusal = currentEvent !== "COMMENT" ? verdictRefusal(error) : undefined;
+      if (refusal !== undefined) {
+        currentEvent = "COMMENT";
+        record.verdictFallback = refusal;
+        currentBody = "";
+        record.attempts.push({ httpStatus: 422, commentCount: comments.length, outcome: "rejected" });
+        if (attempt === 3 && comments.length > 0) {
+          currentBody = demoteCommentsIntoBody(currentBody, comments, record);
+          comments = [];
+          summaryOnly = true;
+        }
+        continue;
+      }
       if (attemptingSummaryOnly) {
         recordFailedPostingAttempt(record, 0, error);
         throw error;
@@ -204,16 +439,16 @@ async function postWithRecovery(
       if (rejectedIndexes.length > 0) {
         const rejected = new Set(rejectedIndexes);
         const demoted = comments.filter((_comment, index) => rejected.has(index));
-        currentBody = demoteCommentsIntoBody(currentBody, demoted, record, finalize);
+        currentBody = demoteCommentsIntoBody(currentBody, demoted, record);
         comments = comments.filter((_comment, index) => !rejected.has(index));
       } else {
         const localSuspects = nextLocal422SuspectClass(comments);
         if (localSuspects.length > 0) {
           const demoted = new Set(localSuspects);
-          currentBody = demoteCommentsIntoBody(currentBody, localSuspects, record, finalize);
+          currentBody = demoteCommentsIntoBody(currentBody, localSuspects, record);
           comments = comments.filter((comment) => !demoted.has(comment));
         } else {
-          currentBody = demoteCommentsIntoBody(currentBody, comments, record, finalize);
+          currentBody = demoteCommentsIntoBody(currentBody, comments, record);
           comments = [];
           summaryOnly = true;
         }
@@ -222,26 +457,39 @@ async function postWithRecovery(
         summaryOnly = true;
       }
       if (comments.length === before && !summaryOnly) {
-        currentBody = demoteCommentsIntoBody(currentBody, comments, record, finalize);
+        currentBody = demoteCommentsIntoBody(currentBody, comments, record);
         comments = [];
         summaryOnly = true;
       }
       if (attempt === 3) {
-        currentBody = demoteCommentsIntoBody(currentBody, comments, record, finalize);
+        currentBody = demoteCommentsIntoBody(currentBody, comments, record);
         comments = [];
         summaryOnly = true;
       }
     }
   }
 
-  try {
-    await github.createReview(prNumber, { body: currentBody, event: "COMMENT", comments: [] });
-    record.attempts.push({ commentCount: 0, outcome: "fallback_summary_only" });
-  } catch (error) {
-    recordFailedPostingAttempt(record, 0, error);
-    throw error;
+  for (;;) {
+    try {
+      record.reviewId = await submit({ body: currentBody, event: currentEvent, comments: [] });
+      record.reviewEvent = currentEvent;
+      record.attempts.push({ commentCount: 0, outcome: "fallback_summary_only" });
+      return { inlinePosted: 0, summaryOnly: true };
+    } catch (error) {
+      // The loop can exhaust on comment 422s before GitHub reports that it refuses the verdict.
+      if (error instanceof ReviewMoved) throw error;
+      const refusal = currentEvent !== "COMMENT" ? verdictRefusal(error) : undefined;
+      if (refusal !== undefined) {
+        currentEvent = "COMMENT";
+        record.verdictFallback = refusal;
+        currentBody = "";
+        record.attempts.push({ httpStatus: 422, commentCount: 0, outcome: "rejected" });
+        continue;
+      }
+      recordFailedPostingAttempt(record, 0, error);
+      throw error;
+    }
   }
-  return { inlinePosted: 0, summaryOnly: true };
 }
 
 function recordFailedPostingAttempt(record: RunPostingRecord, commentCount: number, error: unknown): void {
@@ -291,16 +539,13 @@ function prepareInlineComment(
 function demoteCommentsIntoBody(
   body: string,
   comments: PreparedInlineComment[],
-  record: RunPostingRecord,
-  finalize: (input: string) => string
+  record: RunPostingRecord
 ): string {
   if (comments.length === 0) {
     return body;
   }
   record.demotedToBody += comments.length;
-  // Strip the footer before appending so demoted findings never land after
-  // it; finalize re-appends the footer as the last line.
-  return finalize(appendDemotedFindings(stripReviewBodyFooter(body), comments.map((comment) => comment.finding)));
+  return appendDemotedFindings(body, comments.map((comment) => comment.finding));
 }
 
 function buildPostingBody(
@@ -328,14 +573,15 @@ function buildPostingBody(
 // LAST body transform (after demotions and capping) so the footer is always
 // the final line: it strips any footer a prior pass appended, and the cap
 // reserves room for it so truncation cannot drop it.
-function finalizeReviewBody(body: string, provenance: ReviewBodyProvenance): string {
+function finalizeReviewBody(body: string, provenance: ReviewBodyProvenance, marker?: string): string {
   const stripped = stripReviewBodyFooter(body);
   if (stripped.trim().length === 0) {
     return stripped.trim();
   }
   const footer = reviewBodyFooter(provenance);
-  const capped = capBody(sanitizeGitHubCommentBody(stripped), REVIEW_BODY_CAP - footer.length - 2);
-  return `${capped.trimEnd()}\n\n${footer}`;
+  const markerBlock = marker === undefined ? "" : `\n\n${marker}`;
+  const capped = capBody(sanitizeGitHubCommentBody(stripped), REVIEW_BODY_CAP - footer.length - markerBlock.length - 2);
+  return `${capped.trimEnd()}${markerBlock}\n\n${footer}`;
 }
 
 function reviewBodyFooter(provenance: ReviewBodyProvenance): string {
@@ -417,6 +663,24 @@ function capBody(body: string, maxChars: number): string {
 
 function isGithub422(error: unknown): boolean {
   return githubHttpStatus(error) === 422;
+}
+
+/** GitHub's 422 when it refuses the verdict itself, as opposed to rejecting an inline comment. */
+function verdictRefusal(error: unknown): VerdictRefusal | undefined {
+  if (!isGithub422(error) || !(error instanceof CodegenieError)) {
+    return undefined;
+  }
+  const raw = [error.message, error.context?.stderr, error.context?.stdout, JSON.stringify(error.context?.responseBody ?? "")]
+    .map((value) => typeof value === "string" ? value : "")
+    .join("\n");
+  if (/own pull request/iu.test(raw)) {
+    return "own_pr";
+  }
+  // "Allow GitHub Actions to create and approve pull requests" is off for the repository or organization.
+  if (/not permitted to (?:create or )?approve pull requests/iu.test(raw)) {
+    return "actions_not_permitted";
+  }
+  return undefined;
 }
 
 function githubHttpStatus(error: unknown): number | undefined {

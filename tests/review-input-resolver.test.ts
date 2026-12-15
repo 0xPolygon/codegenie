@@ -519,8 +519,10 @@ function fakeGithub(prs: PullRequestMetadata[]): GitHubClient {
       }
       return pr;
     },
-    createReview: async () => undefined,
-    listOwnComments: async () => []
+    createReview: async () => "1",
+    listOwnComments: async () => [],
+    listOwnReviews: async () => [],
+    getReviewIdentity: async () => "bot"
   };
 }
 

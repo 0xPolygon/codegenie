@@ -61,6 +61,7 @@ export type CodegenieConfig = {
   };
   github: {
     summaryWhenNoFindings: boolean;
+    reviewMode: GitHubReviewMode;
   };
   git: {
     baseBranch?: string;
@@ -125,6 +126,7 @@ export type LocalReviewTarget = { mode: "staged"; baseRef?: string } | { mode: "
 export type ReviewCommandOptions = {
   format: OutputFormat;
   postGithubComments: boolean;
+  skipGithubInlineComments?: boolean;
   cacheOverride?: boolean;
   progress: boolean;
 };
@@ -138,7 +140,15 @@ export type ParsedReviewCommand = {
   codegenieHome: string;
   warnings: ConfigWarning[];
   configSources: Record<string, ConfigSource>;
+  repoRemovedEnabledLenses?: string[];
 };
+
+export type GitHubReviewMode = "comment" | "approve";
+export type GitHubReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
+export type GitHubReviewReason = "findings" | "incomplete" | "failed" | "no-hunks" |
+  "prior-unknown" | "policy-changed" | "head-moved" | "refused";
+/** `own_pr`: the posting identity authored the PR. `actions_not_permitted`: the repo or org does not let GitHub Actions approve PRs. */
+export type VerdictRefusal = "own_pr" | "actions_not_permitted";
 
 export type ReviewMode = "github_pr" | "branch" | "head" | "commit_range" | LocalReviewTarget["mode"];
 
@@ -181,15 +191,26 @@ export type ExistingReviewThread = {
   /** Stable identity of the complete published prose, before the inline size cap. */
   contentFingerprint?: string;
   body?: string;
+
+};
+
+export type OwnPullRequestReview = {
+  id: string;
+  state: string;
+  commitId?: string;
+  body?: string;
+  submittedAt?: string;
 };
 
 export interface GitHubClient {
   viewPr(number: number, opts?: { refresh?: boolean }): Promise<PullRequestMetadata>;
+  getReviewIdentity(): Promise<"bot" | "user">;
   createReview(
     number: number,
-    review: { body: string; event: "COMMENT"; comments: InlineCommentInput[] }
-  ): Promise<void>;
+    review: { body: string; event: GitHubReviewEvent; commitId: string; comments: InlineCommentInput[] }
+  ): Promise<string>;
   listOwnComments(number: number): Promise<ExistingReviewThread[]>;
+  listOwnReviews(number: number): Promise<OwnPullRequestReview[]>;
 }
 
 export type CommitInfo = {
@@ -1654,11 +1675,18 @@ export type FindingDuplicateDecision = {
 
 export type RunPostingRecord = {
   attempted: boolean;
-  status: "posted" | "skipped_no_findings" | "skipped_all_duplicates" | "summary_only_fallback" | "failed";
+  status: "posted" | "skipped_no_findings" | "skipped_all_duplicates" | "summary_only_fallback" | "unchanged" | "failed";
   inlinePosted: number;
   demotedToBody: number;
   skippedDuplicates: number;
   attempts: Array<{ httpStatus?: number; commentCount: number; outcome: "ok" | "rejected" | "error" | "fallback_summary_only" }>;
+  reviewEvent?: GitHubReviewEvent;
+  reviewReason?: GitHubReviewReason;
+  requestedReviewEvent?: GitHubReviewEvent;
+  reviewedSha?: string;
+  reviewId?: string;
+  /** Why GitHub refused the verdict and the review was posted as COMMENT instead. */
+  verdictFallback?: VerdictRefusal;
   error?: string;
   duplicateDecisions?: FindingDuplicateDecision[];
 };

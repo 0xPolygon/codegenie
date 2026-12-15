@@ -27,6 +27,12 @@ export function renderPostingSummaryForStdout(
       "codegenie GitHub posting summary",
       ...(notice ? [notice] : []),
       `Status: ${result.posting.status}`,
+      ...(result.posting.reviewEvent === undefined ? [] : [
+        `Review event: ${result.posting.reviewEvent}${result.posting.reviewReason === undefined ? "" : ` (${result.posting.reviewReason})`}`,
+        `Review ID: ${result.posting.reviewId}`,
+        `Reviewed SHA: ${result.posting.reviewedSha}`
+      ]),
+      ...(result.posting.verdictFallback === undefined ? [] : [`Requested event: ${result.posting.requestedReviewEvent}`]),
       `Inline comments posted: ${result.posting.inlinePosted}`,
       `Demoted to review body: ${result.posting.demotedToBody}`,
       `Skipped duplicates: ${result.posting.skippedDuplicates}`,

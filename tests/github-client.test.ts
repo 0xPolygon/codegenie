@@ -97,7 +97,57 @@ describe("GitHub client", () => {
     ]);
   });
 
-  it("posts one COMMENT review with the cached PR head SHA", async () => {
+  it("lists only viewer-authored reviews across pages and stops after a short page", async () => {
+    const reviewCalls: string[] = [];
+    const gh: RunGh = async (_repoRoot, args) => {
+      if (args[0] === "--version" || args.join(" ") === "auth status") {
+        return "";
+      }
+      if (args.join(" ") === "repo view --json owner,name") {
+        return JSON.stringify({ owner: { login: "0xPolygon" }, name: "codegenie" });
+      }
+      if (args.join(" ") === "api user --jq .login") {
+        return "codebot\n";
+      }
+      if (args[0] === "api" && String(args[1]).startsWith("repos/0xPolygon/codegenie/pulls/5/reviews?")) {
+        reviewCalls.push(String(args[1]));
+        if (String(args[1]).endsWith("page=1")) {
+          return JSON.stringify(Array.from({ length: 100 }, (_, index) => index === 0
+            ? { id: 11, state: "CHANGES_REQUESTED", commit_id: "c".repeat(40), body: "first", submitted_at: "2026-01-01T00:00:00Z", user: { login: "CodeBot" } }
+            : { id: 1000 + index, state: "COMMENTED", user: { login: "other" } }));
+        }
+        return JSON.stringify([
+          { id: 12, state: "APPROVED", commit_id: "d".repeat(40), body: "", submitted_at: "2026-01-02T00:00:00Z", user: { login: "codebot" } }
+        ]);
+      }
+      throw new Error(`unexpected gh args: ${args.join(" ")}`);
+    };
+    const client = createGitHubClient("/repo", { runGh: gh });
+
+    await expect(client.listOwnReviews(5)).resolves.toEqual([
+      { id: "11", state: "CHANGES_REQUESTED", commitId: "c".repeat(40), body: "first", submittedAt: "2026-01-01T00:00:00Z" },
+      { id: "12", state: "APPROVED", commitId: "d".repeat(40), body: "", submittedAt: "2026-01-02T00:00:00Z" }
+    ]);
+    expect(reviewCalls).toEqual([
+      "repos/0xPolygon/codegenie/pulls/5/reviews?per_page=100&page=1",
+      "repos/0xPolygon/codegenie/pulls/5/reviews?per_page=100&page=2"
+    ]);
+  });
+
+  it.each(["User", "Bot", "Installation"])("identifies %s from the authenticated API, not the login suffix", async (type) => {
+    const client = createGitHubClient("/repo", { runGh: async (_repo, args) => {
+      if (args.join(" ") === "api user") {
+        if (type === "Installation") throw new Error("/user unavailable");
+        return JSON.stringify({ login: "example[bot]", type });
+      }
+      if (args.join(" ") === "api installation/repositories?per_page=1" && type === "Installation") return "{}";
+      if (args[0] === "--version" || args[0] === "auth") return "";
+      throw new Error("unexpected request");
+    } });
+    await expect(client.getReviewIdentity()).resolves.toBe(type === "User" ? "user" : "bot");
+  });
+
+  it("posts one COMMENT review with the explicitly pinned commit and returns the receipt ID", async () => {
     let payload: unknown;
     const gh: RunGh = async (_repoRoot, args, opts = {}) => {
       if (args[0] === "--version" || args.join(" ") === "auth status") {
@@ -120,23 +170,24 @@ describe("GitHub client", () => {
       }
       if (args[0] === "api" && args[1] === "repos/0xPolygon/codegenie/pulls/9/reviews") {
         payload = JSON.parse(String(opts.input));
-        return "{}";
+        return JSON.stringify({ id: 19, state: "COMMENTED", commit_id: "e".repeat(40) });
       }
       throw new Error(`unexpected gh args: ${args.join(" ")}`);
     };
     const client = createGitHubClient("/repo", { runGh: gh });
 
     await client.viewPr(9);
-    await client.createReview(9, {
+    await expect(client.createReview(9, {
       body: "review body",
       event: "COMMENT",
+      commitId: "e".repeat(40),
       comments: [{ path: "src/app.ts", line: 2, side: "RIGHT", body: "inline" }]
-    });
+    })).resolves.toBe("19");
 
     expect(payload).toEqual({
       body: "review body",
       event: "COMMENT",
-      commit_id: "h".repeat(40),
+      commit_id: "e".repeat(40),
       comments: [{ path: "src/app.ts", line: 2, side: "RIGHT", body: "inline" }]
     });
   });
@@ -176,6 +227,7 @@ describe("GitHub client", () => {
       client.createReview(9, {
         body: "review body",
         event: "COMMENT",
+        commitId: "e".repeat(40),
         comments: [{ path: "src/app.ts", line: 2, side: "RIGHT", body: "inline" }]
       })
     ).rejects.toMatchObject({

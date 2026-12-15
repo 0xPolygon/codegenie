@@ -736,7 +736,7 @@ interface GitClient {
 
 interface GitHubClient {
   viewPr(number: number): Promise<PullRequestMetadata>
-  createReview(number: number, review: { body: string; event: "COMMENT"; comments: InlineCommentInput[] }): Promise<void>
+  createReview(number: number, review: { body: string; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"; comments: InlineCommentInput[] }): Promise<void>
   listOwnComments(number: number): Promise<ExistingReviewThread[]>
 }
 
@@ -824,6 +824,7 @@ type CodegenieConfig = {
   }
   github: {
     summaryWhenNoFindings: boolean
+    reviewMode: "comment" | "approve"
   }
   git: {
     baseBranch?: string
@@ -1513,7 +1514,7 @@ Responsibilities:
 GitHub publishing approach:
 
 - Use `gh api` for REST calls.
-- Create one pull request review with event type `COMMENT` containing a summary body and inline comments. codegenie never approves or requests changes in v1.
+- Submit a GitHub review with a summary and optional inline comments. The flag or Action input overrides repository TOML. Approve mode requires a bot identity and persists for the same identity after its first verdict on a PR. Commit-pinned verdicts and recorded file blobs preserve open findings. A rerun reuses the receipt when the event, commit, reason and open set match. Unresolved questions appear as advisory notes on an approval. Unreviewed or policy-blocked changes request changes. A snapshot move after approval produces a replacement change request. The publisher preserves and reports the actual GitHub receipt, including a classified refusal's neutral fallback.
 - Inline comments use GitHub review comment fields such as `path`, `line`, `side`, `start_line`, `start_side`, and `commit_id` where applicable.
 - Do not use deprecated diff positions as comment anchors.
 - Use the PR head SHA as `commit_id`.

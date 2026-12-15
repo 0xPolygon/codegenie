@@ -86,11 +86,12 @@ function scriptedGitHub() {
     if (args[0] === "pr") return JSON.stringify({ number: 1, baseRefOid: "b".repeat(40), headRefOid: headSha });
     if (args[1] === "user") return "codegenie-bot";
     if (args[1]?.includes("/comments?")) return JSON.stringify(comments);
+    if (args[1]?.includes("/reviews?")) return "[]";
     if (args[1]?.endsWith("/reviews")) {
-      const payload = JSON.parse(String(opts?.input)) as { comments: InlineCommentInput[] };
+      const payload = JSON.parse(String(opts?.input)) as { commit_id: string; comments: InlineCommentInput[] };
       for (const input of payload.comments) comments.push({ id: comments.length + 1, path: input.path, side: input.side,
         line: input.line, original_line: input.line, body: input.body, user: { login: "codegenie-bot" } });
-      return "{}";
+      return JSON.stringify({ id: 1, state: "COMMENTED", commit_id: payload.commit_id });
     }
     throw new Error(`Unexpected GitHub transport request: ${args.join(" ")}`);
   };

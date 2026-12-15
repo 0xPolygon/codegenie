@@ -200,7 +200,7 @@ interface GitHubClient {
   // violating it is an internal invalid_args error. HTTP 422 is surfaced as a recoverable
   // github_post_failed error carrying { httpStatus, responseBody } context (sanitized) so the
   // publisher can run 422 recovery. Other failures: github_post_failed.
-  createReview(number: number, review: { body: string; event: "COMMENT"; comments: InlineCommentInput[] }): Promise<void>
+  createReview(number: number, review: { body: string; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"; comments: InlineCommentInput[] }): Promise<void>
 
   // GET /repos/<owner>/<repo>/pulls/<n>/comments with manual per_page=100 pagination.
   // Filters to comments authored by the authenticated `gh` login (viewerLogin, cached per run,
@@ -634,8 +634,10 @@ Skipped findings are not demoted to the body (skip means "already said"); each d
 ```
 
    The marker is appended after sanitization so HTML-comment stripping cannot remove it, and the stdout renderer hides markers from normal Markdown output where possible (`src/output/`, one-line reference).
-7. `createReview(n, { body, event: "COMMENT", comments })` — exactly one review per run; codegenie never approves or requests changes in v1. `commit_id` is the PR head SHA.
-8. Write the `RunPostingRecord` through telemetry (`github-posting.json`) and return it. The publisher writes nothing to stdout itself: `renderOutputs` runs after `maybePublishToGitHub` and renders the concise posting summary — Markdown counts/status, or the record itself as the pinned `--format json` run-summary schema — from the returned record.
+7. Establish verdict mode from the configured value or a verified own-history marker under a bot identity. A v2 marker records event, reason, commit and open entries keyed by fingerprint, path and recording-time blob ID. A malformed marker, unreadable verdict history, or markerless standing change request blocks approval. The latest human dismissal cuts off previous carried issues. A complete, nonzero-hunk review clears a carried issue when the blob changes and the fingerprint is not raised again. Preserve the recording-time blob through blocked or incomplete reviews. When the path disappears, inspect changed paths for a matching blob to follow a pure rename.
+8. Submit `createReview(n, { body, event, commitId, comments })` after refreshing the PR snapshot and validate the returned review ID, state and commit. Matching event, commit, reason and open set reuse the last review's ID. Approval can carry advisory questions. Recheck after approval and submit a head-moved change request if the snapshot advanced. A classified GitHub refusal posts a neutral comment and fails the command.
+9. Persist the actual event, reason, commit from the GitHub receipt, GitHub review ID and any refused event in `github-posting.json`. The CLI can render the receipt and the Action emits these values as outputs. Repo-controlled policy paths or exclusions block approval. Planner-skipped work is incomplete.
+
 
 #### Comment Sanitization
 

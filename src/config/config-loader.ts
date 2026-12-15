@@ -18,6 +18,7 @@ import type {
   CodegeniePaths,
   ConfigSource,
   ConfigWarning,
+  GitHubReviewMode,
   ReasoningLevel
 } from "../types.js";
 import { CodegenieError } from "../util/errors.js";
@@ -35,6 +36,7 @@ export type CliConfigOverrides = {
   model?: string;
   reasoning?: ReasoningLevel | "auto";
   cacheEnabled?: boolean;
+  reviewMode?: GitHubReviewMode;
 };
 
 export type LoadConfigOptions = {
@@ -51,6 +53,7 @@ export type LoadedConfig = {
   paths: CodegeniePaths;
   warnings: ConfigWarning[];
   sources: Record<string, ConfigSource>;
+  repoRemovedEnabledLenses: string[];
 };
 
 const DEFAULT_SOURCE_PATHS = [
@@ -72,6 +75,7 @@ const DEFAULT_SOURCE_PATHS = [
   "review.budgetBoost",
   "review.maxBudgetTokens",
   "github.summaryWhenNoFindings",
+  "github.reviewMode",
   "classification.pathRules",
   "llm.maxConcurrentCalls",
   "llm.forceSubmitToolChoice",
@@ -98,6 +102,10 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
 
   const userConfig = readConfigIfPresent(paths.configTomlPath, "user-config");
   if (userConfig) {
+    if (userConfig.github?.reviewMode !== undefined) {
+      warnings.push({ source: "user-config", key: "github.reviewMode",
+        message: "user config cannot set github.reviewMode; use the repository config or an explicit review mode" });
+    }
     applyRawConfig(config, userConfig, "user-config", sources);
   }
 
@@ -115,11 +123,16 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
     sources["llm.reasoning"] = "provider-settings";
   }
 
+  let repoRemovedEnabledLenses: string[] = [];
   if (opts.loadRepoConfig !== false) {
     const repoConfigPath = path.join(repoRoot, "codegenie.toml");
     const repoConfig = readConfigIfPresent(repoConfigPath, "repo-config");
     if (repoConfig) {
       const safeRepoConfig = filterRepoConfig(repoConfig, warnings);
+      if (safeRepoConfig.lenses?.enabled !== undefined) {
+        const enabled = new Set(safeRepoConfig.lenses.enabled);
+        repoRemovedEnabledLenses = config.lenses.enabled.filter((id) => !enabled.has(id));
+      }
       applyRawConfig(config, safeRepoConfig, "repo-config", sources);
     }
   }
@@ -151,7 +164,8 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
     config: validated.data as CodegenieConfig,
     paths,
     warnings,
-    sources
+    sources,
+    repoRemovedEnabledLenses
   };
 }
 
@@ -326,6 +340,10 @@ function applyRawConfig(
     config.github.summaryWhenNoFindings = raw.github.summaryWhenNoFindings;
     sources["github.summaryWhenNoFindings"] = source;
   }
+  if (source === "repo-config" && raw.github?.reviewMode !== undefined) {
+    config.github.reviewMode = raw.github.reviewMode;
+    sources["github.reviewMode"] = source;
+  }
 
   if (raw.git?.baseBranch !== undefined) {
     config.git.baseBranch = raw.git.baseBranch;
@@ -449,7 +467,16 @@ function filterRepoConfig(raw: RawCodegenieConfig, warnings: ConfigWarning[]): R
     safe.classification = { pathRules: raw.classification.pathRules };
   }
 
-  warnTopLevelRepoSection(warnings, raw.github, "github");
+  if (raw.github) {
+    if (raw.github.reviewMode !== undefined) {
+      safe.github = { reviewMode: raw.github.reviewMode };
+    }
+    for (const key of Object.keys(raw.github)) {
+      if (key !== "reviewMode") {
+        warnIgnoredRepoKey(warnings, `github.${key}`);
+      }
+    }
+  }
   warnTopLevelRepoSection(warnings, raw.llm, "llm");
   warnTopLevelRepoSection(warnings, raw.cache, "cache");
   if (raw.telemetry) {
@@ -584,6 +611,10 @@ function applyCliOverrides(
   if (cli.cacheEnabled !== undefined) {
     config.cache.enabled = cli.cacheEnabled;
     sources["cache.enabled"] = "cli";
+  }
+  if (cli.reviewMode !== undefined) {
+    config.github.reviewMode = cli.reviewMode;
+    sources["github.reviewMode"] = "cli";
   }
 }
 

@@ -1,7 +1,9 @@
 import type {
   ExistingReviewThread,
   GitHubClient,
+  GitHubReviewEvent,
   InlineCommentInput,
+  OwnPullRequestReview,
   PullRequestMetadata
 } from "../types.js";
 import { CodegenieError, isCodegenieError, type CodegenieErrorCode } from "../util/errors.js";
@@ -42,6 +44,15 @@ type GhReviewComment = {
   line?: number | null;
   original_line?: number | null;
   body?: string;
+  user?: { login?: string };
+};
+
+type GhPullReview = {
+  id?: number | string;
+  state?: string;
+  body?: string;
+  commit_id?: string | null;
+  submitted_at?: string | null;
   user?: { login?: string };
 };
 
@@ -160,23 +171,42 @@ export function createGitHubClient(repoRoot: string, opts: CreateGitHubClientOpt
   return {
     viewPr,
 
+    async getReviewIdentity(): Promise<"bot" | "user"> {
+      await preflight();
+      const stdout = await gh(repoRoot, ["api", "user"], { errorCode: "gh_auth_failed" }).catch(() => undefined);
+      if (stdout !== undefined) {
+        const identity = parseJson<{ type?: string }>(stdout, "invalid GitHub identity response", "gh_auth_failed");
+        if (identity.type === "Bot") return "bot";
+        if (identity.type === "User") return "user";
+        throw new CodegenieError("gh_auth_failed", "GitHub did not identify the review account as a user or bot");
+      }
+      // This endpoint only authenticates GitHub App installation tokens.
+      await gh(repoRoot, ["api", "installation/repositories?per_page=1"], { errorCode: "gh_auth_failed" });
+      return "bot";
+    },
+
     async createReview(
       number: number,
-      review: { body: string; event: "COMMENT"; comments: InlineCommentInput[] }
-    ): Promise<void> {
-      const pr = prCache.get(number) ?? await viewPr(number);
+      review: { body: string; event: GitHubReviewEvent; commitId: string; comments: InlineCommentInput[] }
+    ): Promise<string> {
       const loadedRepo = await loadRepo();
       const payload = {
         body: review.body,
         event: review.event,
-        commit_id: pr.headSha,
+        commit_id: review.commitId,
         comments: review.comments
       };
       try {
-        await gh(repoRoot, ["api", `repos/${loadedRepo.owner}/${loadedRepo.repo}/pulls/${number}/reviews`, "--method", "POST", "--input", "-"], {
+        const stdout = await gh(repoRoot, ["api", `repos/${loadedRepo.owner}/${loadedRepo.repo}/pulls/${number}/reviews`, "--method", "POST", "--input", "-"], {
           input: JSON.stringify(payload),
           errorCode: "github_post_failed"
         });
+        const response = parseJson<GhPullReview>(stdout, "invalid GitHub review receipt", "github_post_failed");
+        const state = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[review.event];
+        if (response.id === undefined || !/^\d+$/u.test(String(response.id)) || response.state !== state || response.commit_id !== review.commitId) {
+          throw new CodegenieError("github_post_failed", "GitHub review receipt did not match the submitted verdict");
+        }
+        return String(response.id);
       } catch (error) {
         throw normalizeCreateReviewError(error);
       }
@@ -227,7 +257,46 @@ export function createGitHubClient(repoRoot: string, opts: CreateGitHubClientOpt
         }
       }
       return own;
-    }
+    },
+
+    async listOwnReviews(number: number): Promise<OwnPullRequestReview[]> {
+      const [loadedRepo, viewer] = await Promise.all([loadRepo(), loadViewerLogin()]);
+      const own: OwnPullRequestReview[] = [];
+      for (let page = 1; ; page += 1) {
+        const stdout = await gh(
+          repoRoot,
+          ["api", `repos/${loadedRepo.owner}/${loadedRepo.repo}/pulls/${number}/reviews?per_page=100&page=${page}`],
+          { errorCode: "gh_auth_failed" }
+        );
+        const reviews = parseJson<GhPullReview[]>(stdout, "failed to parse gh pull request reviews", "gh_auth_failed");
+        for (const review of reviews) {
+          const author = review.user?.login ?? "";
+          if (author.toLowerCase() !== viewer.toLowerCase() || review.id === undefined) {
+            continue;
+          }
+          const item: OwnPullRequestReview = {
+            id: String(review.id),
+            state: review.state ?? ""
+          };
+          if (review.commit_id) {
+            item.commitId = review.commit_id;
+          }
+          if (review.body !== undefined) {
+            item.body = review.body;
+          }
+          if (review.submitted_at) {
+            item.submittedAt = review.submitted_at;
+          }
+          own.push(item);
+        }
+        if (reviews.length < 100) {
+          break;
+        }
+      }
+      return own;
+    },
+
+
   };
 }
 
