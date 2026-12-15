@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.12.1
 
 ### Changed
 
-- Raised the default review token ceiling from 8 million to 16 million for large diffs. [#592](https://github.com/0xPolygon/codegenie/issues/592)
+- Raised the default review token ceiling from 8 million to 16 million for large diffs. [#592](https://github.com/0xPolygon/codegenie/issues/592) · [PR #594](https://github.com/0xPolygon/codegenie/pull/594)
+
+### Fixed
+
+- Reviews that exhaust their verification budget now finish as partial and retain findings from completed verification. [PR #593](https://github.com/0xPolygon/codegenie/pull/593)
+- Packets that fail before a retry is blocked by budget remain failed. The coverage summary identifies pre-dispatch budget skips only when they account for every missing hunk. [PR #595](https://github.com/0xPolygon/codegenie/pull/595)
 
 ## 0.12.0
 
