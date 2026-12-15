@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { reviewFooter } from "../src/util/review-footer.js";
 import { renderMarkdownReview } from "../src/output/markdown-renderer.js";
 import type { ReviewResult } from "../src/types.js";
@@ -32,6 +32,11 @@ describe("review footer", () => {
     const review = { summary: "done", noFindings: true, findings: [], summaryOnlyFindings: [], needsHumanAttention: [],
       coverage: { totalHunks: 0, reviewedHunks: 0, skippedHunks: 0, failedHunks: 0, coverageByLevel: { deep: 0, normal: 0, light: 0, skip: 0 }, degradedPlanning: false, budgetStopped: false, verificationIncompleteCount: 0, partial: false, reasons: [] },
       runStats: { ...model, codegenie: { version: "0.12.0", commit: "7f1e4dbda712" } }, budgetSummary: summary({ costUSD: 0.38, costSource: "billed" }) } as ReviewResult;
+    vi.stubEnv("GITHUB_SERVER_URL", "https://github.com");
+    vi.stubEnv("GITHUB_REPOSITORY", "example/repo");
+    vi.stubEnv("GITHUB_RUN_ID", "123");
+    try { expect(renderMarkdownReview(review)).not.toContain("https://github.com/"); }
+    finally { vi.unstubAllEnvs(); }
     const report = renderMarkdownReview(review, provenance.runUrl);
     const footer = reviewFooter(provenance, review);
     expect(report.trimEnd().endsWith(footer)).toBe(true);

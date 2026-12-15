@@ -2,10 +2,9 @@ import { healthForResult, renderReviewHealth, factualReviewSummary } from "../ut
 import type { BudgetLimitEvent, BudgetSummary, FinalFinding, ReviewResult, ReviewRunStats, RunCoverageStatus, RunPostingRecord } from "../types.js";
 import { renderBudgetStopNotice, renderCoverageSummaryLines } from "../util/coverage-summary.js";
 import { reviewFooter } from "../util/review-footer.js";
-import { workflowRunUrl } from "../util/version-info.js";
 import { FINDING_ORDER_NOTE, inlineCode, severityBadge } from "../util/markdown.js";
 
-export function renderMarkdownReview(result: ReviewResult, runUrl = workflowRunUrl()): string {
+export function renderMarkdownReview(result: ReviewResult, runUrl?: string): string {
   const health = healthForResult(result);
   const sections = [
     "# 🧞 Codegenie Review",
