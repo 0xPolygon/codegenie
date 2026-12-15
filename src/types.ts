@@ -145,7 +145,7 @@ export type ParsedReviewCommand = {
 
 export type GitHubReviewMode = "comment" | "approve";
 export type GitHubReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
-export type GitHubReviewReason = "findings" | "incomplete" | "failed" | "unresolved" | "no-hunks" |
+export type GitHubReviewReason = "findings" | "incomplete" | "failed" | "no-hunks" |
   "prior-unknown" | "policy-changed" | "head-moved" | "refused";
 /** `own_pr`: the posting identity authored the PR. `actions_not_permitted`: the repo or org does not let GitHub Actions approve PRs. */
 export type VerdictRefusal = "own_pr" | "actions_not_permitted";

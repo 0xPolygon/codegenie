@@ -800,7 +800,7 @@ describe("GitHub publisher", () => {
 
     await expect(maybePublishToGitHub(result, resolved(), {
       ...defaultConfig, github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff })).resolves.toMatchObject({
+    }, nullTelemetry(), { github, diff, git: { lsTreeEntry: async () => undefined } })).resolves.toMatchObject({
       reviewEvent: "REQUEST_CHANGES", reviewReason: "findings", inlinePosted: 0, skippedDuplicates: 1
     });
 
@@ -813,7 +813,7 @@ describe("GitHub publisher", () => {
     });
   });
 
-  it("preserves body-only findings when the history lookup fails", async () => {
+  it("reposts a body-only finding when the reason changes on the same commit and open set", async () => {
     const lane = verdictLane();
     const finding = finalFinding({ hunkId: "h", line: 1 });
     const result = { ...reviewResult(), summaryOnlyFindings: [{ ...finding, publication: "summary-only" as const }] };
@@ -823,7 +823,14 @@ describe("GitHub publisher", () => {
     expect(lane.posts[0]?.body).toContain(`- \`${finding.path}:1\` · ${finding.title}`);
     expect(parseVerdictMarker(lane.posts[0]!.body)?.open).toMatchObject([{ fingerprint: finding.fingerprint, path: finding.path }]);
     lane.unreadable = false;
-    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "prior-unknown", status: "unchanged" });
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "findings", reviewId: "2" });
+    const first = parseVerdictMarker(lane.posts[0]!.body)!;
+    const second = parseVerdictMarker(lane.posts[1]!.body)!;
+    expect(second).toEqual({ ...first, reason: "findings" });
+    const rewordedFinding = { ...finding, title: "Same finding, different title", publication: "summary-only" as const };
+    await expect(lane.run({ ...reviewResult(), summaryOnlyFindings: [rewordedFinding] }))
+      .resolves.toMatchObject({ status: "unchanged", reviewEvent: "REQUEST_CHANGES", reviewReason: "findings", reviewId: "2" });
+    expect(lane.posts).toHaveLength(2);
   });
 
   it("keeps comment behavior if its history is unavailable and honors suppressed inline comments", async () => {
@@ -851,7 +858,7 @@ describe("GitHub publisher", () => {
   it("rejects malformed markers and respects the newest dismissal on equal timestamps", async () => {
     const lane = verdictLane();
     lane.history.push({ id: "9", state: "CHANGES_REQUESTED", commitId: pr().headSha, submittedAt: "2026-01-01T00:00:00Z",
-      body: `<!-- codegenie:verdict=v1;event=REQUEST_CHANGES;reason=findings;commit=${pr().headSha};open=invalid -->` });
+      body: `<!-- codegenie:verdict=v2;event=REQUEST_CHANGES;reason=findings;commit=${pr().headSha};open=invalid -->` });
     await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewReason: "prior-unknown" });
     lane.history.push({ id: "10", state: "DISMISSED", commitId: pr().headSha, submittedAt: "2026-01-01T00:00:00Z" });
     await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "APPROVE" });
@@ -874,7 +881,7 @@ describe("GitHub publisher", () => {
     expect(lane.posts.at(-1)?.body).toContain(`- \`src/renamed.ts\` (carried, ${finding.fingerprint.slice(0, 8)})`);
   });
 
-  it("settles the fixed anchor and preserves the unchanged one after a diverging rewrite", async () => {
+  it("settles a guard fix outside the original anchor and preserves the unchanged file after a rewrite", async () => {
     const repo = initRepo();
     writeRepoFile(repo, "src/app.ts", "one\nstart\nissue1\nend\n");
     writeRepoFile(repo, "src/other.ts", "start\nissue2\nend\n");
@@ -888,8 +895,8 @@ describe("GitHub publisher", () => {
     const unchanged = finalFinding({ hunkId: "h", line: 2, path: "src/other.ts", fingerprint: "b".repeat(64) });
     await lane.run({ ...reviewResult(), summaryOnlyFindings: [fixed, unchanged] });
     git(repo, ["checkout", "--detach", base]);
-    writeRepoFile(repo, "src/app.ts", "two\nstart\nfixed\nend\n");
-    writeRepoFile(repo, "src/other.ts", "inserted\nstart\n  issue2  \nend\nother\n");
+    writeRepoFile(repo, "src/app.ts", "two\nguard\nstart\nissue1\nend\n");
+    writeRepoFile(repo, "src/other.ts", "start\nissue2\nend\nother\n");
     lane.snapshot.headSha = commitAll(repo, "new head");
     await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewReason: "findings" });
     expect(parseVerdictMarker(lane.posts.at(-1)!.body)?.open.map((issue) => issue.fingerprint)).toEqual([unchanged.fingerprint]);
@@ -914,14 +921,62 @@ describe("GitHub publisher", () => {
     await expect(lane.run(result)).resolves.toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: reason });
   });
 
-  it("requests changes for unresolved work or a planner skip", async () => {
+  it("approves a complete review with questions and no open findings", async () => {
     const lane = verdictLane();
-    const result = { ...reviewResult(), health: { status: "unresolved" as const, unresolvedCount: 1, diagnostics: [] } };
-    await expect(lane.run(result)).resolves.toMatchObject({ reviewReason: "unresolved" });
-    const anotherLane = verdictLane();
-    await expect(anotherLane.run(reviewResult(), { plannerSkipped: true })).resolves.toMatchObject({
+    const result = reviewResult();
+    const question = "Should the caller retry this response?";
+    result.needsHumanAttention = [{ question, files: ["src/app.ts"], symbols: [], reason: "Follow-up", confidence: "medium" }];
+    await expect(lane.run(result)).resolves.toMatchObject({ reviewEvent: "APPROVE" });
+    expect(lane.posts[0]?.body).toContain("Approved: codegenie reported no findings. This review does not guarantee correctness.");
+    expect(lane.posts[0]?.body).toContain(`## Questions for a human\n\n- ${question}`);
+    expect(lane.posts[0]?.body.match(/Should the caller retry this response/g)).toHaveLength(1);
+  });
+
+  it("requests changes for a planner skip", async () => {
+    await expect(verdictLane().run(reviewResult(), { plannerSkipped: true })).resolves.toMatchObject({
       reviewEvent: "REQUEST_CHANGES", reviewReason: "incomplete"
     });
+  });
+
+  it("keeps the recording blob through an incomplete and zero-hunk review before settling a fix", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "src/app.ts", "export const value = 1;\n");
+    const lane = verdictLane(repo);
+    lane.snapshot.headSha = commitAll(repo, "record finding");
+    const finding = finalFinding({ hunkId: "h", line: 1 });
+    await lane.run({ ...reviewResult(), summaryOnlyFindings: [finding] });
+    const original = parseVerdictMarker(lane.posts[0]!.body)?.open;
+    writeRepoFile(repo, "src/app.ts", "check();\nexport const value = 1;\n");
+    lane.snapshot.headSha = commitAll(repo, "guard fix");
+    const incomplete = reviewResult();
+    incomplete.coverage.partial = true;
+    await expect(lane.run(incomplete)).resolves.toMatchObject({ reviewReason: "incomplete" });
+    expect(parseVerdictMarker(lane.posts[1]!.body)?.open).toEqual(original);
+    const noHunks = reviewResult();
+    noHunks.coverage.reviewedHunks = 0;
+    await expect(lane.run(noHunks)).resolves.toMatchObject({ reviewReason: "findings" });
+    expect(parseVerdictMarker(lane.posts[2]!.body)?.open).toEqual(original);
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "APPROVE" });
+    expect(parseVerdictMarker(lane.posts[3]!.body)?.open).toEqual([]);
+  });
+
+  it("records a new blob when the same finding is re-raised on a changed file", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "src/app.ts", "export const value = 1;\n");
+    const lane = verdictLane(repo);
+    lane.snapshot.headSha = commitAll(repo, "record finding");
+    const finding = finalFinding({ hunkId: "h", line: 1 });
+    const result = { ...reviewResult(), summaryOnlyFindings: [finding] };
+    await lane.run(result);
+    const original = parseVerdictMarker(lane.posts[0]!.body)?.open[0]?.blob;
+    writeRepoFile(repo, "src/app.ts", "check();\nexport const value = 1;\n");
+    lane.snapshot.headSha = commitAll(repo, "partial fix");
+    await expect(lane.run(result)).resolves.toMatchObject({ reviewReason: "findings" });
+    const latest = parseVerdictMarker(lane.posts[1]!.body)?.open[0];
+    expect(latest?.fingerprint).toBe(finding.fingerprint);
+    expect(latest?.blob).not.toBe(original);
+    expect(latest?.blob).toBe(git(repo, ["rev-parse", "HEAD:src/app.ts"]).trim());
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewReason: "findings", status: "unchanged" });
   });
 
   it("keeps LEFT anchors open on an unchanged blob, then settles when the blob changes", async () => {
@@ -1036,7 +1091,8 @@ function verdictLane(repoRoot = "/repo") {
       const pinned = opts.resolvedPr ?? { ...snapshot };
       return maybePublishToGitHub(result, { ...resolved(), repoRoot, pr: pinned, headSha: pinned.headSha }, {
         ...defaultConfig, github: { ...defaultConfig.github, reviewMode: opts.mode ?? "approve" }
-      }, nullTelemetry(), { github, git: createGitClient(repoRoot), skipInlineComments: true,
+      }, nullTelemetry(), { github, git: repoRoot === "/repo" ? { lsTreeEntry: async () => undefined } : createGitClient(repoRoot),
+        skipInlineComments: true,
         ...(opts.diff !== undefined ? { diff: opts.diff } : {}), ...(opts.plannerSkipped ? { plannerSkipped: true } : {}) });
     }
   };

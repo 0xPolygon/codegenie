@@ -211,14 +211,15 @@ Codegenie requests changes when a new file, including a copy, or a renamed file 
 
 **Agent merge rule.** Resolve codegenie's latest review from the dedicated reviewer identity. It must be `APPROVED`, its `commit_id` must equal the current PR head, and all required checks and branch protections must pass. Recheck the head before merging. The Action exposes `review-event`, `review-reason`, `reviewed-sha`, `review-id` and `requested-review-event`. `reviewed-sha` is the commit attached to that GitHub receipt. A `head-moved` change request can refer to a newer head that still needs review. Use the GitHub review's actual commit and state for the merge check.
 
-Open findings are carried by content across pushes. A Right-side issue stays open while its anchored text and one line of nearby context still match after whitespace normalization. A Left-side or file-level issue uses the reviewed head's file blob. Matching content can follow a rename. A human dismissal resets the carried state if it is the latest review.
+Open findings carry forward across pushes and pure renames. A complete review clears a carried finding when the file's blob has changed since that finding was recorded and the reviewer does not raise it again. Any file edit can satisfy that condition, including whitespace-only edits. A failed, incomplete, policy-blocked, or zero-hunk review preserves the recorded blob. A human dismissal resets the carried state if it is the latest review.
+
+An approval can include a **Questions for a human** section. The questions are advisory. An exact rerun reuses its GitHub review when the event, commit, reason and open findings match.
 
 | Reason | Meaning |
 | --- | --- |
-| `findings` | The current or a previous review has open findings to address before unresolved questions. The review body lists findings without an inline comment. |
+| `findings` | The current or a previous review has open findings. The review body lists findings omitted from inline comments. |
 | `incomplete` | Required review work did not complete, including planner-skipped work. |
 | `failed` | Required review work failed. |
-| `unresolved` | Evidence or questions still need human attention. |
 | `no-hunks` | No changed hunk was reviewed. |
 | `prior-unknown` | Previous verdict evidence could not be read or verified. |
 | `policy-changed` | A protected policy file changed or repository rules excluded review work. |

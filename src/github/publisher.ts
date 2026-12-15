@@ -17,7 +17,7 @@ import type {
   UnifiedDiff,
   VerdictRefusal
 } from "../types.js";
-import { renderBudgetStopNotice, renderCoverageSummaryLines } from "../util/coverage-summary.js";
+import { coverageDisclosureLines, renderBudgetStopNotice, renderCoverageSummaryLines } from "../util/coverage-summary.js";
 import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import { FINDING_ORDER_NOTE, inlineCode, severityBadge } from "../util/markdown.js";
 import { codegenieVersionInfo, workflowRunUrl } from "../util/version-info.js";
@@ -33,7 +33,7 @@ import {
 
 type PublishOptions = {
   github?: GitHubClient;
-  git?: Pick<InternalGitClient, "catFile" | "lsTreeEntry">;
+  git?: Pick<InternalGitClient, "lsTreeEntry">;
   diff?: UnifiedDiff;
   provenance?: ReviewBodyProvenance;
   skipInlineComments?: boolean;
@@ -137,25 +137,11 @@ export async function maybePublishToGitHub(
   const published = [...finalReview.findings, ...finalReview.summaryOnlyFindings];
   const anchors = openIssuesAtHead(opts.git ?? createGitClient(resolved.repoRoot), pr.headSha, diff);
   const open = new Map<string, OpenReviewIssue>();
-  let unknown = unreadableComments;
   let verdict: ReviewVerdict | undefined;
-  const carried: OpenReviewIssue[] = [];
+  let carried: OpenReviewIssue[] = [];
   if (approve) {
     for (const finding of published) {
       open.set(finding.fingerprint, await anchors.finding(finding));
-    }
-    unknown ||= previous.unknown;
-    for (const marker of previous.markers) {
-      for (const issue of marker.open) {
-        if (open.has(issue.fingerprint)) continue;
-        let remaining: OpenReviewIssue | undefined;
-        try { remaining = await anchors.carry(issue, marker.commit); }
-        catch { unknown = true; remaining = issue; }
-        if (remaining !== undefined) {
-          open.set(remaining.fingerprint, remaining);
-          carried.push(remaining);
-        }
-      }
     }
     const health = healthForResult(finalReview).status;
     const policyChanged = opts.policyChanged === true || diff.files.some((file) =>
@@ -163,11 +149,27 @@ export async function maybePublishToGitHub(
         path === "codegenie.toml" || path === ".codegenie" || path.startsWith(".codegenie/") ||
         path === ".github/workflows" || path.startsWith(".github/workflows/")
       )));
-    const reason: Exclude<GitHubReviewReason, "refused"> | undefined = unknown ? "prior-unknown" :
+    const noHunks = finalReview.coverage.reviewedHunks === 0;
+    let blocked: Exclude<GitHubReviewReason, "refused"> | undefined = previous.unknown || unreadableComments ? "prior-unknown" :
       policyChanged ? "policy-changed" : health === "failed" ? "failed" :
-        opts.plannerSkipped === true || health === "incomplete" ? "incomplete" :
-          open.size > 0 ? "findings" : health === "unresolved" ? "unresolved" :
-            finalReview.coverage.reviewedHunks === 0 ? "no-hunks" : undefined;
+        opts.plannerSkipped === true || health === "incomplete" ? "incomplete" : undefined;
+    const prior = new Map<string, OpenReviewIssue>();
+    for (const { open: issues } of previous.markers) {
+      for (const issue of issues) {
+        if (!open.has(issue.fingerprint) && !prior.has(issue.fingerprint)) prior.set(issue.fingerprint, issue);
+      }
+    }
+    carried = [...prior.values()];
+    if (blocked === undefined && !noHunks) {
+      try {
+        carried = (await Promise.all(carried.map((issue) => anchors.carry(issue)))).filter((issue) => issue !== undefined);
+      } catch {
+        // A read error invalidates settling for the whole verdict.
+        blocked = "prior-unknown";
+      }
+    }
+    for (const issue of carried) open.set(issue.fingerprint, issue);
+    const reason = blocked ?? (open.size > 0 ? "findings" : noHunks ? "no-hunks" : undefined);
     verdict = reason === undefined ? { event: "APPROVE", commit: pr.headSha, open: [] } :
       { event: "REQUEST_CHANGES", reason, commit: pr.headSha, open: [...open.values()] };
   }
@@ -207,7 +209,7 @@ export async function maybePublishToGitHub(
   }
   const existing = previous.latest === undefined ? undefined : markerForReview(previous.latest);
   if (active !== undefined && existing !== undefined && existing.event === active.event &&
-      existing.commit === active.commit && openKey(existing.open) === openKey(active.open)) {
+      existing.commit === active.commit && existing.reason === active.reason && openKey(existing.open) === openKey(active.open)) {
     record.status = "unchanged";
     record.reviewId = previous.latest!.id;
     record.requestedReviewEvent = active.event;
@@ -235,7 +237,8 @@ export async function maybePublishToGitHub(
       const openFindings = renderBodyFindings(bodyFindings, carried);
       const refused = record.verdictFallback !== undefined;
       const summary = refused ? REFUSAL_BODY : verdictSummary(active);
-      report = [summary, openFindings, report].filter(Boolean).join("\n\n");
+      const approvalQuestions = !refused && active.event === "APPROVE" ? renderApprovalQuestions(finalReview) : undefined;
+      report = [summary, openFindings, approvalQuestions ?? report].filter(Boolean).join("\n\n");
       marker = formatVerdictMarker(refused ? { ...active, event: "COMMENT", reason: "refused" } : active);
     }
     return github.createReview(pr.number, { ...request, body: finalizeReviewBody(report, provenance, marker), commitId: snapshot.headSha });
@@ -305,6 +308,19 @@ function renderBodyFindings(findings: FinalFinding[], carried: OpenReviewIssue[]
     return `- ${inlineCode(location)} · ${title.replace(/\s+/gu, " ").trim()}`;
   });
   return ["## Open findings", "", ...lines, ...renderCarriedIssues(carried)].join("\n");
+}
+
+function renderApprovalQuestions(result: ReviewResult): string | undefined {
+  const questions = result.needsHumanAttention.map(({ question }) => `- ${question}`);
+  const omitted = result.needsHumanAttentionOmittedCount ?? 0;
+  if (questions.length === 0 && omitted === 0) return;
+  if (omitted > 0) questions.push(`- ${omitted} additional question(s) omitted.`);
+  const disclosure = coverageDisclosureLines(result.coverage);
+  return [
+    "## Questions for a human", "", ...questions,
+    "", ...renderCoverageSummaryLines(result.coverage).slice(0, 2),
+    ...(disclosure.length === 0 ? [] : ["", "**Coverage disclosure:**", ...disclosure])
+  ].join("\n");
 }
 
 function verdictSummary(verdict: ReviewVerdict): string {
