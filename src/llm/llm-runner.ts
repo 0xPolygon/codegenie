@@ -21,6 +21,8 @@ export type LlmCallUsage = {
   totalTokens?: number;
   costUSD?: number;
   costSource?: "billed" | "estimate";
+  /** Display-only catalog estimate; never used for cap accounting. */
+  estimatedCostUSD?: number;
   inputCostUSD?: number;
   outputCostUSD?: number;
   cacheReadCostUSD?: number;

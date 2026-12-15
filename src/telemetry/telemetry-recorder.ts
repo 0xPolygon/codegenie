@@ -98,7 +98,7 @@ export interface TelemetryRecorder {
   recordModelCall(record: Omit<LlmCallRecord, "runId">): void;
   recordModelCatalogUse?(provider: string, model: string, entry: ModelCatalogUse): void;
   recordToolCall(record: Omit<ToolCallRecord, "runId" | "toolCallId" | "timestamp">): string;
-  snapshotModelsUsed?(): Array<{ provider: string; id: string; stage: number; reasoningApplicable?: boolean }>;
+  snapshotModelsUsed?(): Array<{ provider: string; id: string; stage: number; reasoningApplicable?: boolean; reasoningConfigured?: string }>;
   snapshotStageTimings?(): Array<{ stage: number; runtimeMs: number }>;
   snapshotContextPressure?(): Pick<
     ContextPressureSummary,

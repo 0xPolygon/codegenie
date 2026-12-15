@@ -12,7 +12,7 @@ function safe(value: string): string {
 export function reviewFooter(provenance: FooterProvenance, review: Pick<ReviewResult, "runStats" | "budgetSummary">): string {
   const build = `codegenie v${safe(provenance.version)}${provenance.commit !== undefined ? ` (${inlineCode(safe(provenance.commit).slice(0, 10))})` : ""}`;
   const parts = [`— ${build}`];
-  const model = review.budgetSummary?.usage.modelCalls === 0 ? undefined : review.runStats?.model;
+  const model = review.budgetSummary?.usage.modelCalls === 0 && !review.runStats?.usedModels?.length ? undefined : review.runStats?.model;
   if (model?.id) {
     const id = model.provider && !model.id.startsWith(`${model.provider}/`) ? `${model.provider}/${model.id}` : model.id;
     const used = new Set((review.runStats?.usedModels ?? []).map((item) => `${item.provider}/${item.id}`));
@@ -23,8 +23,9 @@ export function reviewFooter(provenance: FooterProvenance, review: Pick<ReviewRe
   }
   const usage = review.budgetSummary?.usage;
   if (usage !== undefined && usage.modelCalls > 0) {
-    if (usage.unknownCostCalls || usage.costUSD === undefined || !Number.isFinite(usage.costUSD) || usage.costUSD < 0) parts.push("cost unknown");
-    else parts.push(`${usage.costSource === "billed" ? "" : "≈"}${usage.costUSD > 0 && usage.costUSD < 0.005 ? "<$0.01" : `$${usage.costUSD.toFixed(2)}`}`);
+    const cost = usage.displayCostUSD ?? usage.costUSD;
+    if (cost === undefined || !Number.isFinite(cost) || cost < 0 || (usage.unknownCostCalls && usage.displayCostUSD === undefined)) parts.push("cost unknown");
+    else parts.push(`${usage.displayCostUSD === undefined && usage.costSource === "billed" ? "" : "≈"}${cost > 0 && cost < 0.005 ? "<$0.01" : `$${cost.toFixed(2)}`}`);
   }
   if (provenance.runUrl) parts.push(`[View Workflow Job](${provenance.runUrl})`);
   return parts.join(" · ");

@@ -2018,6 +2018,8 @@ export type BudgetSummary = {
     totalTokens: number;
     costUSD?: number;
     costSource?: "billed" | "estimate";
+    /** Complete display-only estimate; never used for cap accounting. */
+    displayCostUSD?: number;
     unknownCostCalls?: number;
     byStage: BudgetUsageByStage[];
   };

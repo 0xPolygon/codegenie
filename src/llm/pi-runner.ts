@@ -10,7 +10,7 @@ import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-r
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
 import { applyModelOverrides, effortWireProtocol, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../provider/models-override.js";
-import { localCatalogEntry, localCatalogStatus } from "../provider/local-models.js";
+import { localCatalogEntry, localCatalogStatus, type LocalModelEntry } from "../provider/local-models.js";
 import { createStreamProgress, type StreamProgress } from "./stream-progress.js";
 import { observeOpenRouterResponse } from "./openrouter-response-observer.js";
 import { createToolArgumentStreamGuard, type ToolArgumentStreamLimit } from "./tool-argument-stream-limit.js";
@@ -1980,7 +1980,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
       const { valid: schemaValid, error: schemaError } = schemaValidityForResponse(adapter, request, tools, kind, message);
       const cacheable = Boolean(opts.cache && isCacheableProviderResponse(schemaValid, message, tools));
       releaseReservation();
-      reportAttemptUsage(opts, request.stage, usage);
+      reportAttemptUsage(opts, request.stage, usage, estimateLocalCost(model.localCatalogEntry, usage));
       const cacheStatus = await modelCallCacheWriteStatus(opts, cacheKey, request.stage, message, cacheable, usage);
       const modelCallMeta = definedRecord({
         callId,
@@ -3882,6 +3882,8 @@ function recordErroredModelCall(
     role: roleForStage(request.stage),
     model: model.id,
     provider: model.provider,
+    reasoningApplicable: typeof model.raw === "object" && model.raw !== null && typeof (model.raw as { reasoning?: unknown }).reasoning === "boolean"
+      ? (model.raw as { reasoning: boolean }).reasoning : undefined,
     workerId: request.telemetryContext?.workerId,
     packetId: request.telemetryContext?.packetId,
     candidateId: request.telemetryContext?.candidateId,
@@ -3987,8 +3989,24 @@ function isCacheableProviderResponse(schemaValid: boolean | undefined, message: 
     toolCalls.every((toolCall) => tools.some((tool) => tool.name === toolCall.name));
 }
 
-function reportAttemptUsage(opts: CreateRunnerOptions, stage: ReviewStage, usage?: NormalizedUsage): void {
-  opts.hooks.onUsage({ stage, providerCalls: 1, ...usage });
+function reportAttemptUsage(opts: CreateRunnerOptions, stage: ReviewStage, usage?: NormalizedUsage, estimatedCostUSD?: number): void {
+  opts.hooks.onUsage({ stage, providerCalls: 1, ...usage, ...(estimatedCostUSD !== undefined ? { estimatedCostUSD } : {}) });
+}
+
+// Local catalog prices are display-only: their tiers and provider billing may differ.
+function estimateLocalCost(entry: LocalModelEntry | undefined, usage: NormalizedUsage | undefined): number | undefined {
+  if (!entry || !usage || usage.costUSD !== undefined || entry.listedPrice.tiered) return undefined;
+  const price = entry.listedPrice;
+  const input = usage.uncachedInputTokens;
+  const output = usage.outputTokens;
+  const read = usage.cacheReadTokens;
+  const write = usage.cacheWriteTokens;
+  if (input === undefined || output === undefined || read === undefined || write === undefined ||
+      price.input === undefined || price.output === undefined) return undefined;
+  if ([input, output, read, write].some(n => !Number.isFinite(n) || n < 0) ||
+      (read > 0 && price.cacheRead === undefined) || (write > 0 && price.cacheWrite === undefined)) return undefined;
+  const total = (input * price.input + output * price.output + read * (price.cacheRead ?? 0) + write * (price.cacheWrite ?? 0)) / 1_000_000;
+  return Number.isFinite(total) ? total : undefined;
 }
 
 function tokensFromPartialUsage(usage: NormalizedUsage): NormalizedUsage {

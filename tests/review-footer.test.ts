@@ -37,6 +37,12 @@ describe("review footer", () => {
     expect(report.trimEnd().endsWith(footer)).toBe(true);
     expect(capTerminalBody(report, provenance.runUrl, 100).body.endsWith(footer)).toBe(true);
   });
+  it("keeps the recorded model for a cache-only review without inventing a price", () => {
+    const stats: ReviewRunStats = { ...model, usedModels: [{ provider: "openrouter", id: "deepseek/deepseek-v4.1-flash-1214" }] };
+    const footer = reviewFooter(provenance, { runStats: stats, budgetSummary: summary({ modelCalls: 0 }) });
+    expect(footer).toContain("openrouter/deepseek/deepseek-v4.1-flash-1214 · high");
+    expect(footer).not.toContain("$0.00");
+  });
   it("preserves one complete footer when status body truncates", () => {
     const footer = reviewFooter(provenance, { runStats: model, budgetSummary: summary({ costUSD: 0.38, costSource: "billed" }) });
     const capped = capTerminalBody(`${"text\n".repeat(20000)}\n\n${footer}`, provenance.runUrl, 100);
