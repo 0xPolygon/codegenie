@@ -3,6 +3,7 @@ import { isCodegenieError } from "../util/errors.js";
 import pLimit from "p-limit";
 import type { CoverageLevel, ReviewPriority, ReviewStage } from "../types.js";
 import { finalizeGraceMs } from "../util/budget.js";
+import { isBudgetExhaustedError } from "./pipeline-utils.js";
 
 export type WorkerTask<T> = {
   workerId?: string;
@@ -135,11 +136,11 @@ async function runTask<T>(
   const maxAttempts = task.retryOnTransient ? 2 : 1;
   let lastOutcome: WorkerOutcome<T> | undefined;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    if (attempt > 1 && checkpoint?.(task.stage) === "exhausted") {
+    if (lastOutcome && checkpoint?.(task.stage) === "exhausted") {
       telemetry?.event({ stage: task.stage, level: "info", message: "worker_retry_decision",
         data: { workerId: task.workerId, packetId: task.packetId, candidateId: task.candidateId,
           scope: "full_worker", attempt, maxAttempts, retry: false, reason: "budget_exhausted_before_retry" } });
-      return { task, outcome: "not_dispatched", attempts: attempt - 1, error: lastOutcome?.error };
+      return lastOutcome;
     }
     const outcome = await runTaskOnce(task, rootSignal, attempt);
     if (outcome.outcome === "completed") {
@@ -147,7 +148,6 @@ async function runTask<T>(
         data: { workerId: task.workerId, packetId: task.packetId, candidateId: task.candidateId, attempt, scope: "full_worker" } });
       return outcome;
     }
-    lastOutcome = outcome;
     const error = isCodegenieError(outcome.error) ? outcome.error : undefined;
     const retry = task.retryOnTransient && outcome.outcome === "failed"
       && isRetriableError(outcome.error) && attempt < maxAttempts;
@@ -161,7 +161,10 @@ async function runTask<T>(
     telemetry?.event({ stage: task.stage, level: "info", message: "worker_retry_decision",
       data: { workerId: task.workerId, packetId: task.packetId, candidateId: task.candidateId,
         scope: "full_worker", attempt, maxAttempts, retry, reason, outcome: outcome.outcome } });
+    // A retry can also be refused at provider-call admission after its worker was scheduled.
+    if (lastOutcome && isBudgetExhaustedError(outcome.error)) return { ...lastOutcome, attempts: outcome.attempts };
     if (!retry) return outcome;
+    lastOutcome = outcome;
   }
   if (lastOutcome) {
     return lastOutcome;

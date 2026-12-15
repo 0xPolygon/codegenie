@@ -728,8 +728,8 @@ describe("GitHub publisher", () => {
       totalHunks: 3,
       reviewedHunks: 1,
       skippedHunks: 0,
-      failedHunks: 1,
-      coverageByLevel: { deep: 0, normal: 1, light: 0, skip: 0 },
+      failedHunks: 2,
+      coverageByLevel: { deep: 0, normal: 3, light: 0, skip: 0 },
       degradedPlanning: false,
       budgetStopped: true,
       budgetStop: {
@@ -772,7 +772,7 @@ describe("GitHub publisher", () => {
     expect(record?.status).toBe("posted");
     expect(createdBodies[0]).toContain("Sorry, this review is incomplete.");
     expect(createdBodies[0]).toContain("## Coverage");
-    expect(createdBodies[0]).toContain("**Partial review:** 2 hunks were not reviewed because budget was exhausted before dispatch.");
+    expect(createdBodies[0]).toContain("**Partial review:** 2 hunks did not complete review.");
     expect(createdBodies[0]).toContain("Reviewed 1/3 hunks before stopping.");
     expect(createdBodies[0]).toContain("Verification incomplete for 1 candidate.");
     expect(createdBodies[0]).toContain("semantic composition skipped; deterministic fallback used");

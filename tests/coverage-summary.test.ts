@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RunCoverageStatus } from "../src/types.js";
-import { renderBudgetStopNotice } from "../src/util/coverage-summary.js";
+import { renderBudgetStopNotice, renderCoverageSummaryLines } from "../src/util/coverage-summary.js";
+import { BUDGET_SKIPPED_REASON } from "../src/util/coverage-reasons.js";
 
 describe("coverage summary", () => {
   it.each([
@@ -10,6 +11,24 @@ describe("coverage summary", () => {
     const notice = renderBudgetStopNotice(runtimeStoppedCoverage(minutes * 60_000));
 
     expect(notice).toContain(`max time of ${expected} minutes`);
+  });
+
+  it("does not attribute a failed hunk to a later verification budget stop", () => {
+    const coverage = runtimeStoppedCoverage(1_800_000);
+    const lines = renderCoverageSummaryLines({ ...coverage, totalHunks: 2, reviewedHunks: 1, excludedHunks: 0,
+      budgetStop: { ...coverage.budgetStop!, stage: 9 } });
+
+    expect(lines[0]).toBe("**Partial review:** 1 hunk did not complete review.");
+    expect(lines).toContain("**Incomplete work:** failed 1.");
+  });
+
+  it("preserves the budget headline for legacy records with explicit budget-only gaps", () => {
+    const lines = renderCoverageSummaryLines({
+      ...runtimeStoppedCoverage(1_800_000),
+      unreviewedHunksByPath: [{ path: "a.ts", hunks: 1, reason: BUDGET_SKIPPED_REASON }]
+    });
+
+    expect(lines[0]).toBe("**Partial review:** 1 hunk was not reviewed because budget was exhausted before dispatch.");
   });
 });
 

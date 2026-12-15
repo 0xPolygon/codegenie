@@ -84,8 +84,15 @@ function coverageHeadline(coverage: RunCoverageStatus, unreviewed: number, unrev
   if (!coverage.partial) {
     return `Reviewed ${coverage.reviewedHunks}/${coverage.totalHunks} hunks.`;
   }
-  if (coverage.budgetStopped && unreviewed > 0 && (unreviewedSkips === unreviewed || unreviewedSkips === 0)) {
-    return `**Partial review:** ${unreviewed} ${hunkNoun(unreviewed)} ${unreviewed === 1 ? "was" : "were"} not reviewed because budget was exhausted before dispatch.`;
+  if (coverage.budgetStopped && unreviewed > 0) {
+    const allBudgetSkipped = unreviewedSkips === unreviewed && coverage.failedHunks === 0;
+    // Earlier reports counted budget skips as failed. Their path gaps can still establish the cause.
+    const gaps = coverage.unreviewedHunksByPath;
+    const legacyBudgetSkipped = unreviewedSkips === 0 && gaps?.every(gap => gap.reason === BUDGET_SKIPPED_REASON)
+      && gaps.reduce((total, gap) => total + gap.hunks, 0) === unreviewed;
+    if (allBudgetSkipped || legacyBudgetSkipped) {
+      return `**Partial review:** ${unreviewed} ${hunkNoun(unreviewed)} ${unreviewed === 1 ? "was" : "were"} not reviewed because budget was exhausted before dispatch.`;
+    }
   }
   if (coverage.budgetStopped && unreviewed === 0) {
     return "**Partial review:** budget was exhausted after dispatched review work completed.";
