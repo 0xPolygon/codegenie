@@ -5,7 +5,7 @@
 ### Changed
 
 - Raised the default review token ceiling from 8 million to 16 million for large diffs. [#592](https://github.com/0xPolygon/codegenie/issues/592) · [PR #594](https://github.com/0xPolygon/codegenie/pull/594)
-- Reviews can extend their default budget once when packet work is still waiting at a token or time limit. [#592](https://github.com/0xPolygon/codegenie/issues/592)
+- Reviews can extend their default budget once when packet work is still waiting at a token or time limit. Very large PRs can run past 45 minutes, so the example workflows now allow 120 minutes. Set the Action's `max-time` input to keep the review time limit fixed. [#592](https://github.com/0xPolygon/codegenie/issues/592)
 
 ### Fixed
 

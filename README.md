@@ -113,7 +113,7 @@ concurrency:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
@@ -318,9 +318,9 @@ processingMode = "skip"
 
 - **Telemetry is off by default.** Repo config may only set `telemetry.enabled`; user-level `~/.codegenie/config.toml` can also set run directory, log level, and retention.
 - **Skills travel with the repo.** Teams can version project-specific review expertise as Markdown skills in `.codegenie/skills/` — concrete checks, false-positive rules, and safe patterns.
-- **Budgets are dispatch controls, not mid-call interrupts.** `review.maxTime` defaults to 30 minutes and may be set in repo or user config; `--max-time <minutes>` is the final per-run override. Crossing a soft cap lets in-flight work finish, records the overrun, and stops dispatching non-essential work.
+- **Review budgets control dispatch.** `review.maxTime` starts at 30 minutes by default and can be set in repo or user config. Use `--max-time <minutes>` for a per-run override. At the dispatch cap, in-flight work can finish and Codegenie records any overrun.
 
-If packet review reaches the default token or time limit with packets still waiting, Codegenie can extend the run budget once. The extension uses the ratio of planned packets to packets dispatched so far. Explicit token, call, and time limits keep their configured values, subject to the existing budget multiplier. Verification and report composition keep their share of the effective budget.
+If packet review reaches a default token or time limit with packets still waiting, Codegenie can extend the budget once to cover the plan. Spend can grow with PR size. As a rough guide, a 700-hunk PR is projected to cost about $3–4 on DeepSeek 1214 high and can cost much more on premium models. Set `review.maxBudgetTokens` (in user config) or `--max-time` to keep those limits fixed. An explicit limit never extends automatically. GitHub Actions users can set the `max-time` input and set the workflow's `timeout-minutes` for the job itself.
 
 ### Experimental repository tools
 
