@@ -166,21 +166,13 @@ export async function maybePublishToGitHub(
     const reason: Exclude<GitHubReviewReason, "refused"> | undefined = unknown ? "prior-unknown" :
       policyChanged ? "policy-changed" : health === "failed" ? "failed" :
         opts.plannerSkipped === true || health === "incomplete" ? "incomplete" :
-          health === "unresolved" ? "unresolved" : finalReview.coverage.reviewedHunks === 0 ? "no-hunks" :
-          open.size > 0 ? "findings" : undefined;
+          open.size > 0 ? "findings" : health === "unresolved" ? "unresolved" :
+            finalReview.coverage.reviewedHunks === 0 ? "no-hunks" : undefined;
     verdict = reason === undefined ? { event: "APPROVE", commit: pr.headSha, open: [] } :
       { event: "REQUEST_CHANGES", reason, commit: pr.headSha, open: [...open.values()] };
   }
 
-  let reviewBody = buildPostingBody(finalReview, demoted, config, { includeInlineSummary: prepared.length > 0 });
-  if (verdict !== undefined) {
-    const context = [reviewBody, renderCarriedIssues(carried)].filter(Boolean);
-    if (prepared.length === 0 && published.length > 0 && reviewBody.trim() === "") {
-      context.push(...published.map((finding) =>
-        `- ${severityBadge(finding.severity)}: **${finding.title}** (${inlineCode(finding.path)})`));
-    }
-    reviewBody = [verdictSummary(verdict), ...context].join("\n\n");
-  }
+  const reviewBody = buildPostingBody(finalReview, demoted, config, { includeInlineSummary: prepared.length > 0 });
 
   const record: RunPostingRecord = {
     attempted: false, status: "failed", inlinePosted: 0, demotedToBody: demoted.length,
@@ -192,7 +184,7 @@ export async function maybePublishToGitHub(
     return attachPosting(finalReview, record);
   }
 
-  if (prepared.length === 0 && reviewBody.trim() === "") {
+  if (verdict === undefined && prepared.length === 0 && reviewBody.trim() === "") {
     record.status = skippedDuplicates > 0 ? "skipped_all_duplicates" : "skipped_no_findings";
     return save();
   }
@@ -207,7 +199,7 @@ export async function maybePublishToGitHub(
     snapshot = newSnapshot;
     pending = [];
     active = { event: "REQUEST_CHANGES", reason: "head-moved", commit: snapshot.headSha, open: [...open.values()] };
-    body = verdictSummary(active);
+    body = "";
   }
   if (moved(snapshot)) {
     if (verdict === undefined) throw movedError(pr.number);
@@ -226,23 +218,33 @@ export async function maybePublishToGitHub(
   }
 
   record.attempted = true;
-  const finalize = (text: string): string => finalizeReviewBody(text, provenance,
-    active === undefined ? undefined : formatVerdictMarker(record.verdictFallback === undefined ? active
-      : { ...active, event: "COMMENT", reason: "refused" }));
+  const fingerprintByInput = new Map(prepared.map(({ input, finding }) => [input, finding.fingerprint]));
   const submit: SubmitReview = async (request) => {
     const live = await github.viewPr(pr.number, { refresh: true });
     if (live.headSha !== snapshot.headSha || live.baseSha !== snapshot.baseSha) {
       if (active?.reason !== "head-moved") throw new ReviewMoved(live);
       markMoved(live);
-      request = { ...request, body: finalize(record.verdictFallback === undefined ? body : REFUSAL_BODY) };
+      request = { ...request, body };
     }
-    return github.createReview(pr.number, { ...request, commitId: snapshot.headSha });
+    let report = request.body;
+    let marker: string | undefined;
+    if (active !== undefined) {
+      const inlineFingerprints = new Set(request.comments.map((comment) => fingerprintByInput.get(comment)));
+      const fingerprinted = new Map(published.map((finding) => [finding.fingerprint, finding]));
+      const bodyFindings = [...fingerprinted.values()].filter((finding) => !inlineFingerprints.has(finding.fingerprint));
+      const openFindings = renderBodyFindings(bodyFindings, carried);
+      const refused = record.verdictFallback !== undefined;
+      const summary = refused ? REFUSAL_BODY : verdictSummary(active);
+      report = [summary, openFindings, report].filter(Boolean).join("\n\n");
+      marker = formatVerdictMarker(refused ? { ...active, event: "COMMENT", reason: "refused" } : active);
+    }
+    return github.createReview(pr.number, { ...request, body: finalizeReviewBody(report, provenance, marker), commitId: snapshot.headSha });
   };
   const post = async () => {
     delete record.verdictFallback;
     delete record.reviewReason;
     record.requestedReviewEvent = active?.event ?? "COMMENT";
-    const result = await postWithRecovery(submit, finalize(body), pending, record, finalize, active?.event ?? "COMMENT");
+    const result = await postWithRecovery(submit, body, pending, record, active?.event ?? "COMMENT");
     record.status = result.summaryOnly ? "summary_only_fallback" : "posted";
     record.inlinePosted = result.inlinePosted;
     record.reviewedSha = snapshot.headSha;
@@ -296,6 +298,15 @@ function movedError(number: number): CodegenieError {
   return new CodegenieError("github_post_failed", `PR #${number} changed while review was running; re-run codegenie before posting comments`);
 }
 
+function renderBodyFindings(findings: FinalFinding[], carried: OpenReviewIssue[]): string {
+  if (findings.length === 0 && carried.length === 0) return "";
+  const lines = findings.map(({ path, anchor, title }) => {
+    const location = anchor === undefined ? path : `${anchor.path}:${anchor.line}`;
+    return `- ${inlineCode(location)} · ${title.replace(/\s+/gu, " ").trim()}`;
+  });
+  return ["## Open findings", "", ...lines, ...renderCarriedIssues(carried)].join("\n");
+}
+
 function verdictSummary(verdict: ReviewVerdict): string {
   return verdict.event === "APPROVE"
     ? "Approved: codegenie reported no findings. This review does not guarantee correctness."
@@ -345,7 +356,6 @@ async function postWithRecovery(
   body: string,
   initialComments: PreparedInlineComment[],
   record: RunPostingRecord,
-  finalize: (input: string) => string,
   event: GitHubReviewEvent
 ): Promise<{ inlinePosted: number; summaryOnly: boolean }> {
   let comments = [...initialComments];
@@ -370,10 +380,10 @@ async function postWithRecovery(
       if (refusal !== undefined) {
         currentEvent = "COMMENT";
         record.verdictFallback = refusal;
-        currentBody = finalize(REFUSAL_BODY);
+        currentBody = "";
         record.attempts.push({ httpStatus: 422, commentCount: comments.length, outcome: "rejected" });
         if (attempt === 3 && comments.length > 0) {
-          currentBody = demoteCommentsIntoBody(currentBody, comments, record, finalize);
+          currentBody = demoteCommentsIntoBody(currentBody, comments, record);
           comments = [];
           summaryOnly = true;
         }
@@ -393,16 +403,16 @@ async function postWithRecovery(
       if (rejectedIndexes.length > 0) {
         const rejected = new Set(rejectedIndexes);
         const demoted = comments.filter((_comment, index) => rejected.has(index));
-        currentBody = demoteCommentsIntoBody(currentBody, demoted, record, finalize);
+        currentBody = demoteCommentsIntoBody(currentBody, demoted, record);
         comments = comments.filter((_comment, index) => !rejected.has(index));
       } else {
         const localSuspects = nextLocal422SuspectClass(comments);
         if (localSuspects.length > 0) {
           const demoted = new Set(localSuspects);
-          currentBody = demoteCommentsIntoBody(currentBody, localSuspects, record, finalize);
+          currentBody = demoteCommentsIntoBody(currentBody, localSuspects, record);
           comments = comments.filter((comment) => !demoted.has(comment));
         } else {
-          currentBody = demoteCommentsIntoBody(currentBody, comments, record, finalize);
+          currentBody = demoteCommentsIntoBody(currentBody, comments, record);
           comments = [];
           summaryOnly = true;
         }
@@ -411,12 +421,12 @@ async function postWithRecovery(
         summaryOnly = true;
       }
       if (comments.length === before && !summaryOnly) {
-        currentBody = demoteCommentsIntoBody(currentBody, comments, record, finalize);
+        currentBody = demoteCommentsIntoBody(currentBody, comments, record);
         comments = [];
         summaryOnly = true;
       }
       if (attempt === 3) {
-        currentBody = demoteCommentsIntoBody(currentBody, comments, record, finalize);
+        currentBody = demoteCommentsIntoBody(currentBody, comments, record);
         comments = [];
         summaryOnly = true;
       }
@@ -436,7 +446,7 @@ async function postWithRecovery(
       if (refusal !== undefined) {
         currentEvent = "COMMENT";
         record.verdictFallback = refusal;
-        currentBody = finalize(REFUSAL_BODY);
+        currentBody = "";
         record.attempts.push({ httpStatus: 422, commentCount: 0, outcome: "rejected" });
         continue;
       }
@@ -493,16 +503,13 @@ function prepareInlineComment(
 function demoteCommentsIntoBody(
   body: string,
   comments: PreparedInlineComment[],
-  record: RunPostingRecord,
-  finalize: (input: string) => string
+  record: RunPostingRecord
 ): string {
   if (comments.length === 0) {
     return body;
   }
   record.demotedToBody += comments.length;
-  // Strip the footer before appending so demoted findings never land after
-  // it; finalize re-appends the footer as the last line.
-  return finalize(appendDemotedFindings(stripReviewBodyFooter(body), comments.map((comment) => comment.finding)));
+  return appendDemotedFindings(body, comments.map((comment) => comment.finding));
 }
 
 function buildPostingBody(

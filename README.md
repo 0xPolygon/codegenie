@@ -215,7 +215,7 @@ Open findings are carried by content across pushes. A Right-side issue stays ope
 
 | Reason | Meaning |
 | --- | --- |
-| `findings` | The current or a previous review has open findings. |
+| `findings` | The current or a previous review has open findings to address before unresolved questions. The review body lists findings without an inline comment. |
 | `incomplete` | Required review work did not complete, including planner-skipped work. |
 | `failed` | Required review work failed. |
 | `unresolved` | Evidence or questions still need human attention. |

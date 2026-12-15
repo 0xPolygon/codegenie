@@ -142,7 +142,6 @@ export function openIssuesAtHead(git: AnchorGit, head: string, diff: UnifiedDiff
   };
 }
 
-export function renderCarriedIssues(issues: OpenReviewIssue[]): string {
-  if (issues.length === 0) return "";
-  return ["## Still open from the previous review", "", ...issues.map((issue) => `- ${inlineCode(issue.path)}`)].join("\n");
+export function renderCarriedIssues(issues: OpenReviewIssue[]): string[] {
+  return issues.map((issue) => `- ${inlineCode(issue.path)} (carried, ${issue.fingerprint.slice(0, 8)})`);
 }

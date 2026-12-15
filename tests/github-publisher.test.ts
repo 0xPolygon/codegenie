@@ -784,6 +784,35 @@ describe("GitHub publisher", () => {
     expect(lane.posts).toHaveLength(1);
   });
 
+  it("lists a duplicate-skipped finding and prioritizes it over unresolved questions", async () => {
+    const diff = parseDiff(RAW_DIFF);
+    const finding = finalFinding({ hunkId: diff.files[0]!.hunks[0]!.id, line: 1 });
+    const result = reviewResult(finding);
+    const question = "Does this apply to existing callers?";
+    result.needsHumanAttention = [{ question, files: [finding.path], symbols: [], reason: "Missing context", confidence: "medium" }];
+    result.postingPlan!.reviewBody = `1 confirmed finding retained from completed work.\n\n- ${question}`;
+    const posts: Array<Parameters<GitHubClient["createReview"]>[1]> = [];
+    const github = fakeGithub({
+      comments: [{ id: "prior", author: "bot", isCodegenie: true, path: finding.path, line: 1,
+        side: "RIGHT", fingerprint: finding.fingerprint }],
+      createReview: async (_number, review) => { posts.push(review); }
+    });
+
+    await expect(maybePublishToGitHub(result, resolved(), {
+      ...defaultConfig, github: { ...defaultConfig.github, reviewMode: "approve" }
+    }, nullTelemetry(), { github, diff })).resolves.toMatchObject({
+      reviewEvent: "REQUEST_CHANGES", reviewReason: "findings", inlinePosted: 0, skippedDuplicates: 1
+    });
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.comments).toEqual([]);
+    expect(posts[0]?.body).toContain(`- \`${finding.path}:1\` · ${finding.title}`);
+    expect(posts[0]?.body).toContain(question);
+    expect(parseVerdictMarker(posts[0]!.body)).toMatchObject({
+      reason: "findings", open: [{ fingerprint: finding.fingerprint }]
+    });
+  });
+
   it("preserves body-only findings when the history lookup fails", async () => {
     const lane = verdictLane();
     const finding = finalFinding({ hunkId: "h", line: 1 });
@@ -791,6 +820,7 @@ describe("GitHub publisher", () => {
     lane.unreadable = true;
     await expect(lane.run(result)).resolves.toMatchObject({ reviewReason: "prior-unknown" });
     expect(lane.posts[0]?.comments).toEqual([]);
+    expect(lane.posts[0]?.body).toContain(`- \`${finding.path}:1\` · ${finding.title}`);
     expect(parseVerdictMarker(lane.posts[0]!.body)?.open).toMatchObject([{ fingerprint: finding.fingerprint, path: finding.path }]);
     lane.unreadable = false;
     await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "prior-unknown", status: "unchanged" });
@@ -841,6 +871,7 @@ describe("GitHub publisher", () => {
     const renamed = parseDiff(git(repo, ["diff", "-M", original, lane.snapshot.headSha]));
     await expect(lane.run(reviewResult(), { diff: renamed })).resolves.toMatchObject({ reviewReason: "findings" });
     expect(parseVerdictMarker(lane.posts.at(-1)!.body)?.open).toMatchObject([{ path: "src/renamed.ts", fingerprint: finding.fingerprint }]);
+    expect(lane.posts.at(-1)?.body).toContain(`- \`src/renamed.ts\` (carried, ${finding.fingerprint.slice(0, 8)})`);
   });
 
   it("settles the fixed anchor and preserves the unchanged one after a diverging rewrite", async () => {
