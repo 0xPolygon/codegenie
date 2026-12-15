@@ -223,14 +223,10 @@ export const defaultConfig: CodegenieConfig = {
     maxTimeMs: 30 * 60 * 1000,
     perPassTimeoutMs: 8 * 60 * 1000,
     budgetBoost: 1,
-    // Primary coverage budget (plan 90): work-denominated so provider latency
-    // can never shrink a review. Re-derived 2026-07-04 after run 0c4d5213/53
-    // (5,921,791 tokens of legitimate work — planner-deep + escalator
-    // ensembles + capped adaptive passes — grazed the 7M cap's 5.95M
-    // soft-stop and went partial); 8M puts the soft-stop at 6.8M, ~15% above
-    // the largest observed legitimate run. A protective ceiling, not a
-    // target.
-    maxBudgetTokens: 8_000_000
+    // Primary coverage budget (plan 90), measured in tokens. The July 8M
+    // ceiling followed a 5.9M-token review. A 705-hunk PR hit that ceiling
+    // after 34 hunks. The owner raised the default on 2026-12-15.
+    maxBudgetTokens: 16_000_000
   },
   github: {
     summaryWhenNoFindings: false,

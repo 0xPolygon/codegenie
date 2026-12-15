@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Raised the default review token ceiling from 8 million to 16 million for large diffs. [#592](https://github.com/0xPolygon/codegenie/issues/592)
+
 ## 0.12.0
 
 ### Added
