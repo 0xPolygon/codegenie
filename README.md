@@ -29,7 +29,7 @@ codegenie provider login openrouter --api-key  # OpenRouter API key setup
 codegenie provider use luna:xhigh                # -> openai/gpt-6-luna
 codegenie provider use opus                      # -> anthropic/claude-opus-5-5
 codegenie provider use gpt-5.5                   # -> openai-codex/gpt-5.5
-codegenie provider use deepseek-v4.1-flash:max   # -> openrouter/deepseek/deepseek-v4.1-flash
+codegenie provider use openrouter/deepseek/deepseek-v4.1-flash-1214:high
 codegenie provider use glm-5.3:max               # -> openrouter/z-ai/glm-5.3
 
 
@@ -38,6 +38,8 @@ codegenie review
 ```
 
 For OpenRouter models with IDs starting with `deepseek/`, Codegenie prefers `deepseek`, `fireworks`, and `together` in that order. OpenRouter can use other eligible endpoints for the same model and applies the account's routing and privacy settings. Codegenie excludes endpoints that declare a precision below 8 bits and allows endpoints with unknown precision. These [OpenRouter routing preferences](https://openrouter.ai/docs/guides/routing/provider-selection) apply to every stage, including repairs. Routing is included in debug request traces and local model-call cache keys.
+
+Strict OpenRouter account guardrails can leave no eligible endpoint and cause a routing 404.
 
 DeepSeek submit calls expose only the submit tool and use `tool_choice: "auto"` to accommodate the named forced-tool rejection observed on DeepSeek V4.1 Flash. Returned submissions still undergo strict validation, and missing submissions have bounded retries. Anthropic models whose thinking cannot be turned off (Pi catalog `thinkingLevelMap.off: null`, including Claude Opus 5.5, Sonnet 5.5, Fable 5.1/5.2 and Fable 5) submit the same way. Codegenie's stage-specific reasoning levels still apply. The overrides live in `src/provider/models-override.ts`.
 
@@ -121,7 +123,7 @@ jobs:
         with:
           # Works with any model!
           model: "openrouter/openai/gpt-6-luna:xhigh"
-          # model: "openrouter/deepseek/deepseek-v4.1-flash:max"
+          # model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high"
           # model: "openrouter/z-ai/glm-5.3:max"
           # model: "anthropic/claude-opus-5:high"
 
@@ -147,7 +149,7 @@ List named models once. `model` stays the default for automatic reviews and a ba
           model: luna                 # default: an alias below, or a full spec
           models: |
             luna:     openrouter/openai/gpt-6-luna:xhigh
-            deepseek: openrouter/deepseek/deepseek-v4.1-flash:max
+            deepseek: openrouter/deepseek/deepseek-v4.1-flash-1214:high
             glm:      openrouter/z-ai/glm-5.3:max
             opus:     anthropic/claude-opus-5:high
 ```
@@ -160,7 +162,7 @@ List named models once. `model` stays the default for automatic reviews and a ba
 - **A mistyped name still cancels.** `codegenie review opsu` starts a run that supersedes the running review, then only posts the reply — the same "any comment supersedes" trade-off described below.
 - **Inline comments accumulate across models.** A `codegenie review opus` run after an automatic review posts its own inline findings. Duplicate suppression only matches unchanged wording, so two models reporting the same issue both appear. That is expected for a second opinion.
 
-The GitHub Action uses only the built-in pi-ai model catalog.
+The GitHub Action uses pi-ai's built-in catalog and Codegenie's bundled OpenRouter snapshot.
 
 ### Advanced: per-stage Action models
 
@@ -266,23 +268,24 @@ codegenie provider use openai-codex/luna:high
 codegenie use openai-codex:luna:high
 ```
 
-The full list of supported models — every provider, model id, context window, and reasoning levels — lives in [models.md](./models.md) (generated from the [models.dev](https://models.dev) registry; regenerate with `make models-list`).
+The reference model list includes provider, model ID, context window, and reasoning levels. Regenerate it with `make models-list`. Run `codegenie provider models --all` to list the models in your installation. [Model list](./models.md)
 
 `provider use` fuzzy-matches model IDs in this order: exact ID, prefix, tail, substring. A provider selector scopes that same search to one authenticated provider. Without a selector, the command prints the chosen provider and other close matches. If providers tie for the best match, it keeps your current provider if it is among them. Otherwise it asks you to choose. Within one provider, the later-listed model wins a tie.
 
-A `:reasoning` suffix sets the level in the same step (`use deepseek-v4.1-flash:max`); an unsupported level is normalized to a supported one and the command prints and saves the effective level. Exact supported levels are preserved. Fallback preferences are `minimal → low`, `medium → high`, and `xhigh → max`; if that target is unavailable, choose the next supported level above it, or the highest available. This also applies to `provider config set-reasoning`; `:auto` clears the stored level. Models with no advertised reasoning levels retain the existing behavior. Credentials and defaults live under `~/.codegenie/`, never in the repository. Supported lanes include Anthropic (API key) and OpenAI via both the API and ChatGPT-plan Codex OAuth — all on each provider's current APIs.
+A `:reasoning` suffix sets the level in the same step (`use deepseek-v4.1-flash-1214:high`); an unsupported level is normalized to a supported one and the command prints and saves the effective level. Exact supported levels are preserved. Fallback preferences are `minimal → low`, `medium → high`, and `xhigh → max`; if that target is unavailable, choose the next supported level above it, or the highest available. This also applies to `provider config set-reasoning`; `:auto` clears the stored level. Models with no advertised reasoning levels retain the existing behavior. Credentials and defaults live under `~/.codegenie/`, never in the repository. Supported lanes include Anthropic (API key) and OpenAI via both the API and ChatGPT-plan Codex OAuth — all on each provider's current APIs.
 
 ### Sync newer OpenRouter models
 
+Codegenie ships an OpenRouter snapshot that includes models such as DeepSeek V4.1 Flash 1214. When an ID exists in more than one catalog, pi-ai's built-in entry wins, followed by your synced entry and then the bundled entry. The GitHub Action uses the built-in and bundled catalogs. The CLI also reads the user catalog.
+
 ```bash
-codegenie models sync openrouter
 codegenie provider models --all 1214
 codegenie use openrouter/deepseek/deepseek-v4.1-flash-1214:high
 ```
 
-The sync command fetches pi.dev's catalog for your installed pi-ai version without sending provider credentials. It writes `models.json` under `CODEGENIE_HOME` (default `~/.codegenie`) and lists additions, built-in entries it pruned, and skipped rows. OpenRouter chat models are supported. Run sync again after upgrading pi-ai to refresh the file. The built-in catalog always takes precedence when it contains the same provider and model ID. The GitHub Action uses the built-in catalog exclusively.
+Run `codegenie models sync openrouter` to get newer OpenRouter models. The command fetches pi.dev's OpenRouter chat catalog for your installed pi-ai version without sending provider credentials. It writes `models.json` under `CODEGENIE_HOME` (default `~/.codegenie`) and lists additions, entries now built in, and skipped rows. Run sync again after upgrading pi-ai to refresh your file. Codegenie uses the bundled snapshot only with the pi-ai version it was generated for. Maintainers refresh it with `pnpm models-bundle`.
 
-Synced prices in `provider models` are listed rates for reference. Reviews use provider-reported charges for synced models. If a charge is missing, the review reports unknown cost and live evals with a cost cap fail that cap check.
+In `provider models`, rates marked `local` or `bundled` are for reference. Reviews use provider-reported charges for both sources. If a charge is missing, the review reports unknown cost and live evals with a cost cap fail that cap check.
 
 ## Configuration
 

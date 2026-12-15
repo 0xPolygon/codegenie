@@ -10,6 +10,7 @@ import { loadEvalArtifacts } from "../src/evals/eval-artifacts.js";
 import { scoreEvalRun } from "../src/evals/eval-scoring.js";
 import { parseStageModels } from "../src/github-action/models.js";
 import type { PiAiAdapter, PiAssistantMessage, PiToolCall } from "../src/llm/llm-runner.js";
+import { createRealPiAiAdapter } from "../src/llm/pi-runner.js";
 import { buildRepositoryToolDefinitions } from "../src/llm/tool-definitions.js";
 import { reviewCacheFingerprint, runReview } from "../src/pipeline/review-runner.js";
 import { renderMarkdownReview } from "../src/output/markdown-renderer.js";
@@ -129,6 +130,39 @@ describe("phase 6 live review path", () => {
       expect.objectContaining({ stage: 7, provider: "scripted", model: "scripted-model", toolSurface: "current" }),
       expect.objectContaining({ stage: 9, provider: "scripted", model: "scripted-model", reasoningConfigured: "medium", toolSurface: "current" }),
       expect.objectContaining({ stage: 10, provider: "anthropic", model: "composer", reasoningConfigured: "low" })]));
+  });
+
+  it("records the bundled model in run.json when a progress observer is attached", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) { return total / Math.max(1, count); }\n");
+    const base = commitAll(repo, "base");
+    writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) { return total / count; }\n");
+    const head = commitAll(repo, "change");
+    const codegenieHome = mkdtempSync(path.join(tmpdir(), "codegenie-bundled-run-"));
+    const runArtifactDir = path.join(codegenieHome, "run");
+    const model = "deepseek/deepseek-v4.1-flash-1214";
+    const cfg = liveConfig(runArtifactDir);
+    const config: CodegenieConfig = { ...cfg, llm: { ...cfg.llm, provider: "openrouter", model, reasoning: "high" } };
+    const onTelemetryEvent = vi.fn();
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only-bundled-key");
+    try {
+      const real = createRealPiAiAdapter({ codegenieHome });
+      const resolved = await real.resolveModel({ provider: "openrouter", model });
+      expect(resolved?.catalogUse?.source).toBe("bundled");
+      const scripted = liveReviewAdapter({ exerciseRecovery: false });
+      await runReview({ mode: "commit_range", startCommit: base, endCommit: head }, config, {
+        repoRoot: repo, runArtifactDir, codegenieHome, onTelemetryEvent,
+        piAdapter: { ...scripted, resolveModel: () => resolved }
+      });
+      expect(onTelemetryEvent).toHaveBeenCalled();
+      const { modelCatalog } = JSON.parse(readFileSync(path.join(runArtifactDir, "run.json"), "utf8"));
+      expect(modelCatalog).toMatchObject({
+        local: null, bundled: { state: "loaded", sha256: expect.stringMatching(/^[\da-f]{64}$/u) },
+        modelsUsed: { [`openrouter/${model}`]: { source: "bundled", bundled: { id: model } } }
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("replays model calls across worktrees and operational settings, with a miss on a budget change", async () => {

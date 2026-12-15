@@ -650,6 +650,9 @@ function observeTelemetry(
   if (recorder.snapshotModelsUsed !== undefined) {
     observed.snapshotModelsUsed = recorder.snapshotModelsUsed.bind(recorder);
   }
+  if (recorder.recordModelCatalogUse !== undefined) {
+    observed.recordModelCatalogUse = recorder.recordModelCatalogUse.bind(recorder);
+  }
   return observed;
 }
 

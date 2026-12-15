@@ -163,6 +163,7 @@ describe("package build scaffold", () => {
       const artifact = packed[0];
       expect(artifact?.files.filter((file) => /^(?:evals\/runner\/|dist\/evals\/runner\/)/u.test(file.path))).toEqual([]);
       expect(artifact?.files.map((file) => file.path)).toEqual(expect.arrayContaining([
+        "bundled-models.json",
         "dist/cli/skill.js",
         "bundled-skills/core/code-review.md",
         "bundled-skills/core/tests.md",
@@ -270,6 +271,12 @@ describe("package build scaffold", () => {
       // An installed codegenie must not pull it in through any path.
       expect(existsSync(path.join(consumerDirectory, "node_modules", "tree-sitter"))).toBe(false);
       assertInstalledAgentSkill(consumerDirectory, path.join(sandbox, "codegenie-home"));
+      const cliPath = path.join(consumerDirectory, "node_modules/@0xsequence/codegenie/dist/cli/main.js");
+      const models = execFileSync(process.execPath, [cliPath, "provider", "models", "--all", "1214"], {
+        cwd: consumerDirectory, env: { CODEGENIE_HOME: path.join(sandbox, "catalog-home") }, encoding: "utf8"
+      });
+      expect(models).toContain("deepseek/deepseek-v4.1-flash-1214");
+      expect(models).toContain("[bundled, listed USD/M");
 
       const smokePath = path.join(consumerDirectory, "smoke.mjs");
       writeFileSync(smokePath, `

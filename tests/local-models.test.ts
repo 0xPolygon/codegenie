@@ -5,7 +5,8 @@ import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { getCodegeniePaths } from "../src/config/paths.js";
 import {
-  LOCAL_CATALOG_SOURCE, localBuiltinModels, projectShardRow, readLocalCatalog, type LocalModelEntry
+  LOCAL_CATALOG_SOURCE, bundledCatalogStatus, localBuiltinModels, localModelsFileSchema,
+  projectShardRow, readLocalCatalog, type LocalModelEntry
 } from "../src/provider/local-models.js";
 import { modelThinkingLevels, normalizeReasoningLevel } from "../src/provider/reasoning.js";
 
@@ -117,13 +118,49 @@ describe("local catalog boundary", () => {
     }
   );
 
-  test("explicit disable prevents loading a valid file", async () => {
+  test("explicit disable skips the user file and keeps the bundle", async () => {
     vi.resetModules();
     const loader = await import("../src/provider/local-models.js");
     const home = paths();
     writeFileSync(home.modelsPath, JSON.stringify({ ...header, providers: { openrouter: { models: [localFixture()] } } }));
     loader.disableLocalCatalog();
     expect(loader.localCatalogStatus(home).state).toBe("disabled");
-    expect(loader.localCatalogModels(provider, localBuiltinModels(provider), home)).toEqual([]);
+    const model = loader.supplementalCatalogModels(provider, localBuiltinModels(provider), home).find(entry => entry.id === id);
+    expect(model).toMatchObject({ label: "bundled", provider });
+  });
+
+  test("the shipped bundle passes the same schema and loader for the pinned pi-ai version", () => {
+    const raw: unknown = JSON.parse(readFileSync(new URL("../bundled-models.json", import.meta.url), "utf8"));
+    const checked = localModelsFileSchema.parse(raw);
+    const { models } = checked.providers.openrouter!;
+    expect(checked.syncedForPiAi).toBe(PI_AI_VERSION);
+    expect(models.filter(({ id }) => id.endsWith(":free"))).toEqual([]);
+    expect(models).toEqual(expect.arrayContaining([expect.objectContaining({
+      id, thinkingLevelMap: expect.objectContaining({ high: "high" })
+    })]));
+    expect(bundledCatalogStatus()).toMatchObject({ state: "loaded", loaded: models.length, shadowed: 0, rejected: [] });
+  });
+
+  test("ignores an incompatible bundle with one notice and still loads the user catalog", async () => {
+    vi.resetModules();
+    vi.doMock("@earendil-works/pi-ai", async (importOriginal) => ({
+      ...await importOriginal<typeof import("@earendil-works/pi-ai")>(), PI_AI_VERSION: "0.0.0"
+    }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const loader = await import("../src/provider/local-models.js");
+      const home = paths();
+      const builtin = localBuiltinModels(provider);
+      expect(loader.supplementalCatalogModels(provider, builtin, home)).toEqual([]);
+      expect(loader.bundledCatalogStatus()).toMatchObject({ state: "ignored", loaded: 0, syncedForPiAi: PI_AI_VERSION });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("bundled-models.json ignored"));
+      const withUser = paths();
+      writeFileSync(withUser.modelsPath, JSON.stringify({ ...header, providers: { openrouter: { models: [localFixture()] } } }));
+      expect(loader.supplementalCatalogModels(provider, builtin, withUser)).toMatchObject([{ id, label: "synced" }]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock("@earendil-works/pi-ai");
+      vi.resetModules();
+    }
   });
 });

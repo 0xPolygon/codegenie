@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0
+
+### Added
+
+- Codegenie ships a version-matched OpenRouter catalog so the CLI and GitHub Action can use models such as DeepSeek V4.1 Flash 1214 without a separate sync. [#583](https://github.com/0xPolygon/codegenie/issues/583) · [PR #591](https://github.com/0xPolygon/codegenie/pull/591)
+
 ## 0.11.0
 
 ### Added

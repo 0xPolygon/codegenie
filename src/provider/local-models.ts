@@ -1,4 +1,4 @@
-import type { Api, Model } from "@earendil-works/pi-ai";
+import { PI_AI_VERSION, type Api, type Model } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { CompatSchemasByApi } from "@earendil-works/pi-ai/providers/compat-schema";
 import { createHash } from "node:crypto";
@@ -99,8 +99,11 @@ export type LocalCatalogStatus = {
   rejected: { provider: string; id: string; reason: string }[];
   warnings: string[];
 };
-type Catalog = { status: LocalCatalogStatus; entries: Map<string, { entry: LocalModelEntry; model: Model<Api> }> };
+type CatalogSource = "local" | "bundled";
+type CatalogEntry = { source: CatalogSource; entry: LocalModelEntry; model: Model<Api> };
+type Catalog = { status: LocalCatalogStatus; entries: Map<string, CatalogEntry> };
 const snapshots = new Map<string, Catalog>();
+let bundled: Catalog | undefined;
 let disabled = false;
 
 export function disableLocalCatalog(): void {
@@ -168,7 +171,7 @@ export function projectShardRow(
   return result.success ? { entry: result.data } : { skip: fieldError(result.error) };
 }
 
-function resolveEntry(provider: string, row: unknown, builtin: readonly Model<Api>[]) {
+function resolveEntry(provider: string, row: unknown, builtin: readonly Model<Api>[], source: CatalogSource) {
   const api = rawField(row, "api");
   if (!supportedLocalApi(provider, api)) return { reason: "unsupported-provider-api" } as const;
   const baseUrl = trustedLocalEndpoint(provider, "openai-completions", builtin);
@@ -177,26 +180,31 @@ function resolveEntry(provider: string, row: unknown, builtin: readonly Model<Ap
   if (!parsed.success) return { reason: fieldError(parsed.error) } as const;
   const { listedPrice: _listed, compat, inputLimits, ...fields } = parsed.data;
   const model: Model<Api> = {
-    ...fields, type: "chat", provider, baseUrl, cost: { ...emptyRates }, label: "synced",
+    ...fields, type: "chat", provider, baseUrl, cost: { ...emptyRates }, label: source === "local" ? "synced" : "bundled",
     // Strict parsing of the JSON leaves absent optional properties absent.
     ...(compat === undefined ? {} : { compat: compat as NonNullable<Model<"openai-completions">["compat"]> }),
     ...(inputLimits === undefined ? {} : { inputLimits: inputLimits as NonNullable<Model<Api>["inputLimits"]> })
   };
-  return { model, entry: parsed.data };
+  return { model, entry: parsed.data, source };
 }
 
 export function readLocalCatalog(
   paths: Pick<CodegeniePaths, "modelsPath">,
   builtinModels = localBuiltinModels
 ): Catalog {
+  return readCatalog(paths.modelsPath, "local", builtinModels);
+}
+
+function readCatalog(file: string | URL, source: CatalogSource, builtinModels = localBuiltinModels): Catalog {
+  const name = source === "local" ? "models.json" : "bundled-models.json";
   const catalog: Catalog = { status: status("absent"), entries: new Map() };
   let bytes: Buffer;
   try {
-    bytes = readFileSync(paths.modelsPath);
+    bytes = readFileSync(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       catalog.status.state = "ignored";
-      catalog.status.warnings.push("models.json could not be read");
+      catalog.status.warnings.push(`${name} could not be read`);
     }
     return catalog;
   }
@@ -206,17 +214,22 @@ export function readLocalCatalog(
     data = JSON.parse(bytes.toString("utf8"));
   } catch {
     catalog.status.state = "ignored";
-    catalog.status.warnings.push("models.json is not valid JSON");
+    catalog.status.warnings.push(`${name} is not valid JSON`);
     return catalog;
   }
   const parsed = rawFileSchema.safeParse(data);
   if (!parsed.success) {
     catalog.status.state = "ignored";
-    catalog.status.warnings.push(`models.json ignored: ${fieldError(parsed.error)}`);
+    catalog.status.warnings.push(`${name} ignored: ${fieldError(parsed.error)}`);
     return catalog;
   }
   const { providers, ...metadata } = parsed.data;
   Object.assign(catalog.status, metadata, { state: "loaded" });
+  if (source === "bundled" && metadata.syncedForPiAi !== PI_AI_VERSION) {
+    catalog.status.state = "ignored";
+    catalog.status.warnings.push(`${name} ignored: synced for pi-ai ${metadata.syncedForPiAi}; installed pi-ai is ${PI_AI_VERSION}`);
+    return catalog;
+  }
   for (const [provider, value] of Object.entries(providers)) {
     const section = rawSectionSchema.safeParse(value);
     if (!section.success) {
@@ -231,7 +244,7 @@ export function readLocalCatalog(
         catalog.status.shadowed += 1;
         continue;
       }
-      const resolved = resolveEntry(provider, row, builtin);
+      const resolved = resolveEntry(provider, row, builtin, source);
       const key = `${provider}/${id}`;
       if ("reason" in resolved) {
         catalog.status.rejected.push({ provider, id, reason: resolved.reason });
@@ -259,18 +272,33 @@ export function localCatalogStatus(paths = getCodegeniePaths()): LocalCatalogSta
   return snapshot(paths).status;
 }
 
-export function localCatalogModels(provider: string, builtin: readonly Model<Api>[], paths = getCodegeniePaths()): Model<Api>[] {
-  const builtinIds = new Set(builtin.map(model => model.id));
-  return [...snapshot(paths).entries.values()].flatMap(({ entry, model }) => {
-    const baseUrl = trustedLocalEndpoint(provider, entry.api, builtin);
-    return model.provider === provider && baseUrl === model.baseUrl && !builtinIds.has(entry.id) ? [model] : [];
-  });
+function bundledSnapshot(): Catalog {
+  if (bundled === undefined) {
+    bundled = readCatalog(new URL("../../bundled-models.json", import.meta.url), "bundled");
+    for (const warning of bundled.status.warnings) console.warn(warning);
+  }
+  return bundled;
 }
 
-export function localCatalogEntry(provider: string, id: string, paths = getCodegeniePaths()): LocalModelEntry | undefined {
-  return snapshot(paths).entries.get(`${provider}/${id}`)?.entry;
+export function bundledCatalogStatus(): LocalCatalogStatus {
+  return bundledSnapshot().status;
 }
 
-export function isLocalModel(provider: string, id: string, paths = getCodegeniePaths()): boolean {
-  return localCatalogEntry(provider, id, paths) !== undefined;
+export function supplementalCatalogModels(provider: string, builtin: readonly Model<Api>[], paths = getCodegeniePaths()): Model<Api>[] {
+  const seen = new Set(builtin.map(model => model.id));
+  const baseUrl = trustedLocalEndpoint(provider, "openai-completions", builtin);
+  const models: Model<Api>[] = [];
+  for (const catalog of [snapshot(paths), bundledSnapshot()]) {
+    for (const { model } of catalog.entries.values()) {
+      if (model.provider !== provider || model.baseUrl !== baseUrl || seen.has(model.id)) continue;
+      seen.add(model.id);
+      models.push(model);
+    }
+  }
+  return models;
+}
+
+export function supplementalCatalogEntry(provider: string, id: string, paths = getCodegeniePaths()): CatalogEntry | undefined {
+  const key = `${provider}/${id}`;
+  return snapshot(paths).entries.get(key) ?? bundledSnapshot().entries.get(key);
 }

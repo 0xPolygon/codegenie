@@ -9,7 +9,7 @@ import {
 import path from "node:path";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
 import { getCodegeniePaths } from "../config/paths.js";
-import { localCatalogStatus } from "../provider/local-models.js";
+import { bundledCatalogStatus, localCatalogStatus } from "../provider/local-models.js";
 import { randomBytes } from "node:crypto";
 import type {
   CodegenieConfig,
@@ -567,7 +567,10 @@ class RunTelemetryImpl {
       runId: this.runId,
       codegenieVersion: codegenieRuntime.packageVersion,
       codegenieRuntime,
-      modelCatalog: { piAi: PI_AI_VERSION, local: this.localModelCatalog, modelsUsed: Object.fromEntries(this.modelsUsed) },
+      modelCatalog: {
+        piAi: PI_AI_VERSION, local: this.localModelCatalog, bundled: bundledCatalogStatus(),
+        modelsUsed: Object.fromEntries(this.modelsUsed)
+      },
       nodeVersion: process.version,
       argv: this.metadata.argv ?? process.argv,
       repoRoot: this.metadata.repoRoot ?? this.repoRoot ?? null,
