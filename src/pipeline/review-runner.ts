@@ -1070,7 +1070,7 @@ function hasPolicySkippedHunks(files: DiffFile[], decisions: FileFilterDecision[
     if (file === undefined) return false;
     const patterns = decision.provenance.some(({ fact, source }) =>
       fact === "isVendored" || (fact === "isGenerated" && source === "filename"));
-    if (patterns) return file.status === "added" || file.status === "renamed";
+    if (patterns) return file.status === "added" || file.status === "renamed" || file.status === "copied";
     return file.hunks.length > 0 && !decision.provenance.some(({ fact, source }) =>
       fact === "isLockfile" || fact === "isBinary" ||
       (!repoSkipSvgReview && source === "config" && decision.reason.startsWith("SVG review disabled")));

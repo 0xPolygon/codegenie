@@ -109,6 +109,7 @@ describe("phase 7 GitHub pipeline integration", () => {
     ["vendor/auth.ts", "added", "REQUEST_CHANGES"],
     ["auth.generated.ts", "renamed", "REQUEST_CHANGES"],
     ["vendor/auth.ts", "renamed", "REQUEST_CHANGES"],
+    ["vendor/auth.ts", "copied", "REQUEST_CHANGES"],
     ["auth.generated.ts", "modified", "APPROVE"],
     ["vendor/auth.ts", "modified", "APPROVE"],
     ["pnpm-lock.yaml", "added", "APPROVE"],
@@ -116,18 +117,25 @@ describe("phase 7 GitHub pipeline integration", () => {
   ] as const)("posts the expected verdict for a skipped %s file when %s", async (filePath, change, event) => {
     const repo = initRepo();
     writeRepoFile(repo, "app.ts", "export const value = 1;\n");
+    const original = "export const allowed = true;\n";
     if (change !== "added") {
-      writeRepoFile(repo, change === "renamed" ? "auth.ts" : filePath, "export const allowed = true;\n");
+      writeRepoFile(repo, change === "modified" ? filePath : "auth.ts", original);
     }
     const base = commitAll(repo, "base");
     writeRepoFile(repo, "app.ts", "export const value = 2;\n");
     if (change === "renamed") {
       mkdirSync(path.dirname(path.join(repo, filePath)), { recursive: true });
       git(repo, ["mv", "auth.ts", filePath]);
+    } else if (change === "copied") {
+      writeRepoFile(repo, "auth.ts", original + "export const enabled = false;\n");
+      writeRepoFile(repo, filePath, original);
     } else {
       writeRepoFile(repo, filePath, filePath.endsWith(".bin") ? "fixture\0data" : "export const allowed = false;\n");
     }
     const head = commitAll(repo, "head");
+    if (change === "copied") {
+      expect(git(repo, ["diff", "--find-copies", "--name-status", base, head])).toContain(`C100\tauth.ts\t${filePath}\n`);
+    }
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-skip-")), "pr-review");
     const config = phase7Config(runArtifactDir);
     config.github = { ...config.github, reviewMode: "approve" };
@@ -135,7 +143,7 @@ describe("phase 7 GitHub pipeline integration", () => {
       repoRoot: repo, runArtifactDir, postGithubComments: true, github: fakeGithub(base, head, []),
       writeOutput: () => undefined
     });
-    expect(result.coverage.reviewedHunks).toBe(1);
+    expect(result.coverage.reviewedHunks).toBe(change === "copied" ? 2 : 1);
     expect(result.posting).toMatchObject({ reviewEvent: event });
     expect(result.posting?.reviewReason).toBe(event === "REQUEST_CHANGES" ? "policy-changed" : undefined);
   });
