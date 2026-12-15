@@ -37,7 +37,7 @@ type PublishOptions = {
   diff?: UnifiedDiff;
   provenance?: ReviewBodyProvenance;
   skipInlineComments?: boolean;
-  policyChanged?: boolean;
+  policyExclusions?: ReadonlyArray<{ name: string; reason: string }>;
   plannerSkipped?: boolean;
   postRequested?: boolean;
   verdictOnly?: boolean;
@@ -139,19 +139,16 @@ export async function maybePublishToGitHub(
   const open = new Map<string, OpenReviewIssue>();
   let verdict: ReviewVerdict | undefined;
   let carried: OpenReviewIssue[] = [];
+  let policyTriggers: string[] = [];
   if (approve) {
     for (const finding of published) {
       open.set(finding.fingerprint, await anchors.finding(finding));
     }
     const health = healthForResult(finalReview).status;
-    const policyChanged = opts.policyChanged === true || diff.files.some((file) =>
-      [file.path, file.oldPath].some((path) => path !== undefined && (
-        path === "codegenie.toml" || path === ".codegenie" || path.startsWith(".codegenie/") ||
-        path === ".github/workflows" || path.startsWith(".github/workflows/")
-      )));
+    policyTriggers = policyTriggerLines(diff, opts.policyExclusions ?? []);
     const noHunks = finalReview.coverage.reviewedHunks === 0;
     let blocked: Exclude<GitHubReviewReason, "refused"> | undefined = previous.unknown || unreadableComments ? "prior-unknown" :
-      policyChanged ? "policy-changed" : health === "failed" ? "failed" :
+      policyTriggers.length > 0 ? "policy-changed" : health === "failed" ? "failed" :
         opts.plannerSkipped === true || health === "incomplete" ? "incomplete" : undefined;
     const prior = new Map<string, OpenReviewIssue>();
     for (const { open: issues } of previous.markers) {
@@ -238,7 +235,10 @@ export async function maybePublishToGitHub(
       const refused = record.verdictFallback !== undefined;
       const summary = refused ? REFUSAL_BODY : verdictSummary(active);
       const approvalQuestions = !refused && active.event === "APPROVE" ? renderApprovalQuestions(finalReview) : undefined;
-      report = [summary, openFindings, approvalQuestions ?? report].filter(Boolean).join("\n\n");
+      const policy = !refused && active.reason === "policy-changed" ? [
+        "## Policy changes and exclusions", "", ...policyTriggers, "", "A person needs to review and approve this PR."
+      ].join("\n") : "";
+      report = [summary, policy, openFindings, approvalQuestions ?? report].filter(Boolean).join("\n\n");
       marker = formatVerdictMarker(refused ? { ...active, event: "COMMENT", reason: "refused" } : active);
     }
     return github.createReview(pr.number, { ...request, body: finalizeReviewBody(report, provenance, marker), commitId: snapshot.headSha });
@@ -299,6 +299,17 @@ class ReviewMoved extends Error {
 
 function movedError(number: number): CodegenieError {
   return new CodegenieError("github_post_failed", `PR #${number} changed while review was running; re-run codegenie before posting comments`);
+}
+
+function policyTriggerLines(diff: UnifiedDiff, exclusions: NonNullable<PublishOptions["policyExclusions"]>): string[] {
+  const paths = new Set(diff.files.flatMap(({ path, oldPath }) => [path, oldPath].filter((name): name is string =>
+    name !== undefined && (name === "codegenie.toml" || name === ".codegenie" || name.startsWith(".codegenie/") ||
+      name === ".github/workflows" || name.startsWith(".github/workflows/")))));
+  const reasons = [...paths].sort().map((name) => `- ${inlineCode(name)} · protected path changed`);
+  for (const { name, reason } of exclusions) {
+    reasons.push(`- ${inlineCode(name)} · ${reason}`);
+  }
+  return reasons;
 }
 
 function renderBodyFindings(findings: FinalFinding[], carried: OpenReviewIssue[]): string {

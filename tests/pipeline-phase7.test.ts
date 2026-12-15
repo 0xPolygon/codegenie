@@ -93,14 +93,23 @@ describe("phase 7 GitHub pipeline integration", () => {
         config.classification = { pathRules: [{ pattern: "lib.ts", processingMode: "skip", reason: "fixture" }] };
       }
       if (kind === "repo-disabled lens") config.lenses.disabled = ["core/tests"];
+      const posted: Array<{ comments: unknown[]; body: string }> = [];
       const result = await runReview({ mode: "github_pr", prNumber: 44 }, config, {
         repoRoot: repo, runArtifactDir, postGithubComments: true,
-        github: fakeGithub(base, head, []), repoLensesDisabled: kind === "repo-disabled lens",
+        github: fakeGithub(base, head, posted), repoLensesDisabled: kind === "repo-disabled lens",
         repoSkipSvgReview: kind === "repo SVG skip",
         writeOutput: () => undefined
       });
       expect(result.coverage.reviewedHunks).toBeGreaterThan(0);
       expect(result.posting).toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "policy-changed" });
+      expect(posted[0]?.body).toContain("A person needs to review and approve this PR.");
+      const explanation = {
+        pathRules: "- `lib.ts` · repository pathRules skip",
+        "generated marker": "- `lib.ts` · generated content marker",
+        "repo-disabled lens": "- `core/tests` · lens disabled by repository config",
+        "repo SVG skip": "- `diagram.svg` · SVG review disabled (review.skipSvgReview)"
+      };
+      expect(posted[0]?.body).toContain(explanation[kind]);
     }
   );
 
@@ -139,13 +148,18 @@ describe("phase 7 GitHub pipeline integration", () => {
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-skip-")), "pr-review");
     const config = phase7Config(runArtifactDir);
     config.github = { ...config.github, reviewMode: "approve" };
+    const posted: Array<{ comments: unknown[]; body: string }> = [];
     const result = await runReview({ mode: "github_pr", prNumber: 44 }, config, {
-      repoRoot: repo, runArtifactDir, postGithubComments: true, github: fakeGithub(base, head, []),
+      repoRoot: repo, runArtifactDir, postGithubComments: true, github: fakeGithub(base, head, posted),
       writeOutput: () => undefined
     });
     expect(result.coverage.reviewedHunks).toBe(change === "copied" ? 2 : 1);
     expect(result.posting).toMatchObject({ reviewEvent: event });
     expect(result.posting?.reviewReason).toBe(event === "REQUEST_CHANGES" ? "policy-changed" : undefined);
+    if (event === "REQUEST_CHANGES") {
+      const kind = filePath.startsWith("vendor/") ? "vendored" : "generated";
+      expect(posted[0]?.body).toContain(`- \`${filePath}\` · skipped ${change} ${kind} file`);
+    }
   });
 
   it("blocks approval when the repo enabled list removes a lens enabled in user config", async () => {

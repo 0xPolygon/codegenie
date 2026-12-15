@@ -910,6 +910,26 @@ describe("GitHub publisher", () => {
     }
   );
 
+  it("explains both protected paths in a rename and asks for human approval", async () => {
+    const lane = verdictLane();
+    const diff = parseDiff([
+      "diff --git a/.codegenie/old.md b/.github/workflows/new.md",
+      "similarity index 100%",
+      "rename from .codegenie/old.md",
+      "rename to .github/workflows/new.md",
+      ""
+    ].join("\n"));
+    await expect(lane.run(reviewResult(), { diff })).resolves.toMatchObject({ reviewReason: "policy-changed" });
+    expect(lane.posts[0]?.body).toContain([
+      "## Policy changes and exclusions",
+      "",
+      "- `.codegenie/old.md` · protected path changed",
+      "- `.github/workflows/new.md` · protected path changed",
+      "",
+      "A person needs to review and approve this PR."
+    ].join("\n"));
+  });
+
   it.each([
     ["no-hunks", { reviewedHunks: 0 }],
     ["incomplete", { partial: true }],

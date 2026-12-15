@@ -155,12 +155,12 @@ export async function runReview(
   let failureTarget: ResolvedReviewInput | undefined;
   let postingStarted = false;
   let plannerSkipped = false;
-  let policyChanged = false;
+  let policyExclusions: ReturnType<typeof policyExcludedFiles> = [];
   const publishOptions = () => ({
     ...(overrides.github !== undefined ? { github: overrides.github } : {}),
     ...(overrides.skipGithubInlineComments === true ? { skipInlineComments: true } : {}),
     ...(overrides.onPosting !== undefined ? { onPosting: overrides.onPosting } : {}),
-    policyChanged, plannerSkipped, verdictIdentityAllowed, postRequested: overrides.postGithubComments === true
+    policyExclusions, plannerSkipped, verdictIdentityAllowed, postRequested: overrides.postGithubComments === true
   });
 
   try {
@@ -224,7 +224,7 @@ export async function runReview(
     });
 
     const { kept, decisions } = await filterDiffFiles(resolved, diff, config, run.telemetry, gitOptions);
-    policyChanged ||= hasPolicySkippedHunks(diff.files, decisions, overrides.repoSkipSvgReview === true);
+    policyExclusions = policyExcludedFiles(diff.files, decisions, overrides.repoSkipSvgReview === true);
     throwIfHardAborted(run);
     await run.telemetry.writeArtifact("file-filter-decisions.json", decisions);
     run.telemetry.event({
@@ -272,9 +272,12 @@ export async function runReview(
     const repoIndex = await buildRepositoryIndex(resolved, kept, fileFacts, config, run.telemetry, gitOptions);
     throwIfHardAborted(run);
     const services = await createPipelineServices(config, repoRoot, resolved, run, overrides);
-    policyChanged ||= services.lensRegistry.allLenses().some((lens) => !lens.enabled &&
-      (overrides.repoRemovedEnabledLenses?.includes(lens.id) ||
-        (overrides.repoLensesDisabled === true && lens.enabledByDefault && config.lenses.disabled.includes(lens.id))));
+    for (const lens of services.lensRegistry.allLenses()) {
+      if (!lens.enabled && (overrides.repoRemovedEnabledLenses?.includes(lens.id) ||
+          (overrides.repoLensesDisabled === true && lens.enabledByDefault && config.lenses.disabled.includes(lens.id)))) {
+        policyExclusions.push({ name: lens.id, reason: "lens disabled by repository config" });
+      }
+    }
     if (services.runner.stageModels) {
       run.telemetry.event({ stage: 0, level: "info", message: "stage_models", data: { models: services.runner.stageModels } });
     }
@@ -1062,18 +1065,25 @@ function localUntrackedNotice(resolved: ResolvedReviewInput): string | undefined
   return `Omitted ${count} untracked file${count === 1 ? "" : "s"}. Use \`--include-untracked\` to include them in an uncommitted review.`;
 }
 
-function hasPolicySkippedHunks(files: DiffFile[], decisions: FileFilterDecision[], repoSkipSvgReview: boolean): boolean {
+function policyExcludedFiles(files: DiffFile[], decisions: FileFilterDecision[], repoSkipSvgReview: boolean): Array<{ name: string; reason: string }> {
   const byPath = new Map(files.map((file) => [file.path, file]));
-  return decisions.some((decision) => {
-    if (decision.action !== "skip") return false;
+  return decisions.flatMap((decision) => {
+    if (decision.action !== "skip") return [];
     const file = byPath.get(decision.path);
-    if (file === undefined) return false;
-    const patterns = decision.provenance.some(({ fact, source }) =>
+    if (file === undefined) return [];
+    const pattern = decision.provenance.find(({ fact, source }) =>
       fact === "isVendored" || (fact === "isGenerated" && source === "filename"));
-    if (patterns) return file.status === "added" || file.status === "renamed" || file.status === "copied";
-    return file.hunks.length > 0 && !decision.provenance.some(({ fact, source }) =>
+    if (pattern !== undefined) {
+      if (file.status !== "added" && file.status !== "renamed" && file.status !== "copied") return [];
+      const kind = pattern.fact === "isVendored" ? "vendored" : "generated";
+      return [{ name: file.path, reason: `skipped ${file.status} ${kind} file` }];
+    }
+    if (file.hunks.length === 0 || decision.provenance.some(({ fact, source }) =>
       fact === "isLockfile" || fact === "isBinary" ||
-      (!repoSkipSvgReview && source === "config" && decision.reason.startsWith("SVG review disabled")));
+      (!repoSkipSvgReview && source === "config" && decision.reason.startsWith("SVG review disabled")))) return [];
+    const skipReason = decision.reason === "configured skip rule" ? "repository pathRules skip" :
+      decision.reason === "generated file" ? "generated content marker" : decision.reason;
+    return [{ name: file.path, reason: skipReason }];
   });
 }
 
