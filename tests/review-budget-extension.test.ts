@@ -81,6 +81,22 @@ describe("budget extension for planned packets", () => {
     expect(event.mock.calls.filter(([entry]) => entry.message === "budget_extended_for_plan")).toHaveLength(1);
   });
 
+  it("keeps the original limits when the scaled Stage 7 allowance is still below usage", () => {
+    const event = vi.fn();
+    const extendTime = vi.fn();
+    const budget = new BudgetLedger(defaultConfig, { ...nullTelemetry(), event }, defaults, extendTime);
+    completePackets(budget, 40, 39);
+    budget.recordUsage({ stage: 7, totalTokens: 14_000_000, providerCalls: 1 });
+
+    expect(budget.checkpoint(7)).toBe("exhausted");
+    expect(budget.extensionSnapshot()).toBeUndefined();
+    expect(budget.summary().effective).toEqual({ maxBudgetTokens: 16_000_000, timeoutMs: 30 * minute });
+    expect(budget.stopSnapshot()).toMatchObject({ reason: "max_budget_tokens", maxBudgetTokens: 16_000_000, hardTimeoutMs: 60 * minute });
+    expect(extendTime).not.toHaveBeenCalled();
+    expect(event).not.toHaveBeenCalledWith(expect.objectContaining({ message: "budget_extended_for_plan" }));
+    expect(budget.reserve(9, 2_100_000)).toBe("exhausted");
+  });
+
   it("extends the default runtime on a soft stop and preserves an explicitly configured token limit", () => {
     vi.useFakeTimers();
     const budget = new BudgetLedger(defaultConfig, undefined, { ...defaults, "review.maxBudgetTokens": "user-config" });

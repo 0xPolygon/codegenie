@@ -1784,26 +1784,37 @@ export class BudgetLedger {
   ): BudgetStopReason | undefined {
     const reserveStage = stage >= 9;
     const reason = this.dispatchLimit(elapsed, reserveStage, additionalReservedTokens, additionalReservedCalls);
-    if (stage === 7 && (reason === "max_budget_tokens" || reason === "runtime_reserved_tail") && this.extendForPlan(reason)) {
-      return this.dispatchLimit(elapsed, reserveStage, additionalReservedTokens, additionalReservedCalls);
+    if (stage === 7 && (reason === "max_budget_tokens" || reason === "runtime_reserved_tail")
+      && this.extendForPlan(reason, elapsed, additionalReservedTokens, additionalReservedCalls)) {
+      return undefined;
     }
     return reason;
   }
 
-  private dispatchLimit(elapsed: number, reserveStage: boolean, additionalReservedTokens: number, additionalReservedCalls: number): BudgetStopReason | undefined {
-    if (this.runtimeExhausted(elapsed, reserveStage)) {
+  private dispatchLimit(
+    elapsed: number,
+    reserveStage: boolean,
+    additionalReservedTokens: number,
+    additionalReservedCalls: number,
+    limits = {
+      maxTimeMs: this.effectiveMaxTimeMs,
+      maxBudgetTokens: this.effectiveMaxBudgetTokens,
+      maxModelCalls: this.effectiveMaxModelCalls
+    }
+  ): BudgetStopReason | undefined {
+    if (this.runtimeExhausted(limits.maxTimeMs, elapsed, reserveStage)) {
       return "runtime_reserved_tail";
     }
-    if (this.tokensExhausted(reserveStage, additionalReservedTokens)) {
+    if (this.tokensExhausted(limits.maxBudgetTokens, reserveStage, additionalReservedTokens)) {
       return "max_budget_tokens";
     }
-    if (this.modelCallsExhausted(reserveStage, additionalReservedCalls)) {
+    if (this.modelCallsExhausted(limits.maxModelCalls, reserveStage, additionalReservedCalls)) {
       return "max_model_calls";
     }
     return undefined;
   }
 
-  private extendForPlan(reason: BudgetExtension["reason"]): boolean {
+  private extendForPlan(reason: BudgetExtension["reason"], elapsed: number, additionalReservedTokens: number, additionalReservedCalls: number): boolean {
     if (this.consideredStage7Extension) return false;
     this.consideredStage7Extension = true;
     const plannedPackets = this.plannedStage7Packets;
@@ -1816,21 +1827,25 @@ export class BudgetLedger {
     if (reason === "max_budget_tokens" ? !tokenDefault : !timeDefault) return false;
 
     const factor = plannedPackets / completedPackets;
-    const maxTimeMs = scaleBudgetValue(this.effectiveMaxTimeMs, factor);
-    if (timeDefault && this.extendTime?.(maxTimeMs) !== false) {
-      this.effectiveMaxTimeMs = maxTimeMs;
-    } else if (reason === "runtime_reserved_tail") {
-      return false;
+    const limits = {
+      maxTimeMs: timeDefault ? scaleBudgetValue(this.effectiveMaxTimeMs, factor) : this.effectiveMaxTimeMs,
+      maxBudgetTokens: tokenDefault ? scaleOptionalBudgetValue(this.effectiveMaxBudgetTokens, factor) : this.effectiveMaxBudgetTokens,
+      maxModelCalls: this.configSources?.["review.maxModelCalls"] === "defaults"
+        ? scaleOptionalBudgetValue(this.effectiveMaxModelCalls, factor) : this.effectiveMaxModelCalls
+    };
+    if (this.dispatchLimit(elapsed, false, additionalReservedTokens, additionalReservedCalls, limits) !== undefined) return false;
+    if (timeDefault && this.extendTime?.(limits.maxTimeMs) === false) {
+      if (reason === "runtime_reserved_tail") return false;
+      limits.maxTimeMs = this.effectiveMaxTimeMs;
     }
-    if (tokenDefault) this.effectiveMaxBudgetTokens = scaleOptionalBudgetValue(this.effectiveMaxBudgetTokens, factor);
-    if (this.configSources?.["review.maxModelCalls"] === "defaults") {
-      this.effectiveMaxModelCalls = scaleOptionalBudgetValue(this.effectiveMaxModelCalls, factor);
-    }
+    this.effectiveMaxTimeMs = limits.maxTimeMs;
+    this.effectiveMaxBudgetTokens = limits.maxBudgetTokens;
+    this.effectiveMaxModelCalls = limits.maxModelCalls;
     this.extension = {
       reason, factor, plannedPackets, completedPackets,
-      maxTimeMs: this.effectiveMaxTimeMs,
-      ...(this.effectiveMaxBudgetTokens !== undefined ? { maxBudgetTokens: this.effectiveMaxBudgetTokens } : {}),
-      ...(this.effectiveMaxModelCalls !== undefined ? { maxModelCalls: this.effectiveMaxModelCalls } : {})
+      maxTimeMs: limits.maxTimeMs,
+      ...(limits.maxBudgetTokens !== undefined ? { maxBudgetTokens: limits.maxBudgetTokens } : {}),
+      ...(limits.maxModelCalls !== undefined ? { maxModelCalls: limits.maxModelCalls } : {})
     };
     // An overrun remains in the history. A later dispatch stop uses the extended limits.
     if (!this.hasDispatchBlocks()) this.stop = undefined;
@@ -1986,13 +2001,12 @@ export class BudgetLedger {
     };
   }
 
-  private runtimeExhausted(elapsed: number, reserveStage: boolean): boolean {
-    const limit = reserveStage ? this.effectiveMaxTimeMs : this.effectiveMaxTimeMs - runtimeReserveMs(this.effectiveMaxTimeMs);
+  private runtimeExhausted(maxTimeMs: number, elapsed: number, reserveStage: boolean): boolean {
+    const limit = reserveStage ? maxTimeMs : maxTimeMs - runtimeReserveMs(maxTimeMs);
     return elapsed > Math.max(0, limit);
   }
 
-  private tokensExhausted(reserveStage: boolean, additionalReservedTokens = 0): boolean {
-    const max = this.effectiveMaxBudgetTokens;
+  private tokensExhausted(max: number | undefined, reserveStage: boolean, additionalReservedTokens: number): boolean {
     if (max === undefined) {
       return false;
     }
@@ -2001,8 +2015,7 @@ export class BudgetLedger {
     return additionalReservedTokens > 0 ? projected > limit : projected >= limit;
   }
 
-  private modelCallsExhausted(reserveStage: boolean, additionalReservedCalls = 0): boolean {
-    const max = this.effectiveMaxModelCalls;
+  private modelCallsExhausted(max: number | undefined, reserveStage: boolean, additionalReservedCalls: number): boolean {
     if (max === undefined) {
       return false;
     }
