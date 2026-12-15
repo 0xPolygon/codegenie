@@ -499,6 +499,7 @@ class RunTelemetryImpl {
       recordModelCatalogUse: (provider, model, entry) => { this.modelsUsed.set(`${provider}/${model}`, entry); },
       recordToolCall: (record) => this.recordToolCall(record),
       snapshotStageTimings: () => this.snapshotStageTimings(),
+      snapshotModelsUsed: () => [...this.footerModels.values()],
       snapshotContextPressure: () => this.snapshotContextPressure(),
       writeArtifact: async (relPath, data) => {
         this.writeArtifact(relPath, data);
@@ -702,7 +703,10 @@ class RunTelemetryImpl {
     }
   }
 
+  private readonly footerModels = new Map<string, { provider: string; id: string; stage: number; reasoningApplicable?: boolean; reasoningConfigured?: string }>();
+
   private recordModelCall(record: Omit<LlmCallRecord, "runId">): void {
+    this.footerModels.set(`${record.stage}:${record.provider}/${record.model}`, { provider: record.provider, id: record.model, stage: record.stage, ...(record.reasoningApplicable !== undefined ? { reasoningApplicable: record.reasoningApplicable } : {}), ...(record.reasoningConfigured !== undefined ? { reasoningConfigured: record.reasoningConfigured } : {}) });
     const fullRecord: LlmCallRecord = { ...record, runId: this.runId };
     this.updateModelSummary(fullRecord);
     if (!this.config.enabled) {

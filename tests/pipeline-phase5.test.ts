@@ -5196,6 +5196,28 @@ describe("phase 5 pipeline regressions", () => {
     expect(budget.summary().usage).not.toHaveProperty("costUSD");
   });
 
+  it("retains billed, estimated and unknown cost provenance across calls", () => {
+    const budget = new BudgetLedger(config());
+    budget.recordUsage({ stage: 7, providerCalls: 1, costUSD: 0.1, costSource: "billed" });
+    expect(budget.summary().usage).toMatchObject({ costUSD: 0.1, costSource: "billed" });
+    budget.recordUsage({ stage: 9, providerCalls: 1, costUSD: 0.2, costSource: "estimate" });
+    expect(budget.summary().usage).toMatchObject({ costSource: "estimate" });
+    budget.recordUsage({ stage: 10, providerCalls: 1 });
+    expect(budget.summary().usage).toMatchObject({ unknownCostCalls: 1 });
+    expect(budget.summary().usage).not.toHaveProperty("costUSD");
+  });
+
+  it("shows a catalog estimate only when every call has billed or estimated cost", () => {
+    const budget = new BudgetLedger(config());
+    budget.recordUsage({ stage: 5, providerCalls: 1, costUSD: 0.1, costSource: "billed" });
+    budget.recordUsage({ stage: 7, providerCalls: 1, estimatedCostUSD: 0.2 });
+    expect(budget.summary().usage.unknownCostCalls).toBe(1);
+    expect(budget.summary().usage.displayCostUSD).toBeCloseTo(0.3);
+    budget.recordUsage({ stage: 9, providerCalls: 1 });
+    expect(budget.summary().usage.unknownCostCalls).toBe(2);
+    expect(budget.summary().usage).not.toHaveProperty("displayCostUSD");
+  });
+
   it("reserves in-flight model calls and tokens before provider dispatch", () => {
     const callBudget = new BudgetLedger({ ...config(), review: { ...config().review, maxModelCalls: 2 } });
     expect(callBudget.reserve(7, 1)).toBe("ok");
@@ -10876,6 +10898,40 @@ describe("phase 5 pipeline regressions", () => {
       rmSync(repo, { recursive: true, force: true });
       rmSync(artifactDir, { recursive: true, force: true });
     }
+  });
+
+  it.each(["plan", "review"] as const)("attributes a mixed-stage %s failure to models that actually ran", async failedStage => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export const value = 1;\n"); commitAll(repo, "base");
+    git(repo, ["checkout", "-b", "feature"]); writeRepoFile(repo, "app.ts", "export const value = 2;\n"); commitAll(repo, "feature");
+    const artifactDir = mkdtempSync(path.join(tmpdir(), "codegenie-stage-model-failure-"));
+    const adapter: PiAiAdapter = {
+      resolveModel: request => ({ provider: request.provider ?? "scripted", id: request.model ?? "global", raw: { id: request.model ?? "global", api: "faux", reasoning: true } }),
+      complete: async (_model, context) => {
+        if (failedStage === "review" && context.tools.some(tool => tool.name === "submit_plan")) return assistantMessage([toolCall("plan", "submit_plan", {
+          diffUnderstanding: { declaredIntent: "test", inferredBehavior: "update" }, coverage: []
+        })]);
+        throw Object.assign(new Error("You have reached your specified API usage limits."), { status: 400 });
+      },
+      validateToolCall: (_tools, call) => call.arguments
+    };
+    let retained: ReviewResult | undefined;
+    try {
+      await expect(runReview({ mode: "branch", branchName: "feature" }, {
+        ...config(), llm: { provider: "scripted", model: "global", reasoning: "high", maxConcurrentCalls: 1,
+          stages: { plan: { model: "scripted/planner", reasoning: "low" }, review: { model: "scripted/unused", reasoning: "high" } } }
+      }, { repoRoot: repo, runArtifactDir: artifactDir, piAdapter: adapter, onRetainedReview: review => { retained = review; } })).rejects.toBeDefined();
+      if (failedStage === "plan") {
+        expect(retained?.runStats?.model).toEqual({ provider: "scripted", id: "planner", reasoning: "low" });
+        expect(retained?.runStats?.usedModels).toEqual([{ provider: "scripted", id: "planner" }]);
+        expect(renderMarkdownReview(retained!)).toContain("scripted/planner · low · cost unknown");
+        expect(renderMarkdownReview(retained!)).not.toContain("scripted/unused");
+      } else {
+        expect(retained?.runStats?.model).toEqual({ provider: "scripted", id: "unused", reasoning: "high" });
+        expect(retained?.runStats?.usedModels).toEqual([{ provider: "scripted", id: "planner" }, { provider: "scripted", id: "unused" }]);
+        expect(renderMarkdownReview(retained!)).toContain("scripted/unused +1 more · high · cost unknown");
+      }
+    } finally { rmSync(repo, { recursive: true, force: true }); rmSync(artifactDir, { recursive: true, force: true }); }
   });
 
   it.each([

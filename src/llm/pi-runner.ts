@@ -10,7 +10,7 @@ import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-r
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
 import { applyModelOverrides, effortWireProtocol, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../provider/models-override.js";
-import { localCatalogEntry, localCatalogStatus } from "../provider/local-models.js";
+import { localCatalogEntry, localCatalogStatus, type LocalModelEntry } from "../provider/local-models.js";
 import { createStreamProgress, type StreamProgress } from "./stream-progress.js";
 import { observeOpenRouterResponse } from "./openrouter-response-observer.js";
 import { createToolArgumentStreamGuard, type ToolArgumentStreamLimit } from "./tool-argument-stream-limit.js";
@@ -172,6 +172,7 @@ type ProviderPromptCacheDebug = {
 };
 
 type NormalizedUsage = {
+  costSource?: "billed" | "estimate";
   inputTokens?: number;
   uncachedInputTokens?: number;
   cacheReadTokens?: number;
@@ -1979,7 +1980,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
       const { valid: schemaValid, error: schemaError } = schemaValidityForResponse(adapter, request, tools, kind, message);
       const cacheable = Boolean(opts.cache && isCacheableProviderResponse(schemaValid, message, tools));
       releaseReservation();
-      reportAttemptUsage(opts, request.stage, usage);
+      reportAttemptUsage(opts, request.stage, usage, estimateLocalCost(model.localCatalogEntry, usage));
       const cacheStatus = await modelCallCacheWriteStatus(opts, cacheKey, request.stage, message, cacheable, usage);
       const modelCallMeta = definedRecord({
         callId,
@@ -3767,6 +3768,8 @@ function recordModelCall(
     role: roleForStage(request.stage),
     model: model.id,
     provider: model.provider,
+    reasoningApplicable: typeof model.raw === "object" && model.raw !== null && typeof (model.raw as { reasoning?: unknown }).reasoning === "boolean"
+      ? (model.raw as { reasoning: boolean }).reasoning : undefined,
     workerId: request.telemetryContext?.workerId,
     packetId: request.telemetryContext?.packetId,
     candidateId: request.telemetryContext?.candidateId,
@@ -3879,6 +3882,8 @@ function recordErroredModelCall(
     role: roleForStage(request.stage),
     model: model.id,
     provider: model.provider,
+    reasoningApplicable: typeof model.raw === "object" && model.raw !== null && typeof (model.raw as { reasoning?: unknown }).reasoning === "boolean"
+      ? (model.raw as { reasoning: boolean }).reasoning : undefined,
     workerId: request.telemetryContext?.workerId,
     packetId: request.telemetryContext?.packetId,
     candidateId: request.telemetryContext?.candidateId,
@@ -3984,14 +3989,30 @@ function isCacheableProviderResponse(schemaValid: boolean | undefined, message: 
     toolCalls.every((toolCall) => tools.some((tool) => tool.name === toolCall.name));
 }
 
-function reportAttemptUsage(opts: CreateRunnerOptions, stage: ReviewStage, usage?: NormalizedUsage): void {
-  opts.hooks.onUsage({ stage, providerCalls: 1, ...usage });
+function reportAttemptUsage(opts: CreateRunnerOptions, stage: ReviewStage, usage?: NormalizedUsage, estimatedCostUSD?: number): void {
+  opts.hooks.onUsage({ stage, providerCalls: 1, ...usage, ...(estimatedCostUSD !== undefined ? { estimatedCostUSD } : {}) });
+}
+
+// Local catalog prices are display-only: their tiers and provider billing may differ.
+function estimateLocalCost(entry: LocalModelEntry | undefined, usage: NormalizedUsage | undefined): number | undefined {
+  if (!entry || !usage || usage.costUSD !== undefined || entry.listedPrice.tiered) return undefined;
+  const price = entry.listedPrice;
+  const input = usage.uncachedInputTokens;
+  const output = usage.outputTokens;
+  const read = usage.cacheReadTokens;
+  const write = usage.cacheWriteTokens;
+  if (input === undefined || output === undefined || read === undefined || write === undefined ||
+      price.input === undefined || price.output === undefined) return undefined;
+  if ([input, output, read, write].some(n => !Number.isFinite(n) || n < 0) ||
+      (read > 0 && price.cacheRead === undefined) || (write > 0 && price.cacheWrite === undefined)) return undefined;
+  const total = (input * price.input + output * price.output + read * (price.cacheRead ?? 0) + write * (price.cacheWrite ?? 0)) / 1_000_000;
+  return Number.isFinite(total) ? total : undefined;
 }
 
 function tokensFromPartialUsage(usage: NormalizedUsage): NormalizedUsage {
   // Keep observed token counts for budgeting. The interrupted call's final
   // cost is unknown, and the event records Pi's partial accounting separately.
-  const { costUSD, inputCostUSD, outputCostUSD, cacheReadCostUSD, cacheWriteCostUSD, ...tokens } = usage;
+  const { costUSD, costSource, inputCostUSD, outputCostUSD, cacheReadCostUSD, cacheWriteCostUSD, ...tokens } = usage;
   return tokens;
 }
 
@@ -4007,7 +4028,7 @@ function cacheEntry(stage: ReviewStage, message: PiAssistantMessage, usage: Norm
 }
 
 function hasNonzeroUsage(usage: NormalizedUsage | undefined): boolean {
-  return usage !== undefined && Object.values(usage).some(value => value > 0);
+  return usage !== undefined && Object.values(usage).some(value => typeof value === "number" && value > 0);
 }
 
 function persistedAssistantMessage(message: PiAssistantMessage, usage: NormalizedUsage | undefined): PiAssistantMessage {
@@ -4079,6 +4100,7 @@ function normalizeUsage(input: unknown): NormalizedUsage | undefined {
     reasoningTokens,
     totalTokens,
     costUSD,
+    ...(costUSD !== undefined ? { costSource: cost.totalFromProvider === true && cost.total === costUSD ? "billed" : "estimate" } : {}),
     inputCostUSD,
     outputCostUSD,
     cacheReadCostUSD,

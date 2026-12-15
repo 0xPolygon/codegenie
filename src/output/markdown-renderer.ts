@@ -1,9 +1,10 @@
 import { healthForResult, renderReviewHealth, factualReviewSummary } from "../util/review-health.js";
 import type { BudgetLimitEvent, BudgetSummary, FinalFinding, ReviewResult, ReviewRunStats, RunCoverageStatus, RunPostingRecord } from "../types.js";
 import { renderBudgetStopNotice, renderCoverageSummaryLines } from "../util/coverage-summary.js";
+import { reviewFooter } from "../util/review-footer.js";
 import { FINDING_ORDER_NOTE, inlineCode, severityBadge } from "../util/markdown.js";
 
-export function renderMarkdownReview(result: ReviewResult): string {
+export function renderMarkdownReview(result: ReviewResult, runUrl?: string): string {
   const health = healthForResult(result);
   const sections = [
     "# 🧞 Codegenie Review",
@@ -26,7 +27,8 @@ export function renderMarkdownReview(result: ReviewResult): string {
     ),
     renderNeedsHumanAttention(result),
     renderStats(result.runStats, result.budgetSummary, result.posting),
-    renderNoFindings(result)
+    renderNoFindings(result),
+    ...(result.runStats?.codegenie ? [reviewFooter({ ...result.runStats.codegenie, ...(runUrl ? { runUrl } : {}) }, result)] : [])
   ].filter((section) => section.trim().length > 0);
 
   return `${sections.join("\n\n")}\n`;

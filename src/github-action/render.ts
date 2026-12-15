@@ -72,14 +72,15 @@ export function renderFailureBody(
   errorCode: string,
   runUrl: string | undefined,
   diagnostic?: StructuredSubmitFailureDiagnostic,
-  providerMessage?: string
+  providerMessage?: string,
+  footer?: string
 ): string {
   return [
     `**🧞 Codegenie** review failed (\`${errorCode}\`).`,
     ...(diagnostic !== undefined ? ["", renderStructuredSubmitFailure(diagnostic)] : []),
     ...(providerMessage !== undefined ? ["", renderProviderMessage(providerMessage)] : []),
     "",
-    ...renderRunLinkFooter(runUrl)
+    ...(footer !== undefined ? [footer] : renderRunLinkFooter(runUrl))
   ].join("\n");
 }
 
@@ -105,7 +106,10 @@ export type CappedTerminalBody = {
 // Caps the sanitized report so body + footer + marker fit the comment limit.
 // Prefers a markdown heading boundary; falls back to the last newline.
 export function capTerminalBody(report: string, runUrl: string | undefined, reservedChars: number): CappedTerminalBody {
-  const footer = renderRunLinkFooter(runUrl).join("\n");
+  const match = /\n+— codegenie v[^\n]*(?:\n)?$/u.exec(report);
+  const existing = match?.[0].trim();
+  if (match) report = report.slice(0, match.index);
+  const footer = existing !== undefined ? `${existing}${runUrl && !existing.includes("[View Workflow Job]") ? ` · [View Workflow Job](${runUrl})` : ""}` : renderRunLinkFooter(runUrl).join("\n");
   const assemble = (text: string): string => footer.length > 0 ? `${text.trimEnd()}\n\n${footer}` : text.trimEnd();
 
   const full = assemble(report);

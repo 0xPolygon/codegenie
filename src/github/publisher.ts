@@ -21,6 +21,7 @@ import { coverageDisclosureLines, renderBudgetStopNotice, renderCoverageSummaryL
 import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import { FINDING_ORDER_NOTE, inlineCode, severityBadge } from "../util/markdown.js";
 import { codegenieVersionInfo, workflowRunUrl } from "../util/version-info.js";
+import { reviewFooter } from "../util/review-footer.js";
 import { sanitizeGitHubCommentBody } from "./comment-sanitizer.js";
 import { createGitHubClient } from "./github-client.js";
 import { detectDuplicateFindings, formatCodegenieMarker, proseContentFingerprint } from "./duplicate-detector.js";
@@ -244,7 +245,7 @@ export async function maybePublishToGitHub(
       report = [summary, policy, openFindings, nonBlockingNotes, approvalQuestions ?? report].filter(Boolean).join("\n\n");
       marker = formatVerdictMarker(refused ? { ...active, event: "COMMENT", reason: "refused" } : active);
     }
-    return github.createReview(pr.number, { ...request, body: finalizeReviewBody(report, provenance, marker), commitId: snapshot.headSha });
+    return github.createReview(pr.number, { ...request, body: finalizeReviewBody(report, provenance, finalReview, marker), commitId: snapshot.headSha });
   };
   const post = async () => {
     delete record.verdictFallback;
@@ -573,20 +574,15 @@ function buildPostingBody(
 // LAST body transform (after demotions and capping) so the footer is always
 // the final line: it strips any footer a prior pass appended, and the cap
 // reserves room for it so truncation cannot drop it.
-function finalizeReviewBody(body: string, provenance: ReviewBodyProvenance, marker?: string): string {
+function finalizeReviewBody(body: string, provenance: ReviewBodyProvenance, review: ReviewResult, marker?: string): string {
   const stripped = stripReviewBodyFooter(body);
   if (stripped.trim().length === 0) {
     return stripped.trim();
   }
-  const footer = reviewBodyFooter(provenance);
+  const footer = reviewFooter(provenance, review);
   const markerBlock = marker === undefined ? "" : `\n\n${marker}`;
   const capped = capBody(sanitizeGitHubCommentBody(stripped), REVIEW_BODY_CAP - footer.length - markerBlock.length - 2);
   return `${capped.trimEnd()}${markerBlock}\n\n${footer}`;
-}
-
-function reviewBodyFooter(provenance: ReviewBodyProvenance): string {
-  const build = `codegenie v${provenance.version}${provenance.commit !== undefined ? ` (${inlineCode(provenance.commit.slice(0, 10))})` : ""}`;
-  return `— ${build}${provenance.runUrl !== undefined ? ` · [View Workflow Job](${provenance.runUrl})` : ""}`;
 }
 
 function stripReviewBodyFooter(body: string): string {

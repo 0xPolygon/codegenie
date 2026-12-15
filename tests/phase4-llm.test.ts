@@ -4,6 +4,8 @@ import { parseDiff } from "../src/git/diff-parser.js";
 import { buildAttentionReconciliation, attentionResolutionErrors, createAttentionResolutionRepair } from "../src/pipeline/attention-reconciliation.js";
 import { assessFinalSuggestions } from "../src/pipeline/suggestion-assessment.js";
 import { defaultConfig } from "../src/config/schema.js";
+import { BudgetLedger } from "../src/pipeline/review-runner.js";
+import { reviewFooter } from "../src/util/review-footer.js";
 import { requiredDiagnosticsAfterComposition, unresolvedToolDiagnostic } from "../src/util/review-health.js";
 import { createRunTelemetry } from "../src/telemetry/run-artifacts.js";
 import { authorizationComposition } from "./fixtures/composition/authorization-review.js";
@@ -9722,6 +9724,52 @@ it.each([
   expect(telemetry.modelCalls[0]?.costUSD).toBe(expected);
   expect(telemetry.modelCalls[0]?.inputCostUSD).toBe(local ? undefined : 0.01);
   expect(onUsage.mock.calls[0]?.[0].costUSD).toBe(expected);
+  expect(onUsage.mock.calls[0]?.[0].costSource).toBe(expected === undefined ? undefined : billed ? "billed" : "estimate");
+});
+
+it.each(["priced", "missing-price", "tiered"] as const)("keeps local catalog %s estimates display-only", async kind => {
+  const projected = projectShardRow(JSON.parse(readFileSync(new URL("./fixtures/pi-dev-openrouter-1214.json", import.meta.url), "utf8")));
+  if (!("entry" in projected)) throw new Error(projected.skip);
+  const listedPrice = kind === "tiered" ? { ...projected.entry.listedPrice, tiered: true }
+    : kind === "missing-price" ? { tiered: false } : projected.entry.listedPrice;
+  const message = assistant([validSubmitReviewCall("local-estimate")]);
+  message.usage = { input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0, cost: { total: 0, totalFromProvider: false } };
+  const adapter = scriptedAdapter([message]);
+  adapter.resolveModel = () => ({ provider: "openrouter", id: "deepseek/deepseek-v4.1-flash-1214", raw: { id: "local", api: "faux" }, localCatalogEntry: { ...projected.entry, listedPrice } });
+  const budget = new BudgetLedger(defaultConfig);
+  const runner = createPiRunner({ llmConfig: { provider: "openrouter", model: "deepseek/deepseek-v4.1-flash-1214", maxConcurrentCalls: 1 },
+    telemetry: fakeTelemetry().recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+    adapter, hooks: { checkpoint: () => "ok", onUsage: usage => budget.recordUsage(usage) } });
+  await runner.runStructured(submitReviewRequest("local-estimate"));
+  const budgetSummary = budget.summary();
+  expect(budgetSummary.usage.unknownCostCalls).toBe(1);
+  expect(budgetSummary.usage).not.toHaveProperty("costUSD");
+  const footer = reviewFooter({ version: "1" }, { budgetSummary });
+  if (kind === "priced") { expect(budgetSummary.usage.displayCostUSD).toBeCloseTo(0.21); expect(footer).toContain("≈$0.21"); }
+  else { expect(budgetSummary.usage).not.toHaveProperty("displayCostUSD"); expect(footer).toContain("cost unknown"); }
+});
+
+it("records when a model explicitly does not support reasoning", async () => {
+  const telemetry = fakeTelemetry();
+  const adapter = scriptedAdapter([assistant([validSubmitReviewCall("no-reasoning")])]);
+  adapter.resolveModel = () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model", api: "faux", reasoning: false } });
+  const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+    telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+    adapter, hooks: { checkpoint: () => "ok", onUsage: () => {} } });
+  await runner.runStructured(submitReviewRequest("no-reasoning"));
+  expect(telemetry.modelCalls[0]).toMatchObject({ reasoningApplicable: false });
+});
+
+it("does not label a different normalized cost as provider-billed", async () => {
+  const message = assistant([validSubmitReviewCall("cost-source")]);
+  message.usage = { ...message.usage, costUSD: 0.05, cost: { total: 0.02, totalFromProvider: true } } as NonNullable<PiAssistantMessage["usage"]>;
+  const telemetry = fakeTelemetry();
+  const onUsage = vi.fn();
+  const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+    telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+    adapter: scriptedAdapter([message]), hooks: { checkpoint: () => "ok", onUsage } });
+  await runner.runStructured(submitReviewRequest("cost-source"));
+  expect(onUsage.mock.calls[0]?.[0]).toMatchObject({ costUSD: 0.05, costSource: "estimate" });
 });
 
 function scriptedAdapter(messages: PiAssistantMessage[]): PiAiAdapter & { contexts: string[]; options: Record<string, unknown>[]; toolNames: string[][] } {
