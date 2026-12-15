@@ -3,7 +3,7 @@ import { closeSync, copyFileSync, existsSync, fstatSync, mkdtempSync, openSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeReviewCommand, parseReviewCommand } from "../src/cli/review-command.js";
 import { defaultConfig } from "../src/config/schema.js";
 import * as gitClient from "../src/git/git-client.js";
@@ -19,6 +19,7 @@ const fakeEnv = { CODEGENIE_PROVIDER: "fake", CODEGENIE_MODEL: "fake-model", COD
 const realCreateGitClient = gitClient.createGitClient;
 
 describe("local review snapshots", () => {
+  afterEach(() => vi.unstubAllEnvs());
   it.each(["committed", "staged", "uncommitted", "untracked"] as const)("reviews a dash-prefixed file in the %s target", async mode => {
     const repo = initRepo();
     writeRepoFile(repo, "base.txt", "base\n");
@@ -353,6 +354,9 @@ describe("local review snapshots", () => {
   });
 
   it.each(["staged", "uncommitted"] as const)("runs --%s through the pipeline using only tree readers", async (mode) => {
+    vi.stubEnv("GITHUB_SERVER_URL", "");
+    vi.stubEnv("GITHUB_REPOSITORY", "");
+    vi.stubEnv("GITHUB_RUN_ID", "");
     const repo = fixture();
     const staged = "export const value = 'CODEGENIE_FAKE_FINDING STAGED';";
     const amended = "export const value = 'CODEGENIE_FAKE_FINDING WORKTREE';";
