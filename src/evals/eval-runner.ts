@@ -16,6 +16,7 @@ import { createGitClient } from "../git/git-client.js";
 import { runReview } from "../pipeline/review-runner.js";
 import type {
   CodegenieConfig,
+  ConfigSource,
   ConfigWarning,
   EvalArtifacts,
   EvalCase,
@@ -59,6 +60,7 @@ export type EvalRunOptions = {
   fetchForCall?: import("../llm/llm-runner.js").CreateRunnerOptions["fetchForCall"];
   cacheOverride?: boolean;
   config: CodegenieConfig;
+  configSources?: Record<string, ConfigSource>;
   codegenieHome?: string;
   /** Warnings from loading the user layers, reported with each review (#129). */
   configWarnings?: ConfigWarning[];
@@ -485,7 +487,7 @@ async function runLiveCase(
       });
     }
     const actualRepoRoot = await git.repoRoot();
-    const caseConfig = resolveEvalCaseConfig(options.config, entry.evalCase, actualRepoRoot, options.cacheOverride);
+    const caseConfig = resolveEvalCaseConfig(options.config, entry.evalCase, actualRepoRoot, options.cacheOverride, options.configSources);
     errorConfig = caseConfig.config;
     effectiveConfig = evalEffectiveConfig(caseConfig.config);
     errorCache = caseConfig.cache;
@@ -493,6 +495,7 @@ async function runLiveCase(
     let reviewOutput = "";
     await runReview(target, caseConfig.config, {
       repoRoot: actualRepoRoot,
+      configSources: caseConfig.sources,
       ...(options.codegenieHome !== undefined ? { codegenieHome: options.codegenieHome } : {}),
       ...(options.fetchForCall !== undefined ? { fetchForCall: options.fetchForCall } : {}),
       ...(options.plannerReplay !== undefined ? { plannerReplay: options.plannerReplay } : {}),
@@ -566,7 +569,7 @@ async function runRepeatedLiveCase(
       });
     }
     const actualRepoRoot = await git.repoRoot();
-    const caseConfig = resolveEvalCaseConfig(options.config, entry.evalCase, actualRepoRoot, options.cacheOverride);
+    const caseConfig = resolveEvalCaseConfig(options.config, entry.evalCase, actualRepoRoot, options.cacheOverride, options.configSources);
     errorConfig = caseConfig.config;
     effectiveConfig = evalEffectiveConfig(caseConfig.config);
     errorCache = caseConfig.cache;
@@ -586,6 +589,7 @@ async function runRepeatedLiveCase(
         let reviewOutput = "";
         await runReview(target, caseConfig.config, {
           repoRoot: actualRepoRoot,
+          configSources: caseConfig.sources,
           ...(options.codegenieHome !== undefined ? { codegenieHome: options.codegenieHome } : {}),
           ...(options.fetchForCall !== undefined ? { fetchForCall: options.fetchForCall } : {}),
           ...(options.plannerReplay !== undefined ? { plannerReplay: options.plannerReplay } : {}),
@@ -867,11 +871,15 @@ export function resolveEvalCaseConfig(
   loaded: CodegenieConfig,
   evalCase: EvalCase,
   repoRoot: string,
-  cacheOverride: boolean | undefined
-): { config: CodegenieConfig; cache: EvalRunInfo["cache"]; warnings: ConfigWarning[] } {
+  cacheOverride: boolean | undefined,
+  baseSources?: Record<string, ConfigSource>
+): { config: CodegenieConfig; cache: EvalRunInfo["cache"]; warnings: ConfigWarning[]; sources: Record<string, ConfigSource> } {
   const repoLayer = applyRepoConfigLayer(loaded, repoRoot);
   const result = applyCaseReviewConfig(repoLayer.config, evalCase, cacheOverride);
-  return { ...result, warnings: [...repoLayer.warnings, ...result.warnings] };
+  const sources = { ...baseSources, ...repoLayer.sources };
+  if (evalCase.review?.maxBudgetTokens !== undefined) sources["review.maxBudgetTokens"] = "eval-case";
+  if (evalCase.review?.maxTimeMinutes !== undefined) sources["review.maxTime"] = "eval-case";
+  return { ...result, warnings: [...repoLayer.warnings, ...result.warnings], sources };
 }
 
 function applyCaseReviewConfig(

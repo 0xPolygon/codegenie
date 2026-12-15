@@ -25,6 +25,7 @@ import { buildLensRegistry, droppedLensesFromFailures } from "../skills/lens-reg
 import { createPromptBuilder } from "../skills/prompt-builder.js";
 import { loadSkills } from "../skills/skill-loader.js";
 import type {
+  BudgetExtension,
   BudgetStop,
   BudgetLimitEvent,
   BudgetSummary,
@@ -32,6 +33,7 @@ import type {
   BudgetUsageByStage,
   ContextPressureSummary,
   CodegenieConfig,
+  ConfigSource,
   ConfigWarning,
   CoverageLevel,
   DiffFile,
@@ -68,7 +70,7 @@ import { renderMarkdownReview } from "../output/markdown-renderer.js";
 import { renderReviewForStdout, renderPostingSummaryForStdout } from "../output/stdout-renderer.js";
 import { BUDGET_SKIPPED_REASON, isDisclosableCoverageReason, PLANNER_DEGRADED_REASON, uniqueDisclosableCoverageReasons } from "../util/coverage-reasons.js";
 import { sha256Hex } from "../util/hashing.js";
-import { scaleOptionalBudgetValue } from "../util/budget.js";
+import { scaleBudgetValue, scaleOptionalBudgetValue } from "../util/budget.js";
 import { scheduleLongTimeout } from "../util/long-timeout.js";
 import { codegenieVersionInfo } from "../util/version-info.js";
 import { isReviewStage, STAGE_LABELS } from "../review-stages.js";
@@ -76,6 +78,7 @@ import { isReviewStage, STAGE_LABELS } from "../review-stages.js";
 type RunReviewOverrides = {
   repoRoot?: string;
   codegenieHome?: string;
+  configSources?: Record<string, ConfigSource>;
   runArtifactDir?: string;
   format?: OutputFormat;
   postGithubComments?: boolean;
@@ -328,12 +331,14 @@ export async function runReview(
     if (isToolsHost(repoIndex.tools)) {
       repoIndex.tools.bindPackets(packets);
     }
+    run.budget.setPlannedStage7Packets(packets.length);
     const packetResults = await runLensPackets(packets, repoIndex.tools, config, run.telemetry, {
       runner: services.runner,
       promptBuilder: services.promptBuilder,
       lensRegistry: services.lensRegistry,
       signal: run.abort.signal,
       checkpoint: (stage) => run.budget.checkpoint(stage),
+      onPacketDispatched: () => run.budget.recordStage7PacketAdmission(),
       diff
     });
     throwIfHardAborted(run);
@@ -364,6 +369,8 @@ export async function runReview(
       budgetStopped,
       ...(budgetStopped && budgetStop !== undefined ? { budgetStop } : {})
     });
+    const budgetExtension = run.budget.extensionSnapshot();
+    if (budgetExtension) coverage.budgetExtension = budgetExtension;
     if (untrackedNotice !== undefined) coverage.reasons.push(untrackedNotice);
     run.telemetry.event({
       stage: 9,
@@ -574,13 +581,15 @@ async function startRun(
   });
   emitConfigWarnings(overrides.configWarnings ?? [], telemetry.runId, run.logger, telemetry);
   emitConcurrencyTuningEvent(config, telemetry);
-  const budget = new BudgetLedger(config, telemetry);
   const abort = new AbortController();
-  const hardTimeoutMs = config.review.maxTimeMs * 2;
-  const hardKillTimer = scheduleLongTimeout(
-    () => abort.abort(new CodegenieError("timeout", "review run exceeded hard timeout")),
-    hardTimeoutMs
-  );
+  const abortForTimeout = () => abort.abort(new CodegenieError("timeout", "review run exceeded hard timeout"));
+  let hardKillTimer = scheduleLongTimeout(abortForTimeout, config.review.maxTimeMs * 2);
+  const budget = new BudgetLedger(config, telemetry, overrides.configSources, maxTimeMs => {
+    if (!run.extendRunLiveness(maxTimeMs)) return false;
+    hardKillTimer.cancel();
+    hardKillTimer = scheduleLongTimeout(abortForTimeout, Math.max(1, 2 * maxTimeMs - budget.elapsedMs()));
+    return true;
+  });
   const cleanupTasks: Array<() => Promise<void>> = [];
   let finalized = false;
   return {
@@ -1626,8 +1635,12 @@ export class BudgetLedger {
   private hasDisplayEstimate = false;
   private inFlightModelCalls = 0;
   private inFlightTokens = 0;
-  private readonly effectiveMaxModelCalls: number | undefined;
-  private readonly effectiveMaxBudgetTokens: number | undefined;
+  private effectiveMaxModelCalls: number | undefined;
+  private effectiveMaxBudgetTokens: number | undefined;
+  private effectiveMaxTimeMs: number;
+  private plannedStage7Packets = 0;
+  private admittedStage7Packets = 0;
+  private extension: BudgetExtension | undefined;
   private readonly usageByStage = new Map<ReviewStage, BudgetUsageByStage>();
   private readonly overrunRecords: BudgetLimitEvent[] = [];
   private readonly dispatchBlockRecords: BudgetLimitEvent[] = [];
@@ -1637,21 +1650,35 @@ export class BudgetLedger {
 
   constructor(
     private readonly config: CodegenieConfig,
-    private readonly telemetry?: TelemetryRecorder
+    private readonly telemetry?: TelemetryRecorder,
+    private readonly configSources?: Record<string, ConfigSource>,
+    private readonly extendTime?: (maxTimeMs: number) => boolean
   ) {
     this.effectiveMaxModelCalls = scaleOptionalBudgetValue(config.review.maxModelCalls, config.review.budgetBoost);
     this.effectiveMaxBudgetTokens = scaleOptionalBudgetValue(config.review.maxBudgetTokens, config.review.budgetBoost);
+    this.effectiveMaxTimeMs = config.review.maxTimeMs;
+  }
+
+  setPlannedStage7Packets(count: number): void {
+    this.plannedStage7Packets = count;
+  }
+
+  recordStage7PacketAdmission(): void {
+    this.admittedStage7Packets += 1;
+  }
+
+  extensionSnapshot(): BudgetExtension | undefined {
+    return this.extension;
   }
 
   checkpoint(stage: number): "ok" | "exhausted" {
     const elapsed = Date.now() - this.startedAt;
-    if (elapsed >= this.config.review.maxTimeMs * 2) {
+    if (elapsed >= this.effectiveMaxTimeMs * 2) {
       this.markDispatchBlocked("hard_timeout", stage, elapsed);
       throw new CodegenieError("timeout", "review run exceeded hard timeout");
     }
 
-    const reserveStage = stage >= 9;
-    const reason = this.exhaustionReason(elapsed, reserveStage);
+    const reason = this.exhaustionReason(stage, elapsed);
     if (reason !== undefined) {
       this.markDispatchBlocked(reason, stage, elapsed);
       return "exhausted";
@@ -1680,14 +1707,13 @@ export class BudgetLedger {
   reserve(stage: number, estimatedTokens = 0, estimatedModelCalls = 1): "ok" | "exhausted" {
     const elapsed = Date.now() - this.startedAt;
     const reservedCalls = Math.max(0, Math.ceil(estimatedModelCalls));
-    if (elapsed >= this.config.review.maxTimeMs * 2) {
+    if (elapsed >= this.effectiveMaxTimeMs * 2) {
       this.markDispatchBlocked("hard_timeout", stage, elapsed, estimatedTokens, reservedCalls);
       throw new CodegenieError("timeout", "review run exceeded hard timeout");
     }
 
-    const reserveStage = stage >= 9;
     const reservedTokens = Math.max(0, estimatedTokens);
-    const reason = this.exhaustionReason(elapsed, reserveStage, reservedTokens, reservedCalls);
+    const reason = this.exhaustionReason(stage, elapsed, reservedTokens, reservedCalls);
     if (reason !== undefined) {
       this.markDispatchBlocked(reason, stage, elapsed, reservedTokens, reservedCalls);
       return "exhausted";
@@ -1724,13 +1750,14 @@ export class BudgetLedger {
         ...(coverage.budgetStopped ? ["Review budget exhausted"] : [])
       ] : [],
       multiplier: this.config.review.budgetBoost,
+      ...(this.extension ? { extension: this.extension } : {}),
       configured: {
         timeoutMs: this.config.review.maxTimeMs,
         ...(this.config.review.maxModelCalls !== undefined ? { maxModelCalls: this.config.review.maxModelCalls } : {}),
         ...(this.config.review.maxBudgetTokens !== undefined ? { maxBudgetTokens: this.config.review.maxBudgetTokens } : {})
       },
       effective: {
-        timeoutMs: this.config.review.maxTimeMs,
+        timeoutMs: this.effectiveMaxTimeMs,
         ...(this.effectiveMaxModelCalls !== undefined ? { maxModelCalls: this.effectiveMaxModelCalls } : {}),
         ...(this.effectiveMaxBudgetTokens !== undefined ? { maxBudgetTokens: this.effectiveMaxBudgetTokens } : {})
       },
@@ -1749,11 +1776,20 @@ export class BudgetLedger {
   }
 
   private exhaustionReason(
+    stage: number,
     elapsed: number,
-    reserveStage: boolean,
     additionalReservedTokens = 0,
     additionalReservedCalls = 0
   ): BudgetStopReason | undefined {
+    const reserveStage = stage >= 9;
+    const reason = this.dispatchLimit(elapsed, reserveStage, additionalReservedTokens, additionalReservedCalls);
+    if (stage === 7 && (reason === "max_budget_tokens" || reason === "runtime_reserved_tail") && this.extendForPlan(reason)) {
+      return this.dispatchLimit(elapsed, reserveStage, additionalReservedTokens, additionalReservedCalls);
+    }
+    return reason;
+  }
+
+  private dispatchLimit(elapsed: number, reserveStage: boolean, additionalReservedTokens: number, additionalReservedCalls: number): BudgetStopReason | undefined {
     if (this.runtimeExhausted(elapsed, reserveStage)) {
       return "runtime_reserved_tail";
     }
@@ -1764,6 +1800,37 @@ export class BudgetLedger {
       return "max_model_calls";
     }
     return undefined;
+  }
+
+  private extendForPlan(reason: BudgetExtension["reason"]): boolean {
+    const plannedPackets = this.plannedStage7Packets;
+    const admittedPackets = this.admittedStage7Packets;
+    if (this.extension || admittedPackets === 0 || admittedPackets >= plannedPackets) return false;
+    const tokenDefault = this.configSources?.["review.maxBudgetTokens"] === "defaults";
+    const timeDefault = this.configSources?.["review.maxTime"] === "defaults";
+    if (reason === "max_budget_tokens" ? !tokenDefault : !timeDefault) return false;
+
+    const factor = plannedPackets / admittedPackets;
+    const maxTimeMs = scaleBudgetValue(this.effectiveMaxTimeMs, factor);
+    if (timeDefault && this.extendTime?.(maxTimeMs) !== false) {
+      this.effectiveMaxTimeMs = maxTimeMs;
+    } else if (reason === "runtime_reserved_tail") {
+      return false;
+    }
+    if (tokenDefault) this.effectiveMaxBudgetTokens = scaleOptionalBudgetValue(this.effectiveMaxBudgetTokens, factor);
+    if (this.configSources?.["review.maxModelCalls"] === "defaults") {
+      this.effectiveMaxModelCalls = scaleOptionalBudgetValue(this.effectiveMaxModelCalls, factor);
+    }
+    this.extension = {
+      reason, factor, plannedPackets, admittedPackets,
+      maxTimeMs: this.effectiveMaxTimeMs,
+      ...(this.effectiveMaxBudgetTokens !== undefined ? { maxBudgetTokens: this.effectiveMaxBudgetTokens } : {}),
+      ...(this.effectiveMaxModelCalls !== undefined ? { maxModelCalls: this.effectiveMaxModelCalls } : {})
+    };
+    // An overrun remains in the history. A later dispatch stop uses the extended limits.
+    if (!this.hasDispatchBlocks()) this.stop = undefined;
+    this.telemetry?.event({ stage: 7, level: "info", message: "budget_extended_for_plan", data: this.extension });
+    return true;
   }
 
   private markDispatchBlocked(
@@ -1815,7 +1882,7 @@ export class BudgetLedger {
     additionalReservedCalls = 0,
     includeInFlight = true
   ): BudgetStop {
-    const timeoutMs = this.config.review.maxTimeMs;
+    const timeoutMs = this.effectiveMaxTimeMs;
     const hardTimeoutMs = timeoutMs * 2;
     const snapshotInFlightModelCalls = includeInFlight ? this.inFlightModelCalls : 0;
     const snapshotInFlightTokens = includeInFlight ? this.inFlightTokens : 0;
@@ -1895,7 +1962,7 @@ export class BudgetLedger {
       ? this.effectiveMaxModelCalls ?? 0
       : reason === "max_budget_tokens"
         ? this.effectiveMaxBudgetTokens ?? 0
-        : this.config.review.maxTimeMs;
+        : this.effectiveMaxTimeMs;
     const actual = reason === "max_model_calls"
       ? projectedModelCalls
       : reason === "max_budget_tokens"
@@ -1915,7 +1982,7 @@ export class BudgetLedger {
   }
 
   private runtimeExhausted(elapsed: number, reserveStage: boolean): boolean {
-    const limit = reserveStage ? this.config.review.maxTimeMs : this.config.review.maxTimeMs - runtimeReserveMs(this.config.review.maxTimeMs);
+    const limit = reserveStage ? this.effectiveMaxTimeMs : this.effectiveMaxTimeMs - runtimeReserveMs(this.effectiveMaxTimeMs);
     return elapsed > Math.max(0, limit);
   }
 

@@ -34,6 +34,7 @@ type LensRunnerOptions = {
   lensRegistry: LensRegistry;
   signal?: AbortSignal;
   checkpoint?: (stage: ReviewStage) => "ok" | "exhausted";
+  onPacketDispatched?: () => void;
   diff?: UnifiedDiff;
 };
 
@@ -76,6 +77,7 @@ export async function runLensPackets(
     concurrency: config.review.concurrency,
     signal: opts.signal,
     isRetriableError: isRecoverableWorkerError,
+    ...(opts.onPacketDispatched !== undefined ? { onDispatch: opts.onPacketDispatched } : {}),
     ...(opts.checkpoint !== undefined ? { checkpoint: opts.checkpoint } : {})
   });
   const retainedReads = new Map<string, RepositoryEvidence[]>();

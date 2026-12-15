@@ -1422,6 +1422,25 @@ describe("run telemetry", () => {
     expect(live.map(({ runDir }) => existsSync(runDir))).toEqual([false, false, false, true]);
   });
 
+  it("protects a live extended review past its original retention expiry", async () => {
+    const repoRoot = tempDir();
+    const codegenieHome = tempDir();
+    const telemetryConfig = { ...defaultConfig.telemetry, enabled: true, retainRuns: 1 };
+    const start = Date.parse("2026-01-01T00:00:00Z");
+    const attach = async (minutes: number) => {
+      const run = createRunTelemetry({ telemetryConfig, codegenieHome, clock: () => new Date(start + minutes * 60_000) });
+      return { run, ...await run.attachRunDirectory(repoRoot) };
+    };
+    const active = await attach(0);
+    expect(active.run.extendRunLiveness(60 * 60_000)).toBe(true);
+    expect(JSON.parse(readFileSync(path.join(active.runDir, ".codegenie-run"), "utf8")).liveUntil).toBe(start + 180 * 60_000);
+    await attach(91);
+    await attach(92);
+    expect(existsSync(active.runDir)).toBe(true);
+    await attach(181);
+    expect(existsSync(active.runDir)).toBe(false);
+  });
+
   it("ignores tampered, oversized, copied and replayed seals", async () => {
     const repo = tempDir();
     const telemetryConfig = { ...defaultConfig.telemetry, enabled: true, retainRuns: 1 };

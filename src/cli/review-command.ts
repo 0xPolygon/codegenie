@@ -216,6 +216,7 @@ export async function executeReviewCommand(
   const overrides = {
     repoRoot: parsed.repoRoot,
     codegenieHome: parsed.codegenieHome,
+    configSources: parsed.configSources,
     format: parsed.options.format,
     postGithubComments: parsed.options.postGithubComments,
     explicitGitHubReviewMode: parsed.configSources["github.reviewMode"] === "cli",

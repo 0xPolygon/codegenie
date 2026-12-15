@@ -28,7 +28,7 @@ import { isLocalToolBudgetRejectionReason } from "../util/context-pressure.js";
 import { resolveCodegenieRuntimeProvenance } from "../util/runtime-provenance.js";
 import { STAGE_LABELS, STAGES } from "../review-stages.js";
 import { defaultConfig } from "../config/schema.js";
-import { sealAndPruneRuns, type PruneResult } from "./run-retention.js";
+import { extendRunSeal, sealAndPruneRuns, type PruneResult } from "./run-retention.js";
 
 type CreateRunTelemetryOptions = {
   telemetryConfig: CodegenieConfig["telemetry"];
@@ -45,6 +45,7 @@ export type RunTelemetry = {
   recorder: TelemetryRecorder;
   attachRunDirectory(repoRoot: string): Promise<{ runId: string; runDir: string }>;
   setReviewRefs(baseRef: string, headRef: string): void;
+  extendRunLiveness(maxTimeMs: number): boolean;
   finalize(outcome: RunOutcome): Promise<void>;
 };
 
@@ -375,6 +376,7 @@ export function createRunTelemetry(opts: CreateRunTelemetryOptions): RunTelemetr
     recorder: impl.recorder,
     attachRunDirectory: (repoRoot) => impl.attachRunDirectory(repoRoot),
     setReviewRefs: (baseRef, headRef) => impl.setReviewRefs(baseRef, headRef),
+    extendRunLiveness: (maxTimeMs) => impl.extendRunLiveness(maxTimeMs),
     finalize: (outcome) => impl.finalize(outcome)
   };
 }
@@ -383,7 +385,7 @@ class RunTelemetryImpl {
   readonly runId: string;
   private readonly directoryName: string;
   private readonly managesRunRetention: boolean;
-  private readonly maxTimeMs: number;
+  private maxTimeMs: number;
   private readonly codegenieHome: string | undefined;
   private readonly startedAt: string;
   private readonly clock: () => Date;
@@ -550,6 +552,20 @@ class RunTelemetryImpl {
 
   setReviewRefs(baseRef: string, headRef: string): void {
     this.metadata.review = { ...this.metadata.review, baseRef, headRef };
+  }
+
+  extendRunLiveness(maxTimeMs: number): boolean {
+    try {
+      if (this.managesRunRetention && this.runDirectory) {
+        extendRunSeal(this.runDirectory, this.runId, Date.parse(this.startedAt), maxTimeMs, this.codegenieHome);
+      }
+      this.maxTimeMs = maxTimeMs;
+      return true;
+    } catch (error) {
+      this.recordEvent({ stage: 0, level: "warn", message: "run retention seal extension failed",
+        data: { error: error instanceof Error ? error.message : String(error) } });
+      return false;
+    }
   }
 
   async finalize(outcome: RunOutcome): Promise<void> {

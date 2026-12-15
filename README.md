@@ -320,6 +320,8 @@ processingMode = "skip"
 - **Skills travel with the repo.** Teams can version project-specific review expertise as Markdown skills in `.codegenie/skills/` — concrete checks, false-positive rules, and safe patterns.
 - **Budgets are dispatch controls, not mid-call interrupts.** `review.maxTime` defaults to 30 minutes and may be set in repo or user config; `--max-time <minutes>` is the final per-run override. Crossing a soft cap lets in-flight work finish, records the overrun, and stops dispatching non-essential work.
 
+If packet review reaches the default token or time limit with packets still waiting, Codegenie can extend the run budget once. The extension uses the ratio of planned packets to packets dispatched so far. Explicit token, call, and time limits keep their configured values, subject to the existing budget multiplier. Verification and report composition keep their share of the effective budget.
+
 ### Experimental repository tools
 
 The default and recommended tool surface is `current`. To try the six-tool surface for review and verification, add the setting below to the `[review]` table in `codegenie.toml`.

@@ -172,10 +172,10 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
 export function applyRepoConfigLayer(
   baseConfig: CodegenieConfig,
   repoRoot: string
-): { config: CodegenieConfig; warnings: ConfigWarning[] } {
+): { config: CodegenieConfig; warnings: ConfigWarning[]; sources: Record<string, ConfigSource> } {
   const config = structuredClone(baseConfig) as CodegenieConfig;
   const warnings: ConfigWarning[] = [];
-  const sources = defaultSources();
+  const sources: Record<string, ConfigSource> = {};
   const repoConfig = readConfigIfPresent(path.join(path.resolve(repoRoot), "codegenie.toml"), "repo-config");
   if (repoConfig) {
     const safeRepoConfig = filterRepoConfig(repoConfig, warnings);
@@ -189,7 +189,7 @@ export function applyRepoConfigLayer(
     });
   }
 
-  return { config: validated.data as CodegenieConfig, warnings };
+  return { config: validated.data as CodegenieConfig, warnings, sources };
 }
 
 /** Normalize supported legacy options and reject retired settings. */

@@ -13,6 +13,14 @@ export function renderCoverageSummaryLines(coverage: RunCoverageStatus): string[
   if (coverage.partial) {
     lines.push(`Reviewed ${coverage.reviewedHunks}/${coverage.totalHunks} hunks${coverage.budgetStopped ? " before stopping" : ""}.`);
   }
+  if (coverage.budgetExtension) {
+    const { admittedPackets, plannedPackets, reason, maxBudgetTokens, maxModelCalls, maxTimeMs } = coverage.budgetExtension;
+    const cause = reason === "max_budget_tokens" ? "token limit" : "time limit";
+    const caps = [`${Math.round(maxTimeMs / 600) / 100} minutes`];
+    if (maxBudgetTokens !== undefined) caps.push(`${maxBudgetTokens} tokens`);
+    if (maxModelCalls !== undefined) caps.push(`${maxModelCalls} model calls`);
+    lines.push(`**Budget extended:** reached the ${cause} after dispatching ${admittedPackets}/${plannedPackets} packets. Effective limits are ${caps.join(", ")}.`);
+  }
   if (excluded > 0) lines.push(`**Excluded by configuration/planning:** ${excluded} hunks.`);
   const statusLine = coverageStatusLine(coverage, unreviewedSkips);
   if (statusLine !== undefined) {

@@ -1105,6 +1105,7 @@ export type RunCoverageStatus = {
   degradedPlanning: boolean;
   budgetStopped: boolean;
   budgetStop?: BudgetStop;
+  budgetExtension?: BudgetExtension;
   unreviewedHunksByPath?: Array<{ path: string; hunks: number; reason: string }>;
   verificationIncompleteCount: number;
   verificationSkipped?: boolean;
@@ -1939,6 +1940,16 @@ export type BudgetStopReason =
   | "max_budget_tokens"
   | "hard_timeout";
 
+export type BudgetExtension = {
+  reason: "max_budget_tokens" | "runtime_reserved_tail";
+  factor: number;
+  plannedPackets: number;
+  admittedPackets: number;
+  maxBudgetTokens?: number;
+  maxModelCalls?: number;
+  maxTimeMs: number;
+};
+
 export type BudgetStop = {
   reason: BudgetStopReason;
   stage: ReviewStage | 0;
@@ -2003,6 +2014,7 @@ export type BudgetSummary = {
   completeness: "complete" | "partial";
   partialReasons: string[];
   multiplier: number;
+  extension?: BudgetExtension;
   configured: {
     timeoutMs: number;
     maxModelCalls?: number;

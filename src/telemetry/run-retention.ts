@@ -9,6 +9,7 @@ import {
   readdirSync,
   readSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync
 } from "node:fs";
@@ -59,7 +60,7 @@ export function sealAndPruneRuns(options: {
     if (!stats.isDirectory() || stats.ino === 0n) {
       return result;
     }
-    const liveUntil = startedAtMs + 3 * Math.max(maxTimeMs, defaultConfig.review.maxTimeMs);
+    const liveUntil = runLiveUntil(startedAtMs, maxTimeMs);
     const seal: RunSeal = {
       v: 1, runId, liveUntil, mac: sign(key, root, runId, liveUntil, stats.ino.toString()).toString("hex")
     };
@@ -108,6 +109,31 @@ export function sealAndPruneRuns(options: {
   }
 
   return result;
+}
+
+export function extendRunSeal(runDir: string, runId: string, startedAtMs: number, maxTimeMs: number, codegenieHome?: string): void {
+  const sealPath = path.join(runDir, SEAL_NAME);
+  if (!lstatSync(sealPath, { throwIfNoEntry: false })) return;
+  const root = realpathSync(path.dirname(runDir));
+  const key = loadRetentionKey(codegenieHome);
+  const current = verifySeal(runDir, runId, root, key);
+  const liveUntil = runLiveUntil(startedAtMs, maxTimeMs);
+  if (!current || liveUntil <= current.liveUntil) return;
+
+  const seal: RunSeal = {
+    v: 1, runId, liveUntil, mac: sign(key, root, runId, liveUntil, current.inode.toString()).toString("hex")
+  };
+  const temporary = `${sealPath}.${randomBytes(8).toString("hex")}.tmp`;
+  writeFileSync(temporary, JSON.stringify(seal), { flag: "wx", mode: 0o600 });
+  try {
+    renameSync(temporary, sealPath);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+function runLiveUntil(startedAtMs: number, maxTimeMs: number): number {
+  return startedAtMs + 3 * Math.max(maxTimeMs, defaultConfig.review.maxTimeMs);
 }
 
 function loadRetentionKey(codegenieHome?: string): Buffer {

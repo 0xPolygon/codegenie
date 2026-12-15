@@ -38,6 +38,7 @@ export async function executeEvalCommand(argv: string[], opts: ExecuteEvalComman
     ...(opts.env !== undefined ? { env: opts.env } : {})
   });
   return runEvalCommand(parsed, loaded.config, {
+    configSources: loaded.sources,
     configWarnings: loaded.warnings,
     codegenieHome: loaded.paths.home,
     ...(opts.writeOutput !== undefined ? { writeOutput: opts.writeOutput } : {})
@@ -47,13 +48,14 @@ export async function executeEvalCommand(argv: string[], opts: ExecuteEvalComman
 export async function runEvalCommand(
   options: EvalCommandOptions,
   config: CodegenieConfig,
-  runtime: { writeOutput?: (text: string) => void } & Pick<EvalRunOptions, "configWarnings" | "codegenieHome"> = {}
+  runtime: { writeOutput?: (text: string) => void } & Pick<EvalRunOptions, "configSources" | "configWarnings" | "codegenieHome"> = {}
 ): Promise<0 | 1 | 2> {
   validateEvalOptions(options, config);
   const write = runtime.writeOutput ?? (() => undefined);
   const runOptions: EvalRunOptions = {
     config,
     judgeReplay: options.judge === true,
+    ...(runtime.configSources !== undefined ? { configSources: runtime.configSources } : {}),
     ...(runtime.configWarnings !== undefined ? { configWarnings: runtime.configWarnings } : {}),
     ...(runtime.codegenieHome !== undefined ? { codegenieHome: runtime.codegenieHome } : {}),
     ...(options.cache !== undefined ? { cacheOverride: options.cache } : {})
