@@ -77,10 +77,12 @@ test("resolves and selects the bundled 1214 at high without a user catalog", asy
   let output = "";
   await runProviderCommand(["provider", "models", "1214"], { homeOverride: home, writeOut: value => { output += value; } });
   expect(output).toContain("bundled, listed USD/M");
-  const model = await createRealPiAiAdapter({ codegenieHome: home }).resolveModel({ provider, model: id });
+  const adapter = createRealPiAiAdapter({ codegenieHome: home });
+  const model = await adapter.resolveModel({ provider, model: id });
   expect(model).toMatchObject({ catalogUse: { source: "bundled", bundled: { id }, endpoint: "https://openrouter.ai/api/v1" } });
   expect(model?.localCatalogEntry?.id).toBe(id);
   expect(model?.raw).toMatchObject({ cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+  expect(await adapter.resolveModel({ provider, model: "z-ai/glm-5.3:free" })).toBeUndefined();
 });
 
 test("review resolution retains request compatibility and wrapped credential redaction", async () => {

@@ -134,6 +134,7 @@ describe("local catalog boundary", () => {
     const checked = localModelsFileSchema.parse(raw);
     const { models } = checked.providers.openrouter!;
     expect(checked.syncedForPiAi).toBe(PI_AI_VERSION);
+    expect(models.filter(({ id }) => id.endsWith(":free"))).toEqual([]);
     expect(models).toEqual(expect.arrayContaining([expect.objectContaining({
       id, thinkingLevelMap: expect.objectContaining({ high: "high" })
     })]));
