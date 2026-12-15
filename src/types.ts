@@ -1098,7 +1098,7 @@ export type RunCoverageStatus = {
   totalHunks: number;
   reviewedHunks: number;
   skippedHunks: number;
-  /** Proven deliberate exclusions; other skips may be incomplete planning. */
+  /** Deliberate exclusions. Other skips may be due to budget or incomplete planning. */
   excludedHunks?: number;
   failedHunks: number;
   coverageByLevel: Record<CoverageLevel, number>;

@@ -400,6 +400,7 @@ Budget exhaustion ladder, applying to resolved `maxTimeMs`, `maxBudgetTokens`, a
 
 - Budgets are checked before each new model call or worker dispatch.
 - On exhaustion: stop scheduling new packet reviews, then verify already-produced candidates using the reserved budget slice, and always run composition and emit a partial-review disclosure.
+- Stage 7 work stopped by budget counts as skipped work, distinct from configuration exclusions and packet failures. Stage 9 budget stops leave the affected verifications incomplete and retain findings from completed verification.
 - codegenie should reserve approximately 15% of the configured token and model-call budgets, and a fixed tail of the runtime budget, for Stages 9-10 so completed review work is never lost to exhaustion.
 - A hard kill at 2x the configured runtime budget is fatal; even then codegenie should attempt to write telemetry artifacts before exiting.
 - The run-level coverage status is owned by the orchestrator. It aggregates plan-time coverage, runtime failures, budget stops, and verification incompleteness into the final coverage summary, not only the planner's partial-review flag.

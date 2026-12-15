@@ -1,18 +1,20 @@
 import type { RunCoverageStatus } from "../types.js";
-import { isDisclosableCoverageReason, PLANNER_DEGRADED_REASON } from "./coverage-reasons.js";
+import { BUDGET_SKIPPED_REASON, isDisclosableCoverageReason, PLANNER_DEGRADED_REASON } from "./coverage-reasons.js";
 import { inlineCode } from "./markdown.js";
 
 export function renderCoverageSummaryLines(coverage: RunCoverageStatus): string[] {
   if (coverage.unavailable) {
     return ["**Coverage unavailable:** the review failed before a trustworthy coverage summary could be assembled."];
   }
-  const lines = [coverageHeadline(coverage)];
+  const excluded = coverage.excludedHunks ?? coverage.skippedHunks;
+  const unreviewedSkips = coverage.skippedHunks - excluded;
+  const unreviewed = Math.max(0, coverage.totalHunks - coverage.reviewedHunks - excluded);
+  const lines = [coverageHeadline(coverage, unreviewed, unreviewedSkips)];
   if (coverage.partial) {
     lines.push(`Reviewed ${coverage.reviewedHunks}/${coverage.totalHunks} hunks${coverage.budgetStopped ? " before stopping" : ""}.`);
   }
-  const excluded = coverage.excludedHunks ?? coverage.skippedHunks;
   if (excluded > 0) lines.push(`**Excluded by configuration/planning:** ${excluded} hunks.`);
-  const statusLine = coverageStatusLine(coverage);
+  const statusLine = coverageStatusLine(coverage, unreviewedSkips);
   if (statusLine !== undefined) {
     lines.push(statusLine);
   }
@@ -78,15 +80,14 @@ export function coverageDisclosureLines(coverage: RunCoverageStatus): string[] {
   return uniqueLines(lines);
 }
 
-function coverageHeadline(coverage: RunCoverageStatus): string {
+function coverageHeadline(coverage: RunCoverageStatus, unreviewed: number, unreviewedSkips: number): string {
   if (!coverage.partial) {
     return `Reviewed ${coverage.reviewedHunks}/${coverage.totalHunks} hunks.`;
   }
-  const unreviewed = unreviewedHunkCount(coverage);
-  if (coverage.budgetStopped && unreviewed > 0) {
+  if (coverage.budgetStopped && unreviewed > 0 && (unreviewedSkips === unreviewed || unreviewedSkips === 0)) {
     return `**Partial review:** ${unreviewed} ${hunkNoun(unreviewed)} ${unreviewed === 1 ? "was" : "were"} not reviewed because budget was exhausted before dispatch.`;
   }
-  if (coverage.budgetStopped) {
+  if (coverage.budgetStopped && unreviewed === 0) {
     return "**Partial review:** budget was exhausted after dispatched review work completed.";
   }
   if (unreviewed === 0 && coverage.verificationIncompleteCount > 0) {
@@ -100,10 +101,11 @@ function hunkNoun(count: number): string {
   return count === 1 ? "hunk" : "hunks";
 }
 
-function coverageStatusLine(coverage: RunCoverageStatus): string | undefined {
+function coverageStatusLine(coverage: RunCoverageStatus, unreviewedSkips: number): string | undefined {
   const parts: string[] = [];
-  const uncertainSkips = coverage.skippedHunks - (coverage.excludedHunks ?? coverage.skippedHunks);
-  if (uncertainSkips > 0) parts.push(`skipped under incomplete planning ${uncertainSkips}`);
+  if (unreviewedSkips > 0) {
+    parts.push(`${coverage.budgetStopped ? "skipped due to budget" : "skipped under incomplete planning"} ${unreviewedSkips}`);
+  }
   if (coverage.failedHunks > 0) {
     parts.push(`failed ${coverage.failedHunks}`);
   }
@@ -113,12 +115,8 @@ function coverageStatusLine(coverage: RunCoverageStatus): string | undefined {
   return parts.length > 0 ? `**Incomplete work:** ${parts.join(", ")}.` : undefined;
 }
 
-function unreviewedHunkCount(coverage: RunCoverageStatus): number {
-  return Math.max(0, coverage.totalHunks - coverage.reviewedHunks - coverage.skippedHunks);
-}
-
 function humanizeCoverageReason(reason: string): string {
-  if (reason === "budget_stopped before dispatch") {
+  if (reason === BUDGET_SKIPPED_REASON) {
     return "budget stopped before dispatch";
   }
   return reason.replaceAll("_", " ");

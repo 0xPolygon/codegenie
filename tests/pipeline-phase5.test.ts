@@ -6132,7 +6132,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(JSON.parse(readFileSync(path.join(runArtifactDir, "run.json"), "utf8"))).toMatchObject({ outcome: { status: "failed", exitCode: 1 } });
   });
 
-  it("records undispatched budget-stopped packets as failed coverage records", async () => {
+  it("records undispatched budget-stopped packets as skipped coverage records", async () => {
     const repo = initRepo();
     writeRepoFile(repo, "a.ts", "export const a = 1;\n");
     writeRepoFile(repo, "b.ts", "export const b = 1;\n");
@@ -6182,11 +6182,11 @@ describe("phase 5 pipeline regressions", () => {
       status: { partial: boolean; budgetStopped: boolean };
       records: Array<{ status: string; reason?: string }>;
     };
-    expect(coverage.status).toMatchObject({ partial: true, budgetStopped: true });
+    expect(coverage.status).toMatchObject({ partial: true, budgetStopped: true, failedHunks: 0, skippedHunks: 2, excludedHunks: 0 });
     expect(coverage.records).toHaveLength(2);
     expect(coverage.records).toEqual(expect.arrayContaining([
-      expect.objectContaining({ status: "review_failed", reason: "budget_stopped before dispatch" }),
-      expect.objectContaining({ status: "review_failed", reason: "budget_stopped before dispatch" })
+      expect.objectContaining({ status: "skipped", reason: "budget_stopped before dispatch" }),
+      expect.objectContaining({ status: "skipped", reason: "budget_stopped before dispatch" })
     ]));
   });
 
@@ -13476,7 +13476,8 @@ describe("phase 5 pipeline regressions", () => {
     expect(coverage.unreviewedHunksByPath).toEqual([
       expect.objectContaining({ path: "app.ts", hunks: 2, reason: expect.stringContaining("multiple reasons") })
     ]);
-    expect(markdown).toContain("**Partial review:** 2 hunks were not reviewed because budget was exhausted before dispatch.");
+    expect(markdown).toContain("**Partial review:** 2 hunks did not complete review.");
+    expect(markdown).toContain("**Incomplete work:** skipped due to budget 1, failed 1, verification incomplete 1.");
     expect(markdown).toContain("- `app.ts`: 2 hunks (multiple reasons:");
     expect(markdown).toContain("Verification incomplete for 1 candidate.");
     expect(markdown).not.toContain("planner_missing_coverage");
