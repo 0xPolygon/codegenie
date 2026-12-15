@@ -119,7 +119,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}  # trusted base; PR head is fetched as review data
           fetch-depth: 0
-      - uses: 0xPolygon/codegenie@v0.11.0
+      - uses: 0xPolygon/codegenie@v0.12.0
         with:
           # Works with any model!
           model: "openrouter/openai/gpt-6-luna:xhigh"
@@ -140,7 +140,7 @@ The `model` input is one spec: `provider/model[:reasoning]` — any model in [mo
 List named models once. `model` stays the default for automatic reviews and a bare `codegenie review`. A collaborator can comment `codegenie review opus` to run that one review with the `opus` entry instead.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.11.0
+      - uses: 0xPolygon/codegenie@v0.12.0
         env:
           # one credential env var per provider in the list (see Credentials below)
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -194,7 +194,7 @@ Set the Action's `review-mode: approve` or put `reviewMode = "approve"` under `[
 **Setup.** Use a dedicated GitHub App installation token with Contents read and Pull requests write. Pass it to `github-token` and set `bot-login` to the App's exact login. Keep the credential in a trusted workflow or service and separate from PR-controlled code. For CLI runs with an installation token, provide its login in `CODEGENIE_GITHUB_LOGIN` so codegenie can read its own review history.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.11.0
+      - uses: 0xPolygon/codegenie@v0.12.0
         with:
           github-token: ${{ steps.review-app-token.outputs.token }}
           bot-login: my-review-app[bot]
@@ -213,7 +213,7 @@ Codegenie requests changes when a new file, including a copy, or a renamed file 
 
 **Agent merge rule.** Resolve codegenie's latest review from the dedicated reviewer identity. It must be `APPROVED`, its `commit_id` must equal the current PR head, and all required checks and branch protections must pass. Recheck the head before merging. The Action exposes `review-event`, `review-reason`, `reviewed-sha`, `review-id` and `requested-review-event`. `reviewed-sha` is the commit attached to that GitHub receipt. A `head-moved` change request can refer to a newer head that still needs review. Use the GitHub review's actual commit and state for the merge check.
 
-If the PR is still blocked after **four review rounds**, hand it to a human. The calling agent enforces this limit.
+Fix exactly what each finding reports and avoid speculative hardening, since new code can invite new findings. If the PR is still blocked after **four review rounds**, hand it to a person. The calling agent enforces this limit.
 
 Open findings carry forward across pushes and pure renames. A complete review clears a carried finding when the file's blob has changed since that finding was recorded and the reviewer does not raise it again as a blocker. Any file edit can satisfy that condition, including whitespace-only edits. A failed, incomplete, policy-blocked, or zero-hunk review preserves the recorded blob. A human dismissal resets the carried state if it is the latest review.
 
