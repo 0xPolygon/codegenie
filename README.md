@@ -185,7 +185,7 @@ Mixed-model review quality is unmeasured. There is no recommended mix.
 
 ### Approve and request changes
 
-An approval means codegenie reported **no findings** in a completed review. It does not guarantee correctness. Codegenie reviews PRs and never fixes or merges them.
+An approval means codegenie reported **no blocking findings** in a completed review. It does not guarantee correctness. Codegenie reviews PRs and never fixes or merges them.
 
 Set the Action's `review-mode: approve` or put `reviewMode = "approve"` under `[github]` in the repository's `codegenie.toml`. The Action input takes precedence. Leave it empty to use repository config, with `comment` as the default. User config cannot set the mode. A review identity that has already posted a verdict on a PR stays in verdict mode for that PR. Set `post-inline-comments: "false"` to post a verdict without inline findings.
 
@@ -211,7 +211,11 @@ Codegenie requests changes when a new file, including a copy, or a renamed file 
 
 **Agent merge rule.** Resolve codegenie's latest review from the dedicated reviewer identity. It must be `APPROVED`, its `commit_id` must equal the current PR head, and all required checks and branch protections must pass. Recheck the head before merging. The Action exposes `review-event`, `review-reason`, `reviewed-sha`, `review-id` and `requested-review-event`. `reviewed-sha` is the commit attached to that GitHub receipt. A `head-moved` change request can refer to a newer head that still needs review. Use the GitHub review's actual commit and state for the merge check.
 
-Open findings carry forward across pushes and pure renames. A complete review clears a carried finding when the file's blob has changed since that finding was recorded and the reviewer does not raise it again. Any file edit can satisfy that condition, including whitespace-only edits. A failed, incomplete, policy-blocked, or zero-hunk review preserves the recorded blob. A human dismissal resets the carried state if it is the latest review.
+If the PR is still blocked after **four review rounds**, hand it to a human. The calling agent enforces this limit.
+
+Open findings carry forward across pushes and pure renames. A complete review clears a carried finding when the file's blob has changed since that finding was recorded and the reviewer does not raise it again as a blocker. Any file edit can satisfy that condition, including whitespace-only edits. A failed, incomplete, policy-blocked, or zero-hunk review preserves the recorded blob. A human dismissal resets the carried state if it is the latest review.
+
+In verdict mode, findings categorized entirely as `testing` and anchored in a repository test file appear under **Non-blocking notes**. These notes stay visible in the review body and are excluded from the open findings carried forward.
 
 An approval can include a **Questions for a human** section. The questions are advisory. An exact rerun reuses its GitHub review when the event, commit, reason and open findings match.
 

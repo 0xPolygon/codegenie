@@ -24,7 +24,7 @@ import { codegenieVersionInfo, workflowRunUrl } from "../util/version-info.js";
 import { sanitizeGitHubCommentBody } from "./comment-sanitizer.js";
 import { createGitHubClient } from "./github-client.js";
 import { detectDuplicateFindings, formatCodegenieMarker, proseContentFingerprint } from "./duplicate-detector.js";
-import { isProsePath } from "../util/path-roles.js";
+import { isProsePath, isRepositoryTestPath } from "../util/path-roles.js";
 import { healthForResult } from "../util/review-health.js";
 import {
   formatVerdictMarker, hasVerdictMarker, openIssuesAtHead, openKey, parseVerdictMarker,
@@ -94,13 +94,16 @@ export async function maybePublishToGitHub(
   const diff = opts.diff ?? parseDiff(resolved.rawDiff);
   const index = buildDiffAnchorIndex(diff);
   const deletedAnchors = deletedFileAnchorKeys(diff);
+  const published = [...finalReview.findings, ...finalReview.summaryOnlyFindings];
+  const notes = approve ? published.filter(isNonBlockingNote) : [];
+  const blockingFindings = published.filter((finding) => !notes.includes(finding));
   const byId = new Map(finalReview.findings.map((finding) => [finding.id, finding]));
   const demoted: FinalFinding[] = [];
   const inlineCandidates: Array<{ finding: FinalFinding; anchor: DiffAnchor }> = [];
 
   for (const planned of finalReview.postingPlan?.inline ?? []) {
     const finding = byId.get(planned.findingId);
-    if (finding === undefined || finding.publication !== "inline") {
+    if (finding === undefined || finding.publication !== "inline" || notes.includes(finding)) {
       continue;
     }
     const anchor = finding.anchor ?? planned.anchor;
@@ -134,14 +137,13 @@ export async function maybePublishToGitHub(
     .filter(({ finding }) => duplicateById.get(finding.id)?.action === "post")
     .map(({ finding, anchor }) => prepareInlineComment(finding, anchor, telemetry.runId, deletedAnchors.has(anchorKey(anchor))));
   const skippedDuplicates = duplicateDecisions.filter((decision) => decision.action !== "post").length;
-  const published = [...finalReview.findings, ...finalReview.summaryOnlyFindings];
   const anchors = openIssuesAtHead(opts.git ?? createGitClient(resolved.repoRoot), pr.headSha, diff);
   const open = new Map<string, OpenReviewIssue>();
   let verdict: ReviewVerdict | undefined;
   let carried: OpenReviewIssue[] = [];
   let policyTriggers: string[] = [];
   if (approve) {
-    for (const finding of published) {
+    for (const finding of blockingFindings) {
       open.set(finding.fingerprint, await anchors.finding(finding));
     }
     const health = healthForResult(finalReview).status;
@@ -229,16 +231,17 @@ export async function maybePublishToGitHub(
     let marker: string | undefined;
     if (active !== undefined) {
       const inlineFingerprints = new Set(request.comments.map((comment) => fingerprintByInput.get(comment)));
-      const fingerprinted = new Map(published.map((finding) => [finding.fingerprint, finding]));
+      const fingerprinted = new Map(blockingFindings.map((finding) => [finding.fingerprint, finding]));
       const bodyFindings = [...fingerprinted.values()].filter((finding) => !inlineFingerprints.has(finding.fingerprint));
-      const openFindings = renderBodyFindings(bodyFindings, carried);
+      const openFindings = renderFindingSection("Open findings", bodyFindings, carried);
+      const nonBlockingNotes = renderFindingSection("Non-blocking notes", notes);
       const refused = record.verdictFallback !== undefined;
       const summary = refused ? REFUSAL_BODY : verdictSummary(active);
       const approvalQuestions = !refused && active.event === "APPROVE" ? renderApprovalQuestions(finalReview) : undefined;
       const policy = !refused && active.reason === "policy-changed" ? [
         "## Policy changes and exclusions", "", ...policyTriggers, "", "A person needs to review and approve this PR."
       ].join("\n") : "";
-      report = [summary, policy, openFindings, approvalQuestions ?? report].filter(Boolean).join("\n\n");
+      report = [summary, policy, openFindings, nonBlockingNotes, approvalQuestions ?? report].filter(Boolean).join("\n\n");
       marker = formatVerdictMarker(refused ? { ...active, event: "COMMENT", reason: "refused" } : active);
     }
     return github.createReview(pr.number, { ...request, body: finalizeReviewBody(report, provenance, marker), commitId: snapshot.headSha });
@@ -312,13 +315,19 @@ function policyTriggerLines(diff: UnifiedDiff, exclusions: NonNullable<PublishOp
   return reasons;
 }
 
-function renderBodyFindings(findings: FinalFinding[], carried: OpenReviewIssue[]): string {
+function isNonBlockingNote(finding: FinalFinding): boolean {
+  return finding.category === "testing" &&
+    (finding.mergedCategories ?? []).every((category) => category === "testing") &&
+    finding.anchor !== undefined && isRepositoryTestPath(finding.anchor.path);
+}
+
+function renderFindingSection(heading: string, findings: FinalFinding[], carried: OpenReviewIssue[] = []): string {
   if (findings.length === 0 && carried.length === 0) return "";
   const lines = findings.map(({ path, anchor, title }) => {
     const location = anchor === undefined ? path : `${anchor.path}:${anchor.line}`;
     return `- ${inlineCode(location)} · ${title.replace(/\s+/gu, " ").trim()}`;
   });
-  return ["## Open findings", "", ...lines, ...renderCarriedIssues(carried)].join("\n");
+  return [`## ${heading}`, "", ...lines, ...renderCarriedIssues(carried)].join("\n");
 }
 
 function renderApprovalQuestions(result: ReviewResult): string | undefined {
@@ -336,7 +345,7 @@ function renderApprovalQuestions(result: ReviewResult): string | undefined {
 
 function verdictSummary(verdict: ReviewVerdict): string {
   return verdict.event === "APPROVE"
-    ? "Approved: codegenie reported no findings. This review does not guarantee correctness."
+    ? "Approved: codegenie reported no blocking findings. This review does not guarantee correctness."
     : `Changes requested · ${verdict.reason}.`;
 }
 
