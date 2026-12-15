@@ -9722,6 +9722,30 @@ it.each([
   expect(telemetry.modelCalls[0]?.costUSD).toBe(expected);
   expect(telemetry.modelCalls[0]?.inputCostUSD).toBe(local ? undefined : 0.01);
   expect(onUsage.mock.calls[0]?.[0].costUSD).toBe(expected);
+  expect(onUsage.mock.calls[0]?.[0].costSource).toBe(expected === undefined ? undefined : billed ? "billed" : "estimate");
+});
+
+it("records when a model explicitly does not support reasoning", async () => {
+  const telemetry = fakeTelemetry();
+  const adapter = scriptedAdapter([assistant([validSubmitReviewCall("no-reasoning")])]);
+  adapter.resolveModel = () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model", api: "faux", reasoning: false } });
+  const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+    telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+    adapter, hooks: { checkpoint: () => "ok", onUsage: () => {} } });
+  await runner.runStructured(submitReviewRequest("no-reasoning"));
+  expect(telemetry.modelCalls[0]).toMatchObject({ reasoningApplicable: false });
+});
+
+it("does not label a different normalized cost as provider-billed", async () => {
+  const message = assistant([validSubmitReviewCall("cost-source")]);
+  message.usage = { ...message.usage, costUSD: 0.05, cost: { total: 0.02, totalFromProvider: true } } as NonNullable<PiAssistantMessage["usage"]>;
+  const telemetry = fakeTelemetry();
+  const onUsage = vi.fn();
+  const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+    telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+    adapter: scriptedAdapter([message]), hooks: { checkpoint: () => "ok", onUsage } });
+  await runner.runStructured(submitReviewRequest("cost-source"));
+  expect(onUsage.mock.calls[0]?.[0]).toMatchObject({ costUSD: 0.05, costSource: "estimate" });
 });
 
 function scriptedAdapter(messages: PiAssistantMessage[]): PiAiAdapter & { contexts: string[]; options: Record<string, unknown>[]; toolNames: string[][] } {

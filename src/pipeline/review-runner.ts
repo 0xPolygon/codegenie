@@ -85,6 +85,7 @@ type RunReviewOverrides = {
   repoRemovedEnabledLenses?: string[];
   repoSkipSvgReview?: boolean;
   onPosting?: (posting: import("../types.js").RunPostingRecord) => void;
+  onRetainedReview?: (review: ReviewResult) => void;
   configWarnings?: ConfigWarning[];
   conciseTargetErrors?: boolean;
   writeOutput?: (text: string) => void;
@@ -420,6 +421,7 @@ export async function runReview(
     });
     await run.telemetry.writeArtifact("budget-summary.json", finalReview.budgetSummary);
     plannerSkipped = plannerResult.plan.coverage.some((entry) => entry.coverage === "skip" || entry.reason === "planner_skip_overridden");
+    finalReview.runStats = buildRunStats(config, resolved, run, reviewContext, plannerResult.plannerCoverage, services.runner.stageModels);
     postingStarted = true;
     const posting = await maybePublishToGitHub(finalReview, resolved, config, run.telemetry, { diff, ...publishOptions() });
     if (posting !== undefined) {
@@ -491,6 +493,9 @@ export async function runReview(
           : { summary: "Review terminated before a trustworthy report could be assembled.", coverage,
               health: deriveReviewHealth(coverage, 0), findings: [], summaryOnlyFindings: [], needsHumanAttention: [], noFindings: true };
         refreshReviewHealth(failureReport);
+        failureReport.budgetSummary = run.budget.summary(failureReport.coverage);
+        if (failureTarget !== undefined) failureReport.runStats = buildRunStats(config, failureTarget, run, overrides.reviewContext);
+        overrides.onRetainedReview?.(failureReport);
         if (error instanceof GitHubVerdictRefused) failureReport.posting = error.posting;
         if (!postingStarted && failureTarget?.pr !== undefined && overrides.postGithubComments === true) {
           try {
@@ -1139,8 +1144,8 @@ async function maybeZeroWork(
   await run.telemetry.writeArtifact("final-selection.json", { records: [], groups: [] });
   await run.telemetry.writeArtifact("final-findings.json", []);
   await run.telemetry.writeArtifact("budget-summary.json", result.budgetSummary);
-  await maybePublishToGitHub(result, resolved, config, run.telemetry, publishOptions);
   result.runStats = buildRunStats(config, resolved, run, overrides.reviewContext);
+  await maybePublishToGitHub(result, resolved, config, run.telemetry, publishOptions);
   await renderOutputs(result, overrides, run.telemetry);
   run.telemetry.event({ stage: 2, level: "info", message: "zero_work_short_circuit", data: { totalHunks, reasons } });
   return result;
@@ -1546,11 +1551,18 @@ function buildRunStats(
   plannerCoverage?: ReviewRunStats["plannerCoverage"],
   stageModels?: ReviewRunStats["stageModels"]
 ): ReviewRunStats {
-  const model = modelStats(config);
+  const used = run.telemetry.snapshotModelsUsed?.() ?? [];
+  const actualReviewModel = used.find((entry) => entry.stage === 7);
+  const reviewModel = stageModels?.review ?? actualReviewModel;
+  const configured = modelStats(config);
+  const model = reviewModel !== undefined ? { provider: reviewModel.provider, id: reviewModel.id,
+    ...(actualReviewModel?.reasoningApplicable === false ? {} : { reasoning: stageModels?.review?.reasoning ?? configured?.reasoning ?? "high" as const }) } : configured;
+  const usedModels = [...new Map(used.map(({ provider, id }) => [`${provider}/${id}`, { provider, id }])).values()];
   const stageTimings = (run.telemetry.snapshotStageTimings?.() ?? [])
     .map((timing) => ({ ...timing, label: (STAGE_LABELS as Record<number, string | undefined>)[timing.stage] ?? `stage ${timing.stage}` }));
   return {
     ...(model !== undefined ? { model } : {}),
+    ...(usedModels.length > 0 ? { usedModels } : {}),
     ...(stageModels !== undefined ? { stageModels } : {}),
     elapsedMs: run.budget.elapsedMs(),
     codegenie: codegenieVersionInfo(),
@@ -1633,6 +1645,7 @@ export class BudgetLedger {
   private totalTokens = 0;
   private costUSD = 0;
   private unknownCostCalls = 0;
+  private hasEstimatedCost = false;
   private inFlightModelCalls = 0;
   private inFlightTokens = 0;
   private readonly effectiveMaxModelCalls: number | undefined;
@@ -1677,6 +1690,7 @@ export class BudgetLedger {
       this.unknownCostCalls += usage.providerCalls;
     } else {
       this.costUSD += usage.costUSD;
+      if (usage.costSource !== "billed") this.hasEstimatedCost = true;
     }
     this.recordStageUsage(usage);
     this.recordPostCallOverruns(usage, previousModelCalls, previousTotalTokens);
@@ -1743,7 +1757,7 @@ export class BudgetLedger {
         modelCalls: this.modelCalls,
         totalTokens: this.totalTokens,
         ...(this.unknownCostCalls > 0 ? { unknownCostCalls: this.unknownCostCalls }
-          : this.modelCalls > 0 ? { costUSD: this.costUSD } : {}),
+          : this.modelCalls > 0 ? { costUSD: this.costUSD, costSource: this.hasEstimatedCost ? "estimate" as const : "billed" as const } : {}),
         byStage: [...this.usageByStage.values()].sort((a, b) => a.stage - b.stage)
       },
       overruns: [...this.overrunRecords],

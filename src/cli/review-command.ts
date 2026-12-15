@@ -38,6 +38,7 @@ type ExecuteReviewCommandOptions = {
   writeOutput?: (text: string) => void;
   onRunStart?: (run: { runId: string; runDir: string }) => void;
   onPosting?: (posting: NonNullable<ReviewResult["posting"]>) => void;
+  onRetainedReview?: (review: ReviewResult) => void;
   onTelemetryEvent?: (event: Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">) => void;
 };
 
@@ -222,6 +223,7 @@ export async function executeReviewCommand(
     repoSkipSvgReview: parsed.configSources["review.skipSvgReview"] === "repo-config",
     repoRemovedEnabledLenses: parsed.repoRemovedEnabledLenses ?? [],
     ...(opts.onPosting !== undefined ? { onPosting: opts.onPosting } : {}),
+    ...(opts.onRetainedReview !== undefined ? { onRetainedReview: opts.onRetainedReview } : {}),
     ...(parsed.reviewContext !== undefined ? { reviewContext: parsed.reviewContext } : {}),
     ...(parsed.options.skipGithubInlineComments ? { skipGithubInlineComments: true } : {}),
     onRunStart: (run: { runId: string; runDir: string }) => {

@@ -36,6 +36,7 @@ export type LlmCallRecord = {
   toolChoiceRequested?: string;
   toolChoiceEffective?: string;
   toolChoiceDowngraded?: boolean;
+  reasoningApplicable?: boolean;
   reasoningConfigured?: string;
   reasoningSelected?: string;
   reasoningPolicy?: "configured" | "one_level_lower" | "lowest_supported";
@@ -97,6 +98,7 @@ export interface TelemetryRecorder {
   recordModelCall(record: Omit<LlmCallRecord, "runId">): void;
   recordModelCatalogUse?(provider: string, model: string, entry: ModelCatalogUse): void;
   recordToolCall(record: Omit<ToolCallRecord, "runId" | "toolCallId" | "timestamp">): string;
+  snapshotModelsUsed?(): Array<{ provider: string; id: string; stage: number; reasoningApplicable?: boolean }>;
   snapshotStageTimings?(): Array<{ stage: number; runtimeMs: number }>;
   snapshotContextPressure?(): Pick<
     ContextPressureSummary,

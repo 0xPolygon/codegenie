@@ -888,6 +888,11 @@ describe("github-action entrypoint", () => {
     "surfaces the provider explanation in all Action failure outputs for %s", async code => {
     const fake = createFakeComments();
     const runDir = mkdtempSync(path.join(scratch, "usage-limit-run-"));
+    const retained = {
+      runStats: { codegenie: { version: "0.12.0", commit: "7f1e4dbda712" }, model: { provider: "openrouter", id: "deepseek/model", reasoning: "high" } },
+      budgetSummary: { usage: { modelCalls: 1, totalTokens: 1, unknownCostCalls: 1, byStage: [] } }
+    } as unknown as ReviewResult;
+    if (code === "provider_unavailable") writeFileSync(path.join(runDir, "final-review.json"), JSON.stringify(retained));
     const failurePath = path.join(scratch, "usage-limit-failure.json");
     const reportPath = path.join(scratch, "usage-limit-report.md");
     const summaryPath = path.join(scratch, "usage-limit-summary.md");
@@ -914,6 +919,7 @@ describe("github-action entrypoint", () => {
         },
         runReview: async (_argv, hooks) => {
           hooks.onRunStart({ runId: "usage-limit", runDir });
+          if (code === "llm_call_failed") hooks.onRetainedReview(retained);
           throw new CodegenieError(code, headline, {
             recoverable: false,
             // The key rides along as a provider would echo it, to prove the
@@ -927,6 +933,10 @@ describe("github-action entrypoint", () => {
     // Status comments, artifacts and logs carry the same bounded explanation.
     const terminal = fake.calls.at(-1) as { kind: string; body: string };
     expect(terminal.body).toContain(`\`${code}\``);
+    const footer = "— codegenie v0.12.0 (`7f1e4dbda7`) · openrouter/deepseek/model · high · cost unknown";
+    expect(terminal.body).toContain(footer);
+    expect(readFileSync(reportPath, "utf8")).toContain(footer);
+    expect(readFileSync(summaryPath, "utf8")).toContain(footer);
     for (const surface of [
       terminal.body,
       readFileSync(failurePath, "utf8"),

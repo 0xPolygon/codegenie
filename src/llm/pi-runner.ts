@@ -172,6 +172,7 @@ type ProviderPromptCacheDebug = {
 };
 
 type NormalizedUsage = {
+  costSource?: "billed" | "estimate";
   inputTokens?: number;
   uncachedInputTokens?: number;
   cacheReadTokens?: number;
@@ -3767,6 +3768,8 @@ function recordModelCall(
     role: roleForStage(request.stage),
     model: model.id,
     provider: model.provider,
+    reasoningApplicable: typeof model.raw === "object" && model.raw !== null && typeof (model.raw as { reasoning?: unknown }).reasoning === "boolean"
+      ? (model.raw as { reasoning: boolean }).reasoning : undefined,
     workerId: request.telemetryContext?.workerId,
     packetId: request.telemetryContext?.packetId,
     candidateId: request.telemetryContext?.candidateId,
@@ -3991,7 +3994,7 @@ function reportAttemptUsage(opts: CreateRunnerOptions, stage: ReviewStage, usage
 function tokensFromPartialUsage(usage: NormalizedUsage): NormalizedUsage {
   // Keep observed token counts for budgeting. The interrupted call's final
   // cost is unknown, and the event records Pi's partial accounting separately.
-  const { costUSD, inputCostUSD, outputCostUSD, cacheReadCostUSD, cacheWriteCostUSD, ...tokens } = usage;
+  const { costUSD, costSource, inputCostUSD, outputCostUSD, cacheReadCostUSD, cacheWriteCostUSD, ...tokens } = usage;
   return tokens;
 }
 
@@ -4007,7 +4010,7 @@ function cacheEntry(stage: ReviewStage, message: PiAssistantMessage, usage: Norm
 }
 
 function hasNonzeroUsage(usage: NormalizedUsage | undefined): boolean {
-  return usage !== undefined && Object.values(usage).some(value => value > 0);
+  return usage !== undefined && Object.values(usage).some(value => typeof value === "number" && value > 0);
 }
 
 function persistedAssistantMessage(message: PiAssistantMessage, usage: NormalizedUsage | undefined): PiAssistantMessage {
@@ -4079,6 +4082,7 @@ function normalizeUsage(input: unknown): NormalizedUsage | undefined {
     reasoningTokens,
     totalTokens,
     costUSD,
+    ...(costUSD !== undefined ? { costSource: cost.totalFromProvider === true && cost.total === costUSD ? "billed" : "estimate" } : {}),
     inputCostUSD,
     outputCostUSD,
     cacheReadCostUSD,

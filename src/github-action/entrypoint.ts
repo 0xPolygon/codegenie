@@ -5,6 +5,7 @@ import { disableLocalCatalog } from "../provider/local-models.js";
 import { getCodegeniePaths } from "../config/paths.js";
 import { createFileAuthStorage, type PiAuthStorage } from "../provider/provider-services.js";
 import { renderMarkdownReview } from "../output/markdown-renderer.js";
+import { reviewFooter } from "../util/review-footer.js";
 import { sanitizeGitHubCommentBody, scrubGitHubSecrets } from "../github/comment-sanitizer.js";
 import type { GitHubReviewMode, ReviewResult, RunPostingRecord, TelemetryEvent } from "../types.js";
 import { CodegenieError, isCodegenieError, type CodegenieErrorCode } from "../util/errors.js";
@@ -41,6 +42,7 @@ type ReviewHooks = {
   onRunStart: (run: RunAttachment) => void;
   onTelemetryEvent: (event: ProgressEvent) => void;
   onPosting: (posting: RunPostingRecord) => void;
+  onRetainedReview: (review: ReviewResult) => void;
   writeOutput: (text: string) => void;
   actionStageModels?: ActionStageModels;
 };
@@ -253,8 +255,9 @@ export async function executeGitHubActionCommand(
     ...inputs.reviewPassthrough
   ];
 
-  const runReview = opts.runReview ?? defaultRunReview(repoRoot);
+  const runReview = opts.runReview ?? defaultRunReview(repoRoot, runUrl);
   let attachment: RunAttachment | undefined;
+  let retainedReview: ReviewResult | undefined;
   let runResult: RunReviewResult;
   try {
     runResult = await runReview(reviewArgv, {
@@ -263,6 +266,7 @@ export async function executeGitHubActionCommand(
       },
       onTelemetryEvent: controller.onTelemetryEvent,
       onPosting: (posting) => writeReviewOutputs(env, posting),
+      onRetainedReview: (review) => { retainedReview = review; },
       // Pass stdout through to the Actions log; with inline posting on it is
       // the posting summary, which belongs in the log, not the comment.
       writeOutput: write,
@@ -280,7 +284,9 @@ export async function executeGitHubActionCommand(
     // Our own model-resolution text rides the same explanation slot as a
     // provider message; the failure JSON keeps the two distinct.
     const explanation = providerMessage ?? modelResolution?.message;
+    const failureFooter = footerFromRetainedReview(attachment?.runDir, runUrl, retainedReview);
     publishFailureFiles({
+      ...(failureFooter !== undefined ? { footer: failureFooter } : {}),
       errorCode: code,
       decision: authorized,
       env,
@@ -289,7 +295,7 @@ export async function executeGitHubActionCommand(
       ...(modelResolution !== undefined ? { modelResolution } : {}),
       ...(runUrl !== undefined ? { runUrl } : {})
     });
-    await controller.finalizeFailure(code, diagnostic, explanation);
+    await controller.finalizeFailure(code, diagnostic, explanation, undefined, failureFooter);
     emitActionRecord(attachment?.runDir, eventName, authorized, modelFields, "review_failed", controller.stats(), env, write, code);
     const detail = diagnostic !== undefined ? renderStructuredSubmitFailure(diagnostic) : code;
     write(
@@ -317,7 +323,7 @@ export async function executeGitHubActionCommand(
   write(`github-action: review complete — report posted to PR #${decision.prNumber}\n`);
 }
 
-function defaultRunReview(repoRoot: string): (reviewArgv: string[], hooks: ReviewHooks) => Promise<RunReviewResult> {
+function defaultRunReview(repoRoot: string, runUrl?: string): (reviewArgv: string[], hooks: ReviewHooks) => Promise<RunReviewResult> {
   return async (reviewArgv, hooks) => {
     const parsed = parseReviewCommand(reviewArgv, {
       repoRoot,
@@ -327,18 +333,19 @@ function defaultRunReview(repoRoot: string): (reviewArgv: string[], hooks: Revie
       onRunStart: hooks.onRunStart,
       onTelemetryEvent: hooks.onTelemetryEvent,
       onPosting: hooks.onPosting,
+      onRetainedReview: hooks.onRetainedReview,
       writeOutput: hooks.writeOutput
     });
-    return toRunReviewResult(result);
+    return toRunReviewResult(result, runUrl);
   };
 }
 
-export function toRunReviewResult(result: { runId: string; runDir: string; review: ReviewResult }): RunReviewResult {
+export function toRunReviewResult(result: { runId: string; runDir: string; review: ReviewResult }, runUrl?: string): RunReviewResult {
   return {
     runId: result.runId,
     runDir: result.runDir,
     failed: result.review.health?.status === "failed",
-    reportMarkdown: scrubGitHubSecrets(renderMarkdownReview(result.review))
+    reportMarkdown: scrubGitHubSecrets(renderMarkdownReview(result.review, runUrl))
   };
 }
 
@@ -529,8 +536,21 @@ function actionErrorCode(error: unknown): CodegenieErrorCode | "unknown_error" {
   return error instanceof CodegenieError ? error.code : "unknown_error";
 }
 
+// A failed run may still retain a partial report with authoritative usage and model data.
+function footerFromRetainedReview(runDir: string | undefined, runUrl: string | undefined, retained?: ReviewResult): string | undefined {
+  try {
+    const review = retained ?? (runDir ? JSON.parse(readFileSync(path.join(runDir, "final-review.json"), "utf8")) as ReviewResult : undefined);
+    if (!review) return undefined;
+    if (!review.runStats?.codegenie || typeof review.runStats.codegenie.version !== "string") return undefined;
+    return reviewFooter({ ...review.runStats.codegenie, ...(runUrl ? { runUrl } : {}) }, review);
+  } catch {
+    return undefined;
+  }
+}
+
 function publishFailureFiles(input: {
   errorCode: CodegenieErrorCode | "unknown_error";
+  footer?: string;
   diagnostic?: StructuredSubmitFailureDiagnostic;
   providerMessage?: string;
   modelResolution?: ModelResolutionDetail;
@@ -558,7 +578,8 @@ function publishFailureFiles(input: {
     `Error code: \`${input.errorCode}\``,
     ...(input.diagnostic !== undefined ? ["", renderStructuredSubmitFailure(input.diagnostic)] : []),
     ...(explanation !== undefined ? ["", renderProviderMessage(explanation)] : []),
-    ...(input.runUrl !== undefined ? ["", `See the [workflow job](${input.runUrl}) and the failure JSON artifact.`] : [])
+    ...(input.runUrl !== undefined ? ["", `See the [workflow job](${input.runUrl}) and the failure JSON artifact.`] : []),
+    ...(input.footer !== undefined ? ["", input.footer] : [])
   ].join("\n"));
   writeFailureFile(input.env.CODEGENIE_FAILURE_PATH, json);
   writeFailureFile(input.env.CODEGENIE_REPORT_PATH, markdown);

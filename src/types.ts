@@ -1127,6 +1127,7 @@ export type PostingPlan = {
 };
 
 export type ReviewRunStats = {
+  usedModels?: Array<{ provider: string; id: string }>;
   reviewContext?: { descriptionChars?: number; hintsChars?: number };
   stageModels?: Partial<Record<"plan" | "review" | "verify" | "compose", { provider: string; id: string; reasoning: ReasoningLevel }>>;
   model?: {
@@ -2016,6 +2017,7 @@ export type BudgetSummary = {
     modelCalls: number;
     totalTokens: number;
     costUSD?: number;
+    costSource?: "billed" | "estimate";
     unknownCostCalls?: number;
     byStage: BudgetUsageByStage[];
   };

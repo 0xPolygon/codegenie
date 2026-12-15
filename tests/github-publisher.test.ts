@@ -100,6 +100,18 @@ describe("GitHub publisher", () => {
     expect(created[0]?.comments[0]?.body).toContain("<!-- codegenie:fingerprint=");
   });
 
+  it("publishes the run model, effort and billed total in the review footer", async () => {
+    const diff = parseDiff(RAW_DIFF);
+    const hunk = diff.files[0]!.hunks[0]!;
+    const result = reviewResult(finalFinding({ hunkId: hunk.id, line: 1 }));
+    result.runStats = { model: { provider: "openrouter", id: "deepseek/model", reasoning: "high" }, usedModels: [{ provider: "openrouter", id: "deepseek/model" }, { provider: "openrouter", id: "other" }] };
+    result.budgetSummary = { usage: { modelCalls: 2, totalTokens: 4, costUSD: 0.38, costSource: "billed", byStage: [] } } as unknown as NonNullable<ReviewResult["budgetSummary"]>;
+    let body = "";
+    const github = fakeGithub({ createReview: async (_number, review) => { body = review.body ?? ""; } });
+    await maybePublishToGitHub(result, resolved(), defaultConfig, nullTelemetry(), { github, diff, provenance: { version: "1", runUrl: "https://example.com/run" } });
+    expect(body).toContain("— codegenie v1 · openrouter/deepseek/model +1 more · high · $0.38 · [View Workflow Job](https://example.com/run)");
+  });
+
   it("fails before posting when the PR head changed after resolution", async () => {
     const diff = parseDiff(RAW_DIFF);
     const hunk = diff.files[0]?.hunks[0];

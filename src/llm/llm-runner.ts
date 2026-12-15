@@ -20,6 +20,7 @@ export type LlmCallUsage = {
   reasoningTokens?: number;
   totalTokens?: number;
   costUSD?: number;
+  costSource?: "billed" | "estimate";
   inputCostUSD?: number;
   outputCostUSD?: number;
   cacheReadCostUSD?: number;
