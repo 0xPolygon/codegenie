@@ -783,7 +783,7 @@ describe("GitHub publisher", () => {
     await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "APPROVE", reviewId: "1" });
     await expect(lane.run(reviewResult())).resolves.toMatchObject({ status: "unchanged", reviewEvent: "APPROVE", reviewId: "1" });
     expect(lane.posts).toHaveLength(1);
-    expect(lane.posts[0]?.body).toContain("no findings");
+    expect(lane.posts[0]?.body).toContain("no blocking findings");
     expect(lane.posts[0]?.body).toContain("does not guarantee correctness");
   });
 
@@ -959,7 +959,7 @@ describe("GitHub publisher", () => {
     const question = "Should the caller retry this response?";
     result.needsHumanAttention = [{ question, files: ["src/app.ts"], symbols: [], reason: "Follow-up", confidence: "medium" }];
     await expect(lane.run(result)).resolves.toMatchObject({ reviewEvent: "APPROVE" });
-    expect(lane.posts[0]?.body).toContain("Approved: codegenie reported no findings. This review does not guarantee correctness.");
+    expect(lane.posts[0]?.body).toContain("Approved: codegenie reported no blocking findings. This review does not guarantee correctness.");
     expect(lane.posts[0]?.body).toContain(`## Questions for a human\n\n- ${question}`);
     expect(lane.posts[0]?.body.match(/Should the caller retry this response/g)).toHaveLength(1);
   });
@@ -968,6 +968,73 @@ describe("GitHub publisher", () => {
     await expect(verdictLane().run(reviewResult(), { plannerSkipped: true })).resolves.toMatchObject({
       reviewEvent: "REQUEST_CHANGES", reviewReason: "incomplete"
     });
+  });
+
+  it("approves with a testing note in the body and keeps comment mode inline", async () => {
+    const path = "test/app.test.ts";
+    const diff = parseDiff(RAW_DIFF.replaceAll("src/app.ts", path));
+    const note = {
+      ...finalFinding({ hunkId: diff.files[0]!.hunks[0]!.id, line: 1, path }),
+      title: "Add an empty input case",
+      category: "testing" as const,
+      mergedCategories: ["testing" as const]
+    };
+    const lane = verdictLane();
+    await expect(lane.run(reviewResult(note), { diff, skipInlineComments: false })).resolves.toMatchObject({
+      reviewEvent: "APPROVE", inlinePosted: 0
+    });
+    const body = lane.posts[0]!.body;
+    expect(body).toContain("## Non-blocking notes\n\n- `test/app.test.ts:1` · Add an empty input case");
+    expect(body).not.toContain("## Open findings");
+    expect(parseVerdictMarker(body)?.open).toEqual([]);
+    const commentLane = verdictLane();
+    await expect(commentLane.run(reviewResult(note), { diff, mode: "comment", skipInlineComments: false })).resolves.toMatchObject({
+      reviewEvent: "COMMENT", inlinePosted: 1
+    });
+    expect(commentLane.posts[0]!.body).not.toContain("## Non-blocking notes");
+  });
+
+  it.each([
+    { name: "a production anchor", path: "src/app.ts", mergedCategories: ["testing"] },
+    { name: "a test anchor merged with correctness", path: "test/app.test.ts", mergedCategories: ["testing", "correctness"] },
+    { name: "no anchor", path: undefined, mergedCategories: ["testing"] }
+  ] as const)("still blocks a testing finding with $name", async ({ path, mergedCategories }) => {
+    const lane = verdictLane();
+    const finding: FinalFinding = {
+      ...finalFinding({ hunkId: "h", line: 1, path: path ?? "test/app.test.ts" }),
+      path: "test/app.test.ts",
+      category: "testing" as const,
+      severity: "low" as const,
+      mergedCategories: [...mergedCategories],
+      publication: "summary-only" as const
+    };
+    if (path === undefined) delete finding.anchor;
+    await expect(lane.run({ ...reviewResult(), summaryOnlyFindings: [finding] })).resolves.toMatchObject({
+      reviewEvent: "REQUEST_CHANGES", reviewReason: "findings"
+    });
+    expect(lane.posts[0]!.body).not.toContain("## Non-blocking notes");
+    expect(parseVerdictMarker(lane.posts[0]!.body)?.open).toMatchObject([{ fingerprint: finding.fingerprint }]);
+  });
+
+  it.each([
+    { case: "settles a changed file", changed: true, event: "APPROVE" },
+    { case: "keeps an unchanged file open", changed: false, event: "REQUEST_CHANGES" }
+  ] as const)("a note sharing a carried fingerprint $case", async ({ changed, event }) => {
+    const repo = initRepo();
+    const path = "test/app.test.ts";
+    writeRepoFile(repo, path, "assert.equal(actual, expected);\n");
+    const lane = verdictLane(repo);
+    lane.snapshot.headSha = commitAll(repo, "record finding");
+    const finding = { ...finalFinding({ hunkId: "h", line: 1, path }), publication: "summary-only" as const };
+    await expect(lane.run({ ...reviewResult(), summaryOnlyFindings: [finding] })).resolves.toMatchObject({ reviewReason: "findings" });
+    const recorded = parseVerdictMarker(lane.posts[0]!.body)!.open;
+    writeRepoFile(repo, changed ? path : "src/other.ts", "assert.equal(actual, 2);\n");
+    lane.snapshot.headSha = commitAll(repo, "next round");
+    const note = { ...finding, category: "testing" as const, title: "Add an empty input case" };
+    await expect(lane.run({ ...reviewResult(), summaryOnlyFindings: [note] })).resolves.toMatchObject({ reviewEvent: event });
+    const body = lane.posts[1]!.body;
+    expect(body).toContain("## Non-blocking notes\n\n- `test/app.test.ts:1` · Add an empty input case");
+    expect(parseVerdictMarker(body)?.open).toEqual(changed ? [] : recorded);
   });
 
   it("keeps the recording blob through an incomplete and zero-hunk review before settling a fix", async () => {
@@ -1119,12 +1186,12 @@ function verdictLane(repoRoot = "/repo") {
     snapshot, posts, history, unreadable: false,
     beforePost: (_event: string) => {},
     afterPost: (_event: string) => {},
-    run(result: ReviewResult, opts: { resolvedPr?: PullRequestMetadata; diff?: ReturnType<typeof parseDiff>; mode?: "approve" | "comment"; plannerSkipped?: boolean } = {}) {
+    run(result: ReviewResult, opts: { resolvedPr?: PullRequestMetadata; diff?: ReturnType<typeof parseDiff>; mode?: "approve" | "comment"; plannerSkipped?: boolean; skipInlineComments?: boolean } = {}) {
       const pinned = opts.resolvedPr ?? { ...snapshot };
       return maybePublishToGitHub(result, { ...resolved(), repoRoot, pr: pinned, headSha: pinned.headSha }, {
         ...defaultConfig, github: { ...defaultConfig.github, reviewMode: opts.mode ?? "approve" }
       }, nullTelemetry(), { github, git: repoRoot === "/repo" ? { lsTreeEntry: async () => undefined } : createGitClient(repoRoot),
-        skipInlineComments: true,
+        skipInlineComments: opts.skipInlineComments ?? true,
         ...(opts.diff !== undefined ? { diff: opts.diff } : {}), ...(opts.plannerSkipped ? { plannerSkipped: true } : {}) });
     }
   };
