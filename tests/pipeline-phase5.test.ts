@@ -9431,6 +9431,37 @@ describe("phase 5 pipeline regressions", () => {
     ]);
   });
 
+  it.each([
+    { name: "before retry dispatch", cause: "transient_error", denyRetryAtCheckpoint: true, attempts: 1,
+      status: "failed", kind: "failure", failedHunks: 1, skippedHunks: 0, checkpoints: 2 },
+    { name: "at retry call admission", cause: "transient_error", denyRetryAtCheckpoint: false, attempts: 2,
+      status: "failed", kind: "failure", failedHunks: 1, skippedHunks: 0, checkpoints: 2 },
+    { name: "at the first call admission", cause: "budget_exhausted", denyRetryAtCheckpoint: false, attempts: 1,
+      status: "skipped", kind: "incomplete", failedHunks: 0, skippedHunks: 1, checkpoints: 1 }
+  ])("preserves Stage 7 coverage when the budget stops work $name", async (fixture) => {
+    const packet = fakePacket();
+    const initialError = new CodegenieError("llm_call_failed", fixture.cause, { recoverable: true, context: { reason: fixture.cause } });
+    const runStructured = vi.fn()
+      .mockRejectedValueOnce(initialError)
+      .mockRejectedValue(new CodegenieError("llm_call_failed", "retry refused", { recoverable: true, context: { reason: "budget_exhausted" } }));
+    let checked = 0;
+    const results = await runLensPackets([packet], fakeTools(), config(), nullTelemetry(), {
+      runner: { runStructured },
+      promptBuilder: fakePromptBuilder(),
+      lensRegistry: fakeLensRegistry(),
+      diff: fakeDiff(),
+      checkpoint: () => ++checked > 1 && fixture.denyRetryAtCheckpoint ? "exhausted" : "ok"
+    });
+
+    expect(runStructured).toHaveBeenCalledTimes(fixture.attempts);
+    expect(checked).toBe(fixture.checkpoints);
+    expect(results).toMatchObject([{ status: fixture.status, diagnostics: [{ kind: fixture.kind, reason: fixture.cause }] }]);
+    const coverage = aggregateRunCoverage(fakePlan(), [], results, { incompleteCount: 0 }, nullTelemetry(), {
+      allFiles: fakeDiff().files, packets: [packet], budgetStopped: true
+    });
+    expect(coverage).toMatchObject({ failedHunks: fixture.failedHunks, skippedHunks: fixture.skippedHunks, excludedHunks: 0, partial: true });
+  });
+
   it("schedules packets using configured review priority", async () => {
     const reviewedPacketIds: string[] = [];
     const reviewedWorkerIds: string[] = [];
@@ -14647,7 +14678,7 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
       }
     );
 
-    expect(result.postingPlan?.reviewBody).toContain("**Partial review:** 2 hunks were not reviewed because budget was exhausted before dispatch.");
+    expect(result.postingPlan?.reviewBody).toContain("**Partial review:** 2 hunks did not complete review.");
     expect(result.postingPlan?.reviewBody).toContain("Reviewed 1/3 hunks before stopping.");
     expect(result.postingPlan?.reviewBody).toContain("Coverage disclosure:");
     expect(result.postingPlan?.reviewBody).toContain("Budget stopped review work.");
