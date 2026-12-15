@@ -28,16 +28,18 @@ const key = "fixture-only-secret-for-model-registration";
 const dirs: string[] = [];
 const row: unknown = JSON.parse(readFileSync(new URL("./fixtures/pi-dev-openrouter-1214.json", import.meta.url), "utf8"));
 
-function fixtureHome() {
+function fixtureHome({ userCatalog = true } = {}) {
   const home = mkdtempSync(path.join(tmpdir(), "codegenie-model-registration-"));
   dirs.push(home);
   const paths = getCodegeniePaths(home);
   const projected = projectShardRow(row);
   if (!("entry" in projected)) throw new Error(projected.skip);
-  writeFileSync(paths.modelsPath, JSON.stringify({
+  if (userCatalog) writeFileSync(paths.modelsPath, JSON.stringify({
     schemaVersion: 1, source: "https://pi.dev/api/models/providers", syncedForPiAi: PI_AI_VERSION,
     syncedAt: "2026-12-14T16:00:00.000Z",
-    providers: { openrouter: { models: [projected.entry, { ...projected.entry, id: "deepseek/deepseek-v4.1-flash-1017", contextWindow: 1 }] } }
+    providers: { openrouter: { models: [
+      { ...projected.entry, name: "User catalog 1214" }, { ...projected.entry, id: builtinId, contextWindow: 1 }
+    ] } }
   }));
   const auth = createFileAuthStorage(paths);
   auth.set(provider, { type: "api_key", apiKey: key, createdAt: "2026-12-14T16:00:00.000Z" });
@@ -61,10 +63,24 @@ test("lists synced prices while keeping the built-in entry authoritative", async
   const { home, paths } = fixtureHome();
   let output = "";
   await runProviderCommand(["provider", "models", "1214"], { homeOverride: home, writeOut: value => { output += value; } });
-  expect(output).toContain("synced, listed USD/M: input $0.15, output $0.6, cache read $0.003, cache write unknown");
+  expect(output).toContain("local, listed USD/M: input $0.15, output $0.6, cache read $0.003, cache write unknown");
   const singleton = getCodegeniePiModels(undefined, paths);
-  expect(singleton.getModel(provider, "deepseek/deepseek-v4.1-flash-1017")?.contextWindow).toBeGreaterThan(1);
+  expect(singleton.getModel(provider, id)).toMatchObject({ name: "User catalog 1214", label: "synced" });
+  expect(singleton.getModel(provider, builtinId)?.contextWindow).toBeGreaterThan(1);
   expect(singleton.getAllModels(provider).filter(model => model.id === id)).toHaveLength(1);
+});
+
+test("resolves and selects the bundled 1214 at high without a user catalog", async () => {
+  const { home, paths } = fixtureHome({ userCatalog: false });
+  await runProviderCommand(["provider", "use", `openrouter/${id}:high`], { homeOverride: home, writeOut() {} });
+  expect(loadProviderSettings(paths)).toEqual({ defaultProvider: provider, defaultModel: id, defaultReasoning: "high" });
+  let output = "";
+  await runProviderCommand(["provider", "models", "1214"], { homeOverride: home, writeOut: value => { output += value; } });
+  expect(output).toContain("bundled, listed USD/M");
+  const model = await createRealPiAiAdapter({ codegenieHome: home }).resolveModel({ provider, model: id });
+  expect(model).toMatchObject({ catalogUse: { source: "bundled", bundled: { id }, endpoint: "https://openrouter.ai/api/v1" } });
+  expect(model?.localCatalogEntry?.id).toBe(id);
+  expect(model?.raw).toMatchObject({ cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
 });
 
 test("review resolution retains request compatibility and wrapped credential redaction", async () => {
@@ -84,8 +100,9 @@ test("review resolution retains request compatibility and wrapped credential red
   expect(stripCredentials(key)).not.toContain(key);
 });
 
-test.each([builtinId, id])("serializes exact %s with fallback eligibility and DeepSeek submit compatibility", async (modelId) => {
-  const { home, paths } = fixtureHome();
+test.each([[builtinId, false], [id, true], [id, false]] as const)(
+  "serializes exact %s (user catalog: %s) with fallback eligibility and DeepSeek submit compatibility", async (modelId, userCatalog) => {
+  const { home, paths } = fixtureHome({ userCatalog });
   const adapter = createRealPiAiAdapter({ codegenieHome: home });
   const resolved = await adapter.resolveModel({ provider, model: modelId });
   expect(resolved?.id).toBe(modelId);

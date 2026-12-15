@@ -10,7 +10,7 @@ import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-r
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
 import { applyModelOverrides, effortWireProtocol, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../provider/models-override.js";
-import { localCatalogEntry, localCatalogStatus, type LocalModelEntry } from "../provider/local-models.js";
+import { localCatalogStatus, supplementalCatalogEntry, type LocalModelEntry } from "../provider/local-models.js";
 import { createStreamProgress, type StreamProgress } from "./stream-progress.js";
 import { observeOpenRouterResponse } from "./openrouter-response-observer.js";
 import { createToolArgumentStreamGuard, type ToolArgumentStreamLimit } from "./tool-argument-stream-limit.js";
@@ -4910,16 +4910,22 @@ async function resolveRealModelWithReason(
 }
 
 function resolvedPiModel(model: Model<Api>, paths: ReturnType<typeof getCodegeniePaths>): PiModelRef {
-  const entry = model.label === "synced" ? localCatalogEntry(model.provider, model.id, paths) : undefined;
+  const catalog = model.label === "synced" || model.label === "bundled"
+    ? supplementalCatalogEntry(model.provider, model.id, paths) : undefined;
   const raw = applyModelOverrides(model);
   const before = model.compat ?? {};
   const overrides = Object.fromEntries(Object.entries(raw.compat ?? {})
     .filter(([key, value]) => stableJson(value) !== stableJson((before as Record<string, unknown>)[key])));
   return {
     provider: model.provider, id: model.id, raw,
-    ...(entry === undefined
+    ...(catalog === undefined
       ? { catalogUse: { source: "builtin", overrides } }
-      : { localCatalogEntry: entry, catalogUse: { source: "local", local: entry, endpoint: model.baseUrl, overrides } })
+      : {
+        localCatalogEntry: catalog.entry,
+        catalogUse: catalog.source === "local"
+          ? { source: "local", local: catalog.entry, endpoint: model.baseUrl, overrides }
+          : { source: "bundled", bundled: catalog.entry, endpoint: model.baseUrl, overrides }
+      })
   };
 }
 
