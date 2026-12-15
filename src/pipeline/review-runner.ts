@@ -1063,12 +1063,18 @@ function localUntrackedNotice(resolved: ResolvedReviewInput): string | undefined
 }
 
 function hasPolicySkippedHunks(files: DiffFile[], decisions: FileFilterDecision[], repoSkipSvgReview: boolean): boolean {
-  const withHunks = new Set(files.filter((file) => file.hunks.length > 0).map((file) => file.path));
-  return decisions.some((decision) => decision.action === "skip" && withHunks.has(decision.path) &&
-    !decision.provenance.some(({ fact, source }) =>
-      fact === "isLockfile" || fact === "isVendored" || fact === "isBinary" ||
-      (fact === "isGenerated" && source === "filename") ||
-      (!repoSkipSvgReview && source === "config" && decision.reason.startsWith("SVG review disabled"))));
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  return decisions.some((decision) => {
+    if (decision.action !== "skip") return false;
+    const file = byPath.get(decision.path);
+    if (file === undefined) return false;
+    const patterns = decision.provenance.some(({ fact, source }) =>
+      fact === "isVendored" || (fact === "isGenerated" && source === "filename"));
+    if (patterns) return file.status === "added" || file.status === "renamed";
+    return file.hunks.length > 0 && !decision.provenance.some(({ fact, source }) =>
+      fact === "isLockfile" || fact === "isBinary" ||
+      (!repoSkipSvgReview && source === "config" && decision.reason.startsWith("SVG review disabled")));
+  });
 }
 
 async function maybeZeroWork(

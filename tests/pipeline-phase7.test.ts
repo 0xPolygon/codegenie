@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../src/config/schema.js";
+import { executeReviewCommand, parseReviewCommand } from "../src/cli/review-command.js";
+import * as githubClient from "../src/github/github-client.js";
 import { runReview } from "../src/pipeline/review-runner.js";
 import { canonicalArtifactPath } from "../src/telemetry/run-artifacts.js";
 import type { CodegenieConfig, GitHubClient, PullRequestMetadata } from "../src/types.js";
@@ -101,6 +103,68 @@ describe("phase 7 GitHub pipeline integration", () => {
       expect(result.posting).toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "policy-changed" });
     }
   );
+
+  it.each([
+    ["auth.generated.ts", "added", "REQUEST_CHANGES"],
+    ["vendor/auth.ts", "added", "REQUEST_CHANGES"],
+    ["auth.generated.ts", "renamed", "REQUEST_CHANGES"],
+    ["vendor/auth.ts", "renamed", "REQUEST_CHANGES"],
+    ["auth.generated.ts", "modified", "APPROVE"],
+    ["vendor/auth.ts", "modified", "APPROVE"],
+    ["pnpm-lock.yaml", "added", "APPROVE"],
+    ["asset.bin", "added", "APPROVE"]
+  ] as const)("posts the expected verdict for a skipped %s file when %s", async (filePath, change, event) => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export const value = 1;\n");
+    if (change !== "added") {
+      writeRepoFile(repo, change === "renamed" ? "auth.ts" : filePath, "export const allowed = true;\n");
+    }
+    const base = commitAll(repo, "base");
+    writeRepoFile(repo, "app.ts", "export const value = 2;\n");
+    if (change === "renamed") {
+      mkdirSync(path.dirname(path.join(repo, filePath)), { recursive: true });
+      git(repo, ["mv", "auth.ts", filePath]);
+    } else {
+      writeRepoFile(repo, filePath, filePath.endsWith(".bin") ? "fixture\0data" : "export const allowed = false;\n");
+    }
+    const head = commitAll(repo, "head");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-skip-")), "pr-review");
+    const config = phase7Config(runArtifactDir);
+    config.github = { ...config.github, reviewMode: "approve" };
+    const result = await runReview({ mode: "github_pr", prNumber: 44 }, config, {
+      repoRoot: repo, runArtifactDir, postGithubComments: true, github: fakeGithub(base, head, []),
+      writeOutput: () => undefined
+    });
+    expect(result.coverage.reviewedHunks).toBe(1);
+    expect(result.posting).toMatchObject({ reviewEvent: event });
+    expect(result.posting?.reviewReason).toBe(event === "REQUEST_CHANGES" ? "policy-changed" : undefined);
+  });
+
+  it("blocks approval when the repo enabled list removes a lens enabled in user config", async () => {
+    const repo = initRepo();
+    const homeOverride = mkdtempSync(path.join(tmpdir(), "codegenie-phase7-lens-home-"));
+    writeRepoFile(homeOverride, "config.toml", [
+      '[lenses]', 'enabled = ["local/optional"]', '[llm]', 'provider = "fake"', 'model = "fake-model"'
+    ].join("\n"));
+    writeRepoFile(repo, "codegenie.toml", '[lenses]\nenabled = ["core/code-review"]\n[github]\nreviewMode = "approve"\n');
+    writeRepoFile(repo, ".codegenie/skills/optional.md", [
+      "---", "id: local/optional", "title: Optional lens", 'lenses: ["local/optional"]', "enabledByDefault: false",
+      "---", "# Purpose", "Check the fixture contract.", "# Checks", "1. Read the changed code."
+    ].join("\n"));
+    writeRepoFile(repo, "app.ts", "export const value = 1;\n");
+    const base = commitAll(repo, "base");
+    writeRepoFile(repo, "app.ts", "export const value = 2;\n");
+    const head = commitAll(repo, "head");
+    const parsed = parseReviewCommand(["review", "--pr", "44", "--post-github-comments"], { repoRoot: repo, homeOverride, env: {} });
+    const client = vi.spyOn(githubClient, "createGitHubClient").mockReturnValue(fakeGithub(base, head, []));
+    try {
+      const { review } = await executeReviewCommand(parsed, { writeOutput: () => undefined });
+      expect(review.coverage.reviewedHunks).toBe(1);
+      expect(review.posting).toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "policy-changed" });
+    } finally {
+      client.mockRestore();
+    }
+  });
 
   it("refuses an explicit approve flag for a user and downgrades repository approval with a notice", async () => {
     const repo = initRepo();
