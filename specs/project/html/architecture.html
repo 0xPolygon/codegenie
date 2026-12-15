@@ -1284,11 +1284,10 @@ legacy silent downgrade to <code>auto</code>)</li>
 task/worker, not per stage)</li>
 <li><code>review.minConfidence = &quot;medium&quot;</code></li>
 <li><code>review.minInlineConfidence = &quot;medium&quot;</code></li>
-<li><code>review.maxBudgetTokens = 8_000_000</code> (plan 90: the
-primary work-denominated coverage budget; re-derived after run
-0c4d5213/53’s 5.92M legitimate-work run grazed the 7M soft-stop —
-soft-stop now 6.8M; time budgets are hang-guards, tokens bound
-coverage); <code>review.maxModelCalls</code> unset (no cap)</li>
+<li><code>review.maxBudgetTokens = 16_000_000</code> bounds review
+coverage. The default stops admitting early-stage calls at 13.6M
+projected tokens and reserves 2.4M for verification and composition.
+<code>review.maxModelCalls</code> is unset.</li>
 <li><code>github.summaryWhenNoFindings = false</code></li>
 <li><code>git.baseBranch = undefined</code></li>
 <li><code>classification.pathRules = []</code></li>

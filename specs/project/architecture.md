@@ -879,7 +879,7 @@ Chosen defaults:
 - `review.perPassTimeoutMs = 8 * 60 * 1000` (per model task/worker, not per stage)
 - `review.minConfidence = "medium"`
 - `review.minInlineConfidence = "medium"`
-- `review.maxBudgetTokens = 8_000_000` (plan 90: the primary work-denominated coverage budget; re-derived after run 0c4d5213/53's 5.92M legitimate-work run grazed the 7M soft-stop — soft-stop now 6.8M; time budgets are hang-guards, tokens bound coverage); `review.maxModelCalls` unset (no cap)
+- `review.maxBudgetTokens = 16_000_000` bounds review coverage. The default stops admitting early-stage calls at 13.6M projected tokens and reserves 2.4M for verification and composition. `review.maxModelCalls` is unset.
 - `github.summaryWhenNoFindings = false`
 - `git.baseBranch = undefined`
 - `classification.pathRules = []`
