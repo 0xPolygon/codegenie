@@ -23,6 +23,8 @@ This campaign path is not yet qualified for #405: receipt-bound blind export and
 
 Budgeted campaigns reject cases with `recommendationJudge`: that optional eval judge uses a separate provider adapter and is not covered by campaign accounting. It remains available in ordinary evals and the single-case entry point.
 
+Budgeted campaigns keep the token and time limits resolved at launch. The metered worker uses a fixed watchdog, so the automatic extension for ongoing packet review is disabled in this path.
+
 The in-progress campaign admission primitives use a fixed 15-second interval after a stale OpenRouter key reading and stop after 20 consecutive stale readings at a boundary. They persist the number of initiated reads, an upper bound on actual GETs, and require reconciliation after an interrupted read. These primitives are not yet wired into the public example above.
 
 An HTTP-200 stream with unknown billing is not by itself evidence of a provider failure. The ledger records a separate per-physical stream terminal. Only an explicit provider error event or body reset, joined to the typed failing call, can support provider-failure attribution. Clean EOF without a terminal, local cancellation and ambiguous evidence require reconciliation. The recovered-reset exception still requires a body reset, the full hold and the other registered retry and submit evidence.

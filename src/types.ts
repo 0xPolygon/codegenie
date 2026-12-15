@@ -1944,7 +1944,7 @@ export type BudgetExtension = {
   reason: "max_budget_tokens" | "runtime_reserved_tail";
   factor: number;
   plannedPackets: number;
-  admittedPackets: number;
+  completedPackets: number;
   maxBudgetTokens?: number;
   maxModelCalls?: number;
   maxTimeMs: number;

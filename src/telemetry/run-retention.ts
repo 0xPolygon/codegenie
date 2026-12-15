@@ -124,8 +124,13 @@ export function extendRunSeal(runDir: string, runId: string, startedAtMs: number
     v: 1, runId, liveUntil, mac: sign(key, root, runId, liveUntil, current.inode.toString()).toString("hex")
   };
   const temporary = `${sealPath}.${randomBytes(8).toString("hex")}.tmp`;
-  writeFileSync(temporary, JSON.stringify(seal), { flag: "wx", mode: 0o600 });
+  const fd = openSync(temporary, "wx", 0o600);
   try {
+    try {
+      writeFileSync(fd, JSON.stringify(seal));
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temporary, sealPath);
   } finally {
     rmSync(temporary, { force: true });

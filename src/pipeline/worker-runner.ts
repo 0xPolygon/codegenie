@@ -41,7 +41,7 @@ type WorkerRunnerOptions = {
   telemetry?: Pick<TelemetryRecorder, "event">;
   concurrency: number;
   checkpoint?: (stage: ReviewStage) => "ok" | "exhausted";
-  onDispatch?: () => void;
+  onTaskFinished?: () => void;
   signal?: AbortSignal | undefined;
   isRetriableError?: (error: unknown) => boolean;
 };
@@ -92,8 +92,9 @@ export function createWorkerRunner(opts: WorkerRunnerOptions): WorkerRunner {
               exhausted = true;
               return { task, outcome: "not_dispatched", attempts: 0 };
             }
-            opts.onDispatch?.();
-            return runTask(task, root.signal, opts.isRetriableError ?? (() => false), opts.checkpoint, opts.telemetry);
+            const outcome = await runTask(task, root.signal, opts.isRetriableError ?? (() => false), opts.checkpoint, opts.telemetry);
+            if (outcome.outcome !== "not_dispatched" && outcome.outcome !== "cancelled") opts.onTaskFinished?.();
+            return outcome;
           })
         )
       );

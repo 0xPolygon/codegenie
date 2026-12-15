@@ -338,7 +338,7 @@ export async function runReview(
       lensRegistry: services.lensRegistry,
       signal: run.abort.signal,
       checkpoint: (stage) => run.budget.checkpoint(stage),
-      onPacketDispatched: () => run.budget.recordStage7PacketAdmission(),
+      onPacketFinished: () => run.budget.recordStage7PacketCompletion(),
       diff
     });
     throwIfHardAborted(run);
@@ -1639,7 +1639,8 @@ export class BudgetLedger {
   private effectiveMaxBudgetTokens: number | undefined;
   private effectiveMaxTimeMs: number;
   private plannedStage7Packets = 0;
-  private admittedStage7Packets = 0;
+  private completedStage7Packets = 0;
+  private consideredStage7Extension = false;
   private extension: BudgetExtension | undefined;
   private readonly usageByStage = new Map<ReviewStage, BudgetUsageByStage>();
   private readonly overrunRecords: BudgetLimitEvent[] = [];
@@ -1663,8 +1664,8 @@ export class BudgetLedger {
     this.plannedStage7Packets = count;
   }
 
-  recordStage7PacketAdmission(): void {
-    this.admittedStage7Packets += 1;
+  recordStage7PacketCompletion(): void {
+    this.completedStage7Packets += 1;
   }
 
   extensionSnapshot(): BudgetExtension | undefined {
@@ -1803,14 +1804,18 @@ export class BudgetLedger {
   }
 
   private extendForPlan(reason: BudgetExtension["reason"]): boolean {
+    if (this.consideredStage7Extension) return false;
+    this.consideredStage7Extension = true;
     const plannedPackets = this.plannedStage7Packets;
-    const admittedPackets = this.admittedStage7Packets;
-    if (this.extension || admittedPackets === 0 || admittedPackets >= plannedPackets) return false;
+    const completedPackets = this.completedStage7Packets;
+    // Extend only when at least one packet has finished and some planned work
+    // is still unfinished. In-flight packets do not enter the denominator.
+    if (completedPackets === 0 || completedPackets >= plannedPackets) return false;
     const tokenDefault = this.configSources?.["review.maxBudgetTokens"] === "defaults";
     const timeDefault = this.configSources?.["review.maxTime"] === "defaults";
     if (reason === "max_budget_tokens" ? !tokenDefault : !timeDefault) return false;
 
-    const factor = plannedPackets / admittedPackets;
+    const factor = plannedPackets / completedPackets;
     const maxTimeMs = scaleBudgetValue(this.effectiveMaxTimeMs, factor);
     if (timeDefault && this.extendTime?.(maxTimeMs) !== false) {
       this.effectiveMaxTimeMs = maxTimeMs;
@@ -1822,7 +1827,7 @@ export class BudgetLedger {
       this.effectiveMaxModelCalls = scaleOptionalBudgetValue(this.effectiveMaxModelCalls, factor);
     }
     this.extension = {
-      reason, factor, plannedPackets, admittedPackets,
+      reason, factor, plannedPackets, completedPackets,
       maxTimeMs: this.effectiveMaxTimeMs,
       ...(this.effectiveMaxBudgetTokens !== undefined ? { maxBudgetTokens: this.effectiveMaxBudgetTokens } : {}),
       ...(this.effectiveMaxModelCalls !== undefined ? { maxModelCalls: this.effectiveMaxModelCalls } : {})
