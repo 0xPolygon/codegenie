@@ -221,7 +221,7 @@ export async function maybePublishToGitHub(
     record.requestedReviewEvent = active.event;
     record.reviewEvent = existing.event;
     if (existing.reason !== undefined) record.reviewReason = existing.reason;
-    record.reviewedSha = pr.headSha;
+    record.reviewedSha = existing.commit;
     return save();
   }
 
@@ -245,7 +245,7 @@ export async function maybePublishToGitHub(
     const result = await postWithRecovery(submit, finalize(body), pending, record, finalize, active?.event ?? "COMMENT");
     record.status = result.summaryOnly ? "summary_only_fallback" : "posted";
     record.inlinePosted = result.inlinePosted;
-    record.reviewedSha = pr.headSha;
+    record.reviewedSha = snapshot.headSha;
     if (record.verdictFallback !== undefined) record.reviewReason = "refused";
     else if (active?.reason !== undefined) record.reviewReason = active.reason;
   };

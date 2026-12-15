@@ -913,20 +913,24 @@ describe("GitHub publisher", () => {
     const lane = verdictLane();
     const initial = { ...lane.snapshot };
     lane.snapshot.headSha = "e".repeat(40);
-    await expect(lane.run(reviewResult(), { resolvedPr: initial })).resolves.toMatchObject({
-      reviewReason: "head-moved", reviewId: "1", reviewedSha: initial.headSha
-    });
+    const receipt = await lane.run(reviewResult(), { resolvedPr: initial });
+    expect(receipt).toMatchObject({ reviewReason: "head-moved", reviewId: "1" });
+    expect(receipt?.reviewedSha).toBe(lane.posts[0]?.commitId);
     expect(lane.posts.map(({ event, commitId, comments }) => ({ event, commitId, comments })))
       .toEqual([{ event: "REQUEST_CHANGES", commitId: lane.snapshot.headSha, comments: [] }]);
+    await expect(lane.run(reviewResult(), { resolvedPr: initial })).resolves.toMatchObject({
+      status: "unchanged", reviewId: "1", reviewedSha: lane.posts[0]?.commitId
+    });
+    expect(lane.posts).toHaveLength(1);
   });
 
   it("supersedes an approval when the head moves during the POST", async () => {
     const lane = verdictLane();
     const originalHead = lane.snapshot.headSha;
     lane.afterPost = (event) => { if (event === "APPROVE") lane.snapshot.headSha = "e".repeat(40); };
-    await expect(lane.run(reviewResult())).resolves.toMatchObject({
-      reviewEvent: "REQUEST_CHANGES", reviewReason: "head-moved", reviewId: "2", reviewedSha: originalHead
-    });
+    const receipt = await lane.run(reviewResult());
+    expect(receipt).toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "head-moved", reviewId: "2" });
+    expect(receipt?.reviewedSha).toBe(lane.posts[1]?.commitId);
     expect(lane.posts.map((item) => [item.event, item.commitId])).toEqual([
       ["APPROVE", originalHead], ["REQUEST_CHANGES", lane.snapshot.headSha]
     ]);

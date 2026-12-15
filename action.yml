@@ -18,7 +18,7 @@ outputs:
     description: "Reason a review did not approve, when available."
     value: ${{ steps.run.outputs.review-reason }}
   reviewed-sha:
-    description: "Commit SHA inspected by the review."
+    description: "Commit SHA attached to the GitHub review receipt. A head-moved verdict can refer to the newer head."
     value: ${{ steps.run.outputs.reviewed-sha }}
   review-id:
     description: "GitHub's review ID, reused if the verdict was already posted."
