@@ -6,7 +6,7 @@ import { getCodegeniePaths } from "../config/paths.js";
 import { createFileAuthStorage, type PiAuthStorage } from "../provider/provider-services.js";
 import { renderMarkdownReview } from "../output/markdown-renderer.js";
 import { sanitizeGitHubCommentBody, scrubGitHubSecrets } from "../github/comment-sanitizer.js";
-import type { GitHubReviewMode, ReviewResult, TelemetryEvent } from "../types.js";
+import type { GitHubReviewMode, ReviewResult, RunPostingRecord, TelemetryEvent } from "../types.js";
 import { CodegenieError, isCodegenieError, type CodegenieErrorCode } from "../util/errors.js";
 import {
   structuredSubmitFailureDiagnosticFromError,
@@ -40,6 +40,7 @@ type ProgressEvent = Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">;
 type ReviewHooks = {
   onRunStart: (run: RunAttachment) => void;
   onTelemetryEvent: (event: ProgressEvent) => void;
+  onPosting: (posting: RunPostingRecord) => void;
   writeOutput: (text: string) => void;
   actionStageModels?: ActionStageModels;
 };
@@ -232,15 +233,14 @@ export async function executeGitHubActionCommand(
   // login — self-correcting for a custom app missing its bot-login input.
   env.CODEGENIE_GITHUB_LOGIN = claimed.author !== "" ? claimed.author : ownLogin;
 
-  const postsVerdict = inputs.reviewMode === "approve";
   const reviewArgv = [
     "review",
     "--pr",
     String(decision.prNumber),
     "--ci",
-    ...(inputs.postInlineComments || postsVerdict ? ["--post-github-comments"] : []),
-    ...(postsVerdict && !inputs.postInlineComments ? ["--skip-github-inline-comments"] : []),
-    ...(inputs.reviewMode !== undefined && (inputs.postInlineComments || postsVerdict) ? ["--review-mode", inputs.reviewMode] : []),
+    "--post-github-comments",
+    ...(!inputs.postInlineComments ? ["--skip-github-inline-comments"] : []),
+    ...(inputs.reviewMode !== undefined ? ["--review-mode", inputs.reviewMode] : []),
     ...(selection !== undefined
       ? [
           ...(selection.spec.provider !== undefined ? ["--provider", selection.spec.provider] : []),
@@ -262,6 +262,7 @@ export async function executeGitHubActionCommand(
         attachment = run;
       },
       onTelemetryEvent: controller.onTelemetryEvent,
+      onPosting: (posting) => writeReviewOutputs(env, posting),
       // Pass stdout through to the Actions log; with inline posting on it is
       // the posting summary, which belongs in the log, not the comment.
       writeOutput: write,
@@ -269,6 +270,10 @@ export async function executeGitHubActionCommand(
     });
   } catch (error) {
     const code = actionErrorCode(error);
+    if (code === "github_post_failed" || code === "invalid_args") {
+      const message = scrubGitHubSecrets(error instanceof Error ? error.message : String(error));
+      write(`::error::${message.replace(/%/gu, "%25").replace(/\r/gu, "%0D").replace(/\n/gu, "%0A")}\n`);
+    }
     const diagnostic = structuredSubmitFailureDiagnosticFromError(error);
     const providerMessage = providerMessageFromError(error);
     const modelResolution = modelResolutionFromError(error);
@@ -321,6 +326,7 @@ function defaultRunReview(repoRoot: string): (reviewArgv: string[], hooks: Revie
     const result = await executeReviewCommand(parsed, {
       onRunStart: hooks.onRunStart,
       onTelemetryEvent: hooks.onTelemetryEvent,
+      onPosting: hooks.onPosting,
       writeOutput: hooks.writeOutput
     });
     return toRunReviewResult(result);
@@ -643,6 +649,18 @@ function modelRecordFields(selection: ModelSelection | undefined, stages: Action
 
 function writeDecisionRecord(write: (text: string) => void, record: DecisionRecord): void {
   write(`github-action: decision ${JSON.stringify(scrubGitHubSecrets(record))}\n`);
+}
+
+function writeReviewOutputs(env: NodeJS.ProcessEnv, posting: RunPostingRecord): void {
+  if (!env.GITHUB_OUTPUT || posting.status === "failed" || posting.reviewEvent === undefined || posting.reviewId === undefined || posting.reviewedSha === undefined) return;
+  appendFileSync(env.GITHUB_OUTPUT, [
+    `review-event=${posting.reviewEvent}`,
+    `review-reason=${posting.reviewReason ?? ""}`,
+    `reviewed-sha=${posting.reviewedSha}`,
+    `review-id=${posting.reviewId}`,
+    `requested-review-event=${posting.requestedReviewEvent ?? posting.reviewEvent}`,
+    ""
+  ].join("\n"));
 }
 
 function writePreflightOutputs(env: NodeJS.ProcessEnv, shouldRun: boolean, prNumber?: number): void {

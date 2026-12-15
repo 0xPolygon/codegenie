@@ -634,8 +634,10 @@ Skipped findings are not demoted to the body (skip means "already said"); each d
 ```
 
    The marker is appended after sanitization so HTML-comment stripping cannot remove it, and the stdout renderer hides markers from normal Markdown output where possible (`src/output/`, one-line reference).
-7. `createReview(n, { body, event, comments })` — exactly one review per run. `event` is `COMMENT` unless `github.reviewMode` is `approve`. A missing `reviewMode` is `comment`. `approve` may submit `REQUEST_CHANGES` or `APPROVE`; it never requests changes without also being able to approve later. `commit_id` is the PR head SHA.
-8. Write the `RunPostingRecord` through telemetry (`github-posting.json`) and return it. The publisher writes nothing to stdout itself: `renderOutputs` runs after `maybePublishToGitHub` and renders the concise posting summary — Markdown counts/status, or the record itself as the pinned `--format json` run-summary schema — from the returned record.
+7. Establish verdict mode from the configured value or a verified own-history marker under a bot identity. A v1 marker records event, reason, commit and the open set. A malformed marker, unreadable verdict history, or markerless standing change request blocks approval. The latest human dismissal cuts off previous carried issues. Right-side anchors store the normalized window digest and width. Left-side and file-level anchors store the head blob ID or absence. When the path disappears, inspect changed paths for matching content to follow a rename without depending on old commit ancestry.
+8. Submit `createReview(n, { body, event, commitId, comments })` after refreshing the PR snapshot and validate the returned review ID, state and commit. A matching verdict reuses the last review's ID. Recheck after approval and submit a head-moved change request if the snapshot advanced. A classified GitHub refusal posts a neutral comment and fails the command.
+9. Persist the actual event, reason, reviewed SHA, GitHub review ID and any refused event in `github-posting.json`. The CLI can render the receipt and the Action emits these values as outputs. Repo-controlled policy paths or exclusions block approval. Planner-skipped work is incomplete.
+
 
 #### Comment Sanitization
 

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
 import { loadConfig, type CliConfigOverrides, type LoadConfigOptions } from "../config/config-loader.js";
 import { MAX_REVIEW_TIME_MINUTES } from "../config/schema.js";
 import { REASONING_USAGE, parseReasoningLevel, splitReasoningSuffix } from "../provider/reasoning.js";
@@ -37,6 +37,7 @@ type ExecuteReviewCommandOptions = {
   conciseTargetErrors?: boolean;
   writeOutput?: (text: string) => void;
   onRunStart?: (run: { runId: string; runDir: string }) => void;
+  onPosting?: (posting: NonNullable<ReviewResult["posting"]>) => void;
   onTelemetryEvent?: (event: Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">) => void;
 };
 
@@ -110,7 +111,7 @@ export function parseReviewCommand(
     .option("--no-composition-reasoning-step-down", "use the configured reasoning level for composition")
     .option("--format <format>", "output format: markdown or json", "markdown")
     .option("--post-github-comments", "post inline comments to GitHub for --pr runs")
-    .option("--skip-github-inline-comments", "post the review verdict without inline comments")
+    .addOption(new Option("--skip-github-inline-comments", "post the review verdict without inline comments").hideHelp())
     .option("--review-mode <mode>", "GitHub review ceiling: comment or approve")
     .option("--ci", "disable interactive progress output for CI-friendly logs")
     .option("--no-progress", "disable the interactive progress spinner")
@@ -200,7 +201,8 @@ export function parseReviewCommand(
     repoRoot,
     codegenieHome: loaded.paths.home,
     warnings: loaded.warnings,
-    configSources: loaded.sources
+    configSources: loaded.sources,
+    repoRemovedEnabledLenses: loaded.repoRemovedEnabledLenses
   };
 }
 
@@ -215,6 +217,11 @@ export async function executeReviewCommand(
     codegenieHome: parsed.codegenieHome,
     format: parsed.options.format,
     postGithubComments: parsed.options.postGithubComments,
+    explicitGitHubReviewMode: parsed.configSources["github.reviewMode"] === "cli",
+    repoLensesDisabled: parsed.configSources["lenses.disabled"] === "repo-config",
+    repoSkipSvgReview: parsed.configSources["review.skipSvgReview"] === "repo-config",
+    repoRemovedEnabledLenses: parsed.repoRemovedEnabledLenses ?? [],
+    ...(opts.onPosting !== undefined ? { onPosting: opts.onPosting } : {}),
     ...(parsed.reviewContext !== undefined ? { reviewContext: parsed.reviewContext } : {}),
     ...(parsed.options.skipGithubInlineComments ? { skipGithubInlineComments: true } : {}),
     onRunStart: (run: { runId: string; runDir: string }) => {

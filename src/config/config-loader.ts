@@ -53,6 +53,7 @@ export type LoadedConfig = {
   paths: CodegeniePaths;
   warnings: ConfigWarning[];
   sources: Record<string, ConfigSource>;
+  repoRemovedEnabledLenses: string[];
 };
 
 const DEFAULT_SOURCE_PATHS = [
@@ -101,6 +102,10 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
 
   const userConfig = readConfigIfPresent(paths.configTomlPath, "user-config");
   if (userConfig) {
+    if (userConfig.github?.reviewMode !== undefined) {
+      warnings.push({ source: "user-config", key: "github.reviewMode",
+        message: "user config cannot set github.reviewMode; use the repository config or an explicit review mode" });
+    }
     applyRawConfig(config, userConfig, "user-config", sources);
   }
 
@@ -118,11 +123,16 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
     sources["llm.reasoning"] = "provider-settings";
   }
 
+  let repoRemovedEnabledLenses: string[] = [];
   if (opts.loadRepoConfig !== false) {
     const repoConfigPath = path.join(repoRoot, "codegenie.toml");
     const repoConfig = readConfigIfPresent(repoConfigPath, "repo-config");
     if (repoConfig) {
       const safeRepoConfig = filterRepoConfig(repoConfig, warnings);
+      if (safeRepoConfig.lenses?.enabled !== undefined) {
+        const enabled = new Set(safeRepoConfig.lenses.enabled);
+        repoRemovedEnabledLenses = config.lenses.enabled.filter((id) => !enabled.has(id));
+      }
       applyRawConfig(config, safeRepoConfig, "repo-config", sources);
     }
   }
@@ -154,7 +164,8 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
     config: validated.data as CodegenieConfig,
     paths,
     warnings,
-    sources
+    sources,
+    repoRemovedEnabledLenses
   };
 }
 
@@ -329,7 +340,7 @@ function applyRawConfig(
     config.github.summaryWhenNoFindings = raw.github.summaryWhenNoFindings;
     sources["github.summaryWhenNoFindings"] = source;
   }
-  if (raw.github?.reviewMode !== undefined) {
+  if (source === "repo-config" && raw.github?.reviewMode !== undefined) {
     config.github.reviewMode = raw.github.reviewMode;
     sources["github.reviewMode"] = source;
   }
@@ -457,12 +468,8 @@ function filterRepoConfig(raw: RawCodegenieConfig, warnings: ConfigWarning[]): R
   }
 
   if (raw.github) {
-    // The reviewed tree may be PR-author-controlled, so repo config can lower the review ceiling but never raise it to approve.
-    const reviewMode = raw.github.reviewMode;
-    if (reviewMode === "comment") {
-      safe.github = { reviewMode };
-    } else if (reviewMode !== undefined) {
-      warnIgnoredRepoKey(warnings, "github.reviewMode");
+    if (raw.github.reviewMode !== undefined) {
+      safe.github = { reviewMode: raw.github.reviewMode };
     }
     for (const key of Object.keys(raw.github)) {
       if (key !== "reviewMode") {

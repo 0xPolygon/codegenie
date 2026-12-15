@@ -30,6 +30,7 @@ import {
   selectModel
 } from "../src/github-action/models.js";
 import { ISSUE_COMMENT_MAX_CHARS, TRUNCATION_DISCLOSURE } from "../src/github-action/render.js";
+import { parseReviewCommand } from "../src/cli/review-command.js";
 import { createGitHubClient } from "../src/github/github-client.js";
 import type { runGh } from "../src/git/subprocess.js";
 import * as reviewRunner from "../src/pipeline/review-runner.js";
@@ -1060,10 +1061,10 @@ describe("github-action entrypoint", () => {
         return { runId: "r1", runDir: "", reportMarkdown: "# report" };
       }
     });
-    expect(reviewArgv).not.toContain("--post-github-comments");
+    expect(reviewArgv).toContain("--skip-github-inline-comments");
   });
 
-  it("passes review-mode only when a verdict or inline comments will be posted", async () => {
+  it("passes the explicit approve setting when inline comments are disabled", async () => {
     const fake = createFakeComments();
     let reviewArgv: string[] = [];
     await executeGitHubActionCommand(["--review-mode", "approve", "--post-inline-comments", "false"], {
@@ -1102,6 +1103,45 @@ describe("github-action entrypoint", () => {
     expect(reviewArgv).not.toContain("--skip-github-inline-comments");
   });
 
+  it("leaves an empty Action input to repository config, even without inline comments", async () => {
+    const fake = createFakeComments();
+    const repoRoot = mkdtempSync(path.join(scratch, "repo-approvals-"));
+    writeFileSync(path.join(repoRoot, "codegenie.toml"), '[github]\nreviewMode = "approve"\n');
+    await executeGitHubActionCommand(["--review-mode", "", "--post-inline-comments", "false"], {
+      repoRoot, env: actionEnv(issueCommentPayload(), "issue_comment"), issueComments: fake.client,
+      minEditIntervalMs: 0, writeOutput: () => undefined,
+      runReview: async (argv) => {
+        expect(argv).not.toContain("--review-mode");
+        expect(argv).toContain("--post-github-comments");
+        expect(argv).toContain("--skip-github-inline-comments");
+        const parsed = parseReviewCommand(argv, { repoRoot, homeOverride: repoRoot });
+        expect(parsed.config.github.reviewMode).toBe("approve");
+        expect(parsed.configSources["github.reviewMode"]).toBe("repo-config");
+        return { runId: "r1", runDir: "", reportMarkdown: "# report" };
+      }
+    });
+  });
+
+  it("exports the actual refusal receipt and emits an error annotation before rejecting the step", async () => {
+    const fake = createFakeComments();
+    const outputPath = path.join(scratch, "refusal-outputs.txt");
+    const log: string[] = [];
+    await expect(executeGitHubActionCommand(["--review-mode", "approve"], {
+      env: actionEnv(issueCommentPayload(), "issue_comment", { GITHUB_OUTPUT: outputPath }),
+      issueComments: fake.client, minEditIntervalMs: 0, writeOutput: (line) => log.push(line),
+      runReview: async (_argv, hooks) => {
+        hooks.onPosting({ attempted: true, status: "posted", inlinePosted: 0, demotedToBody: 0, skippedDuplicates: 0,
+          attempts: [], reviewEvent: "COMMENT", reviewReason: "refused", requestedReviewEvent: "APPROVE",
+          reviewId: "812", reviewedSha: "a".repeat(40), verdictFallback: "actions_not_permitted" });
+        throw new CodegenieError("github_post_failed", "GitHub refused the review verdict");
+      }
+    })).rejects.toMatchObject({ code: "github_post_failed" });
+    expect(readFileSync(outputPath, "utf8")).toContain(
+      `review-event=COMMENT\nreview-reason=refused\nreviewed-sha=${"a".repeat(40)}\nreview-id=812\nrequested-review-event=APPROVE\n`
+    );
+    expect(log.join("")).toContain("::error::GitHub refused the review verdict");
+  });
+
   it("keeps inline comments in approve mode when post-inline-comments is left at its default", async () => {
     const fake = createFakeComments();
     let reviewArgv: string[] = [];
@@ -1120,7 +1160,7 @@ describe("github-action entrypoint", () => {
     expect(reviewArgv).not.toContain("--skip-github-inline-comments");
   });
 
-  it("omits review-mode when comment mode posts nothing", async () => {
+  it("preserves an explicit comment input when inline comments are disabled", async () => {
     const fake = createFakeComments();
     let reviewArgv: string[] = [];
     await executeGitHubActionCommand(["--review-mode", "comment", "--post-inline-comments", "false"], {
@@ -1133,8 +1173,9 @@ describe("github-action entrypoint", () => {
         return { runId: "r1", runDir: "", reportMarkdown: "# report" };
       }
     });
-    expect(reviewArgv).not.toContain("--review-mode");
-    expect(reviewArgv).not.toContain("--post-github-comments");
+    expect(reviewArgv[reviewArgv.indexOf("--review-mode") + 1]).toBe("comment");
+    expect(reviewArgv).toContain("--post-github-comments");
+    expect(reviewArgv).toContain("--skip-github-inline-comments");
   });
 
   it("finalizes returned worker failures as failure while retaining the partial report", async () => {

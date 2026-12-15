@@ -134,83 +134,20 @@ describe("GitHub client", () => {
     ]);
   });
 
-  it("dismisses a review with a PUT to the dismissals endpoint and surfaces failures", async () => {
-    let call: { args: string[]; input: unknown } | undefined;
-    let fail = false;
-    const gh: RunGh = async (_repoRoot, args, opts = {}) => {
-      if (args[0] === "--version" || args.join(" ") === "auth status") {
-        return "";
+  it.each(["User", "Bot", "Installation"])("identifies %s from the authenticated API, not the login suffix", async (type) => {
+    const client = createGitHubClient("/repo", { runGh: async (_repo, args) => {
+      if (args.join(" ") === "api user") {
+        if (type === "Installation") throw new Error("/user unavailable");
+        return JSON.stringify({ login: "example[bot]", type });
       }
-      if (args.join(" ") === "repo view --json owner,name") {
-        return JSON.stringify({ owner: { login: "0xPolygon" }, name: "codegenie" });
-      }
-      if (args[0] === "api" && String(args[1]).endsWith("/dismissals")) {
-        call = { args, input: JSON.parse(String(opts.input)) };
-        if (fail) {
-          throw new CodegenieError("github_post_failed", "forbidden", { context: { httpStatus: 403 } });
-        }
-        return "{}";
-      }
-      throw new Error(`unexpected gh args: ${args.join(" ")}`);
-    };
-    const client = createGitHubClient("/repo", { runGh: gh });
-
-    await client.dismissReview(5, "11", "stale");
-    expect(call?.args).toEqual(["api", "repos/0xPolygon/codegenie/pulls/5/reviews/11/dismissals", "--method", "PUT", "--input", "-"]);
-    expect(call?.input).toEqual({ message: "stale", event: "DISMISS" });
-    fail = true;
-    await expect(client.dismissReview(5, "11", "stale")).rejects.toBeInstanceOf(CodegenieError);
+      if (args.join(" ") === "api installation/repositories?per_page=1" && type === "Installation") return "{}";
+      if (args[0] === "--version" || args[0] === "auth") return "";
+      throw new Error("unexpected request");
+    } });
+    await expect(client.getReviewIdentity()).resolves.toBe(type === "User" ? "user" : "bot");
   });
 
-  it("maps compare files to changed lines, renames, and missing patches", async () => {
-    const gh: RunGh = async (_repoRoot, args) => {
-      if (args[0] === "--version" || args.join(" ") === "auth status") {
-        return "";
-      }
-      if (args.join(" ") === "repo view --json owner,name") {
-        return JSON.stringify({ owner: { login: "0xPolygon" }, name: "codegenie" });
-      }
-      if (args[0] === "api" && args[1] === `repos/0xPolygon/codegenie/compare/${"a".repeat(40)}...${"h".repeat(40)}`) {
-        return JSON.stringify({
-          status: "ahead",
-          files: [
-            { filename: "src/app.ts", status: "modified", changes: 2, patch: "@@ -3,1 +3,1 @@\n-old\n+new\n" },
-            { filename: "assets/big.bin", status: "modified", changes: 9 },
-            { filename: "src/new.ts", previous_filename: "src/old.ts", status: "renamed", changes: 0 }
-          ]
-        });
-      }
-      throw new Error(`unexpected gh args: ${args.join(" ")}`);
-    };
-    const client = createGitHubClient("/repo", { runGh: gh });
-
-    await expect(client.compareFiles("a".repeat(40), "h".repeat(40))).resolves.toEqual([
-      { path: "src/app.ts", status: "modified", patchMissing: false, addedLines: [3], deletedLines: [3] },
-      { path: "assets/big.bin", status: "modified", patchMissing: true, addedLines: [], deletedLines: [] },
-      { path: "src/new.ts", previousPath: "src/old.ts", status: "renamed", patchMissing: false, addedLines: [], deletedLines: [] }
-    ]);
-  });
-
-  it("rejects a compare whose base is not an ancestor of head", async () => {
-    const gh: RunGh = async (_repoRoot, args) => {
-      if (args[0] === "--version" || args.join(" ") === "auth status") {
-        return "";
-      }
-      if (args.join(" ") === "repo view --json owner,name") {
-        return JSON.stringify({ owner: { login: "0xPolygon" }, name: "codegenie" });
-      }
-      if (args[0] === "api" && String(args[1]).includes("/compare/")) {
-        // After a force-push the three-dot diff runs from the branch point and lists every PR line.
-        return JSON.stringify({ status: "diverged", files: [{ filename: "src/app.ts", status: "modified", changes: 1, patch: "@@ -1,0 +1,1 @@\n+line\n" }] });
-      }
-      throw new Error(`unexpected gh args: ${args.join(" ")}`);
-    };
-    const client = createGitHubClient("/repo", { runGh: gh });
-
-    await expect(client.compareFiles("a".repeat(40), "h".repeat(40))).rejects.toThrow(/diverged/u);
-  });
-
-  it("posts one COMMENT review with the cached PR head SHA", async () => {
+  it("posts one COMMENT review with the explicitly pinned commit and returns the receipt ID", async () => {
     let payload: unknown;
     const gh: RunGh = async (_repoRoot, args, opts = {}) => {
       if (args[0] === "--version" || args.join(" ") === "auth status") {
@@ -233,23 +170,24 @@ describe("GitHub client", () => {
       }
       if (args[0] === "api" && args[1] === "repos/0xPolygon/codegenie/pulls/9/reviews") {
         payload = JSON.parse(String(opts.input));
-        return "{}";
+        return JSON.stringify({ id: 19, state: "COMMENTED", commit_id: "e".repeat(40) });
       }
       throw new Error(`unexpected gh args: ${args.join(" ")}`);
     };
     const client = createGitHubClient("/repo", { runGh: gh });
 
     await client.viewPr(9);
-    await client.createReview(9, {
+    await expect(client.createReview(9, {
       body: "review body",
       event: "COMMENT",
+      commitId: "e".repeat(40),
       comments: [{ path: "src/app.ts", line: 2, side: "RIGHT", body: "inline" }]
-    });
+    })).resolves.toBe("19");
 
     expect(payload).toEqual({
       body: "review body",
       event: "COMMENT",
-      commit_id: "h".repeat(40),
+      commit_id: "e".repeat(40),
       comments: [{ path: "src/app.ts", line: 2, side: "RIGHT", body: "inline" }]
     });
   });
@@ -289,6 +227,7 @@ describe("GitHub client", () => {
       client.createReview(9, {
         body: "review body",
         event: "COMMENT",
+        commitId: "e".repeat(40),
         comments: [{ path: "src/app.ts", line: 2, side: "RIGHT", body: "inline" }]
       })
     ).rejects.toMatchObject({

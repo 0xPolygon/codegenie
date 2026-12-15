@@ -1514,7 +1514,7 @@ Responsibilities:
 GitHub publishing approach:
 
 - Use `gh api` for REST calls.
-- Create one pull request review containing a summary body and inline comments. The event is `COMMENT` unless `github.reviewMode` is `approve`. Missing `reviewMode` is `comment`. `approve` submits `REQUEST_CHANGES` when issues remain and `APPROVE` only for a clean completed review. codegenie never approves a partial, failed, or unresolved run.
+- Submit a GitHub review with a summary and optional inline comments. The flag or Action input overrides repository TOML. Approve mode requires a bot identity and persists for the same identity after its first verdict on a PR. Commit-pinned verdicts and content hashes record open findings. A rerun with the same decision and open set reuses the receipt. Unreviewed or policy-blocked changes request changes. A snapshot move after approval produces a replacement change request. The publisher preserves and reports the actual GitHub receipt, including a classified refusal's neutral fallback.
 - Inline comments use GitHub review comment fields such as `path`, `line`, `side`, `start_line`, `start_side`, and `commit_id` where applicable.
 - Do not use deprecated diff positions as comment anchors.
 - Use the PR head SHA as `commit_id`.

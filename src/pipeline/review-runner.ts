@@ -11,9 +11,8 @@ import { captureLocalReview } from "../git/local-review.js";
 import { SourceResolver } from "../repo/source-resolver.js";
 import { cleanupPullRequestRefs, resolveReviewCommandTarget } from "../git/review-input-resolver.js";
 import { scrubGitHubSecrets } from "../github/comment-sanitizer.js";
-import { maybePublishToGitHub } from "../github/publisher.js";
+import { GitHubVerdictRefused, maybePublishToGitHub } from "../github/publisher.js";
 import { createGitHubClient } from "../github/github-client.js";
-import { staleApproval } from "../github/review-verdict.js";
 import { createPiRunner } from "../llm/pi-runner.js";
 import { assertRepositoryToolSurfaceAvailable } from "../llm/tool-definitions.js";
 import type { CreateRunnerOptions, LlmCallUsage, LlmRunner, ModelCallCache, PiAiAdapter } from "../llm/llm-runner.js";
@@ -81,6 +80,11 @@ type RunReviewOverrides = {
   postGithubComments?: boolean;
   reviewContext?: ReviewContext;
   skipGithubInlineComments?: boolean;
+  explicitGitHubReviewMode?: boolean;
+  repoLensesDisabled?: boolean;
+  repoRemovedEnabledLenses?: string[];
+  repoSkipSvgReview?: boolean;
+  onPosting?: (posting: import("../types.js").RunPostingRecord) => void;
   configWarnings?: ConfigWarning[];
   conciseTargetErrors?: boolean;
   writeOutput?: (text: string) => void;
@@ -130,9 +134,34 @@ export async function runReview(
 ): Promise<ReviewResult> {
   assertRepositoryToolSurfaceAvailable(config.review.toolSurface);
   const repoRoot = await resolveRunRepoRoot(overrides.repoRoot);
+  let verdictIdentityAllowed = true;
+  if (input.mode === "github_pr" && overrides.postGithubComments === true && config.github.reviewMode === "approve") {
+    const github = overrides.github ?? createGitHubClient(repoRoot);
+    overrides = { ...overrides, github };
+    const identity = await github.getReviewIdentity().catch(() => undefined);
+    if (identity !== "bot") {
+      verdictIdentityAllowed = false;
+      if (identity === "user" && overrides.explicitGitHubReviewMode === true) {
+        throw new CodegenieError("invalid_args", "--review-mode approve requires a GitHub App installation or bot token");
+      }
+      const notice = "GitHub approve mode requires a verified bot identity. Posting comments only.";
+      process.stderr.write(`${notice}\n`);
+      config = { ...config, github: { ...config.github, reviewMode: "comment" } };
+    }
+  }
   const run = await startRun(config, input, repoRoot, overrides);
   const reviewContext = overrides.reviewContext;
   let retainedReview: ReviewResult | undefined;
+  let failureTarget: ResolvedReviewInput | undefined;
+  let postingStarted = false;
+  let plannerSkipped = false;
+  let policyChanged = false;
+  const publishOptions = () => ({
+    ...(overrides.github !== undefined ? { github: overrides.github } : {}),
+    ...(overrides.skipGithubInlineComments === true ? { skipInlineComments: true } : {}),
+    ...(overrides.onPosting !== undefined ? { onPosting: overrides.onPosting } : {}),
+    policyChanged, plannerSkipped, verdictIdentityAllowed, postRequested: overrides.postGithubComments === true
+  });
 
   try {
     await registerPullRequestRefCleanup(input, repoRoot, run);
@@ -156,6 +185,7 @@ export async function runReview(
     }
     const { resolved, git } = await resolveInput(input, config, run, repoRoot, overrides);
     const gitOptions = git !== undefined ? { git } : {};
+    failureTarget = resolved;
     throwIfHardAborted(run);
     const untrackedNotice = localUntrackedNotice(resolved);
     if (untrackedNotice !== undefined) {
@@ -194,6 +224,7 @@ export async function runReview(
     });
 
     const { kept, decisions } = await filterDiffFiles(resolved, diff, config, run.telemetry, gitOptions);
+    policyChanged ||= hasPolicySkippedHunks(diff.files, decisions, overrides.repoSkipSvgReview === true);
     throwIfHardAborted(run);
     await run.telemetry.writeArtifact("file-filter-decisions.json", decisions);
     run.telemetry.event({
@@ -211,14 +242,12 @@ export async function runReview(
       if (overrides.plannerReplay !== undefined) throw new TransportAdmissionError("binding_mismatch");
       await validateExplicitCliLensesForZeroWork(config, repoRoot, run);
     }
-    const zeroWork = await maybeZeroWork(diff.files, kept, decisions, resolved, config, run, overrides);
+    postingStarted = isZeroWork(diff.files, kept);
+    const zeroWork = await maybeZeroWork(diff.files, kept, decisions, resolved, config, run, overrides, publishOptions());
     if (zeroWork) {
       await run.finalize({ status: "completed_full", exitCode: 0 });
       return zeroWork;
     }
-    // Dismiss only once there is reviewable work. An exclusion-only push cannot earn a new approval, so it keeps the old one.
-    await dismissStaleApproval(resolved, config, run, overrides);
-
     run.telemetry.event({
       stage: 3,
       level: "info",
@@ -243,6 +272,9 @@ export async function runReview(
     const repoIndex = await buildRepositoryIndex(resolved, kept, fileFacts, config, run.telemetry, gitOptions);
     throwIfHardAborted(run);
     const services = await createPipelineServices(config, repoRoot, resolved, run, overrides);
+    policyChanged ||= services.lensRegistry.allLenses().some((lens) => !lens.enabled &&
+      (overrides.repoRemovedEnabledLenses?.includes(lens.id) ||
+        (overrides.repoLensesDisabled === true && lens.enabledByDefault && config.lenses.disabled.includes(lens.id))));
     if (services.runner.stageModels) {
       run.telemetry.event({ stage: 0, level: "info", message: "stage_models", data: { models: services.runner.stageModels } });
     }
@@ -384,11 +416,9 @@ export async function runReview(
       records: buildCoverageRecords(diff.files, decisions, plannerResult.plan, packetResults, packets)
     });
     await run.telemetry.writeArtifact("budget-summary.json", finalReview.budgetSummary);
-    const posting = await maybePublishToGitHub(finalReview, resolved, config, run.telemetry, {
-      diff,
-      ...(overrides.github !== undefined ? { github: overrides.github } : {}),
-      ...(overrides.skipGithubInlineComments === true ? { skipInlineComments: true } : {})
-    });
+    plannerSkipped = plannerResult.plan.coverage.some((entry) => entry.coverage === "skip" || entry.reason === "planner_skip_overridden");
+    postingStarted = true;
+    const posting = await maybePublishToGitHub(finalReview, resolved, config, run.telemetry, { diff, ...publishOptions() });
     if (posting !== undefined) {
       run.telemetry.event({
         stage: 11,
@@ -458,6 +488,15 @@ export async function runReview(
           : { summary: "Review terminated before a trustworthy report could be assembled.", coverage,
               health: deriveReviewHealth(coverage, 0), findings: [], summaryOnlyFindings: [], needsHumanAttention: [], noFindings: true };
         refreshReviewHealth(failureReport);
+        if (error instanceof GitHubVerdictRefused) failureReport.posting = error.posting;
+        if (!postingStarted && failureTarget?.pr !== undefined && overrides.postGithubComments === true) {
+          try {
+            await maybePublishToGitHub(failureReport, failureTarget, config, run.telemetry, { ...publishOptions(), verdictOnly: true });
+          } catch (postingError) {
+            run.logger.error({ runId: run.runId, stage: 11, event: "failure_verdict_post_failed",
+              message: postingError instanceof Error ? postingError.message : String(postingError) });
+          }
+        }
         await renderOutputs(failureReport, overrides, run.telemetry);
       }
     } catch (diagnosticError) {
@@ -991,55 +1030,6 @@ function throwIfHardAborted(run: RunContext): void {
   throw new CodegenieError("timeout", "review run exceeded hard timeout");
 }
 
-async function dismissStaleApproval(
-  resolved: ResolvedReviewInput,
-  config: CodegenieConfig,
-  run: RunContext,
-  overrides: RunReviewOverrides
-): Promise<void> {
-  if (config.github.reviewMode !== "approve" || overrides.postGithubComments !== true || resolved.mode !== "github_pr" || resolved.pr === undefined) {
-    return;
-  }
-  const github = overrides.github ?? createGitHubClient(resolved.repoRoot);
-  let reviews;
-  try {
-    reviews = await github.listOwnReviews(resolved.pr.number);
-  } catch (error) {
-    run.telemetry.event({
-      stage: 2,
-      level: "warn",
-      message: "github_stale_approval_dismiss_skipped",
-      data: { reason: error instanceof Error ? error.message : String(error) }
-    });
-    return;
-  }
-  const latest = staleApproval(reviews, resolved.pr.headSha);
-  if (latest === undefined) {
-    return;
-  }
-  try {
-    await github.dismissReview(resolved.pr.number, latest.id, "New commits pushed since approval; re-reviewing");
-    run.telemetry.event({
-      stage: 2,
-      level: "info",
-      message: "github_stale_approval_dismissed",
-      data: { reviewId: latest.id, commitId: latest.commitId }
-    });
-  } catch (error) {
-    const status = isCodegenieError(error) ? error.context?.httpStatus : undefined;
-    run.telemetry.event({
-      stage: 2,
-      level: "warn",
-      message: status === 403 ? "github_stale_approval_dismiss_forbidden" : "github_stale_approval_dismiss_skipped",
-      data: {
-        reviewId: latest.id,
-        ...(status !== undefined ? { httpStatus: status } : {}),
-        reason: error instanceof Error ? error.message : String(error)
-      }
-    });
-  }
-}
-
 async function resolveInput(
   input: ReviewInput | ReviewCommandTarget,
   config: CodegenieConfig,
@@ -1072,6 +1062,15 @@ function localUntrackedNotice(resolved: ResolvedReviewInput): string | undefined
   return `Omitted ${count} untracked file${count === 1 ? "" : "s"}. Use \`--include-untracked\` to include them in an uncommitted review.`;
 }
 
+function hasPolicySkippedHunks(files: DiffFile[], decisions: FileFilterDecision[], repoSkipSvgReview: boolean): boolean {
+  const withHunks = new Set(files.filter((file) => file.hunks.length > 0).map((file) => file.path));
+  return decisions.some((decision) => decision.action === "skip" && withHunks.has(decision.path) &&
+    !decision.provenance.some(({ fact, source }) =>
+      fact === "isLockfile" || fact === "isVendored" || fact === "isBinary" ||
+      (fact === "isGenerated" && source === "filename") ||
+      (!repoSkipSvgReview && source === "config" && decision.reason.startsWith("SVG review disabled"))));
+}
+
 async function maybeZeroWork(
   allFiles: DiffFile[],
   kept: DiffFile[],
@@ -1079,7 +1078,8 @@ async function maybeZeroWork(
   resolved: ResolvedReviewInput,
   config: CodegenieConfig,
   run: RunContext,
-  overrides: RunReviewOverrides
+  overrides: RunReviewOverrides,
+  publishOptions: Parameters<typeof maybePublishToGitHub>[4]
 ): Promise<ReviewResult | undefined> {
   if (!isZeroWork(allFiles, kept)) {
     return undefined;
@@ -1123,10 +1123,7 @@ async function maybeZeroWork(
   await run.telemetry.writeArtifact("final-selection.json", { records: [], groups: [] });
   await run.telemetry.writeArtifact("final-findings.json", []);
   await run.telemetry.writeArtifact("budget-summary.json", result.budgetSummary);
-  await maybePublishToGitHub(result, resolved, config, run.telemetry, {
-    ...(overrides.github !== undefined ? { github: overrides.github } : {}),
-    ...(overrides.skipGithubInlineComments === true ? { skipInlineComments: true } : {})
-  });
+  await maybePublishToGitHub(result, resolved, config, run.telemetry, publishOptions);
   result.runStats = buildRunStats(config, resolved, run, overrides.reviewContext);
   await renderOutputs(result, overrides, run.telemetry);
   run.telemetry.event({ stage: 2, level: "info", message: "zero_work_short_circuit", data: { totalHunks, reasons } });

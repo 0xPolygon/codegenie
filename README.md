@@ -87,7 +87,7 @@ codegenie review --pr 123 --post-github-comments --review-mode approve
 
 In one dev-20 draw, Codex Luna `:xhigh` approached OpenRouter `high` in Stage 7 reasoning tokens per call and took about 1.8× as much summed review time as Codex `high`. A recall gain remains unproven. [#442](https://github.com/0xPolygon/codegenie/issues/442)
 
-Posting to GitHub is a single review with inline comments anchored to changed lines, and only happens when you pass `--post-github-comments`. The review event is `COMMENT` unless `[github] reviewMode` is `approve`, which only user config, `--review-mode`, or the Action `review-mode` input can set; a repo `codegenie.toml` may only lower it to `comment`. A missing `reviewMode` is `comment`. `approve` requests changes when issues remain and approves a clean completed review, because only that reviewer can clear its own change request. Incomplete runs are never approved. Interactive runs show a stderr progress spinner (auto-disabled in CI; `--no-progress` disables it explicitly). Non-posting Markdown/JSON runs emit the full report to stdout; posting runs emit a concise posting summary instead. Action mode separately renders the full report into the status comment, step summary, and report artifact.
+To post a GitHub review from the CLI, pass `--post-github-comments`. Inline findings are anchored to changed lines. The explicit `--review-mode` flag overrides the repository's `[github] reviewMode`. The default is `comment`. Approve mode requires a GitHub App installation or bot identity. An explicit approve flag with a user token fails. A repo-config request with a user token falls back to comment mode and prints a notice. Interactive runs show a stderr progress spinner (auto-disabled in CI; `--no-progress` disables it explicitly). Non-posting Markdown/JSON runs emit the full report to stdout; posting runs emit a concise posting summary instead. Action mode separately renders the full report into the status comment, step summary, and report artifact.
 
 For prose files (`.md`, `.mdx`, `.rst`, `.txt`), unchanged inline comment content is deduplicated across shifted anchors on the same file and diff side. Matching uses the complete sanitized body before truncation; changed wording remains eligible for posting. Executable examples under `docs/` retain code fingerprint matching. Separate findings are not merged merely because they occur in the same document.
 
@@ -185,23 +185,45 @@ Mixed-model review quality is unmeasured. There is no recommended mix.
 
 ### Approve and request changes
 
-By default the Action posts a `COMMENT` review. Set `review-mode: approve` to let codegenie approve pull requests and request changes:
+An approval means codegenie reported **no findings** in a completed review. It does not guarantee correctness. Codegenie reviews PRs and never fixes or merges them.
+
+Set the Action's `review-mode: approve` or put `reviewMode = "approve"` under `[github]` in the repository's `codegenie.toml`. The Action input takes precedence. Leave it empty to use repository config, with `comment` as the default. User config cannot set the mode. A review identity that has already posted a verdict on a PR stays in verdict mode for that PR. Set `post-inline-comments: "false"` to post a verdict without inline findings.
+
+**Setup.** Use a dedicated GitHub App installation token with Contents read and Pull requests write. Pass it to `github-token` and set `bot-login` to the App's exact login. Keep the credential in a trusted workflow or service and separate from PR-controlled code. For CLI runs with an installation token, provide its login in `CODEGENIE_GITHUB_LOGIN` so codegenie can read its own review history.
 
 ```yaml
       - uses: 0xPolygon/codegenie@v0.11.0
         with:
+          github-token: ${{ steps.review-app-token.outputs.token }}
+          bot-login: my-review-app[bot]
+          review-mode: approve
           model: "openrouter/openai/gpt-6-luna:xhigh"
           llm-api-key: ${{ secrets.LLM_API_KEY }}
-          review-mode: approve
 ```
 
-- **Request changes.** When a confirmed finding remains, codegenie submits `REQUEST_CHANGES`. A finding from an earlier run stays open until a new commit changes the lines it points at, even when a later run does not raise it again.
-- **Approve.** A completed review with no open findings submits `APPROVE`. That approval also clears codegenie's own earlier change request, so there is no request-changes-only mode.
-- **Never approves an unfinished review.** A partial, failed, or unresolved run, a run that reviewed no hunks, and a run that cannot read its earlier reviews all post `COMMENT` instead.
-- **Stale approvals.** When new commits arrive after an approval, codegenie dismisses that approval before it reviews again.
-- **Who can turn it on.** Only the workflow input, `--review-mode`, or user config can set `approve`. A repository `codegenie.toml` is part of the reviewed change, so it can only keep `comment`.
-- **Repository setting.** The workflow token must be allowed to approve pull requests: turn on **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** (in the organization too, if it sets this). If GitHub refuses the verdict, or the token belongs to the pull request author, codegenie posts the review as `COMMENT` and records why in `github-posting.json`.
-- **Inline comments.** `post-inline-comments: "false"` still posts the verdict, without inline comments.
+Use a released ref that includes approve mode. The Action ref installs the published npm version named by that ref's `package.json`. Pointing the Action at an unreleased commit does not build or run that commit's CLI.
+
+Alternatively, enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** and grant the workflow `pull-requests: write`. That setting applies repository-wide and may be governed by organization policy. Other workflows with the same permission can submit reviews as `github-actions[bot]`, so its login alone cannot identify a codegenie verdict. [GitHub Actions settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests)
+
+**Branch protection.** Require one approval and enable **Dismiss stale pull request approvals when new commits are pushed**. Require code-owner review and give human owners responsibility for `.github/**`, `codegenie.toml` and `.codegenie/**` in `CODEOWNERS`. Verify the chosen review identity qualifies for required approvals under the repository's rules. [GitHub protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+
+**Agent merge rule.** Resolve codegenie's latest review from the dedicated reviewer identity. It must be `APPROVED`, its `commit_id` must equal the current PR head, and all required checks and branch protections must pass. Recheck the head before merging. The Action exposes `review-event`, `review-reason`, `reviewed-sha`, `review-id` and `requested-review-event`. Use the GitHub review's actual commit and state for the merge check.
+
+Open findings are carried by content across pushes. A Right-side issue stays open while its anchored text and one line of nearby context still match after whitespace normalization. A Left-side or file-level issue uses the reviewed head's file blob. Matching content can follow a rename. A human dismissal resets the carried state if it is the latest review.
+
+| Reason | Meaning |
+| --- | --- |
+| `findings` | The current or a previous review has open findings. |
+| `incomplete` | Required review work did not complete, including planner-skipped work. |
+| `failed` | Required review work failed. |
+| `unresolved` | Evidence or questions still need human attention. |
+| `no-hunks` | No changed hunk was reviewed. |
+| `prior-unknown` | Previous verdict evidence could not be read or verified. |
+| `policy-changed` | A protected policy file changed or repository rules excluded review work. |
+| `head-moved` | The PR snapshot moved during publication. Rerun on the current head. |
+| `refused` | GitHub rejected the requested verdict. Codegenie posts a neutral comment and exits non-zero. |
+
+In verdict mode, a blocked decision requests changes. The neutral comment on a classified GitHub refusal is the exception. Use normal GitHub branch protection to keep stale approvals from authorizing a newer commit.
 
 ### Credentials
 
@@ -269,7 +291,7 @@ budgetBoost = 1.0   # scales per-packet review budgets; does not change finding 
 compositionReasoningStepDown = true # default; set false to keep configured reasoning for composition
 
 [github]
-reviewMode = "comment" # comment | approve. Omitted means comment. Repo config cannot set approve; use user config, --review-mode, or the Action input.
+reviewMode = "comment" # comment | approve. Repository setting only. A CLI flag or Action input overrides it.
 
 [telemetry]
 enabled = true      # opt into local run artifacts under .codegenie/runs

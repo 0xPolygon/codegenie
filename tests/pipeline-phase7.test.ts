@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../src/config/schema.js";
 import { runReview } from "../src/pipeline/review-runner.js";
 import { canonicalArtifactPath } from "../src/telemetry/run-artifacts.js";
@@ -73,53 +73,94 @@ describe("phase 7 GitHub pipeline integration", () => {
     expect(readFileSync(runFilePath(runArtifactDir, "github-posting.json"), "utf8")).toContain("\"inlinePosted\": 0");
   });
 
-  it("keeps a stale approval on an exclusion-only push and dismisses it once there is reviewable work", async () => {
-    const staleApprove = [{ id: "7", state: "APPROVED", commitId: "c".repeat(40), submittedAt: "2026-01-01T00:00:00Z" }];
-    const approveConfig = (runArtifactDir: string): CodegenieConfig => ({
-      ...phase7Config(runArtifactDir),
-      github: { ...defaultConfig.github, reviewMode: "approve" },
-      classification: { pathRules: [{ pattern: "generated/**", processingMode: "skip", reason: "generated output" }] }
-    });
+  it.each(["pathRules", "generated marker", "repo-disabled lens", "repo SVG skip"] as const)(
+    "blocks approval when repository policy can hide work: %s", async (kind) => {
+      const repo = initRepo();
+      writeRepoFile(repo, "app.ts", "export const value = 1;\n");
+      const other = kind === "repo SVG skip" ? "diagram.svg" : "lib.ts";
+      writeRepoFile(repo, other, "content before\n");
+      const base = commitAll(repo, "base");
+      writeRepoFile(repo, "app.ts", "export const value = 2;\n");
+      writeRepoFile(repo, other, kind === "generated marker"
+        ? "// @generated\nexport const name = 2;\n" : "content after\n");
+      const head = commitAll(repo, "head");
+      const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-policy-")), "pr-review");
+      const config = phase7Config(runArtifactDir);
+      config.github.reviewMode = "approve";
+      if (kind === "pathRules") {
+        config.classification = { pathRules: [{ pattern: "lib.ts", processingMode: "skip", reason: "fixture" }] };
+      }
+      if (kind === "repo-disabled lens") config.lenses.disabled = ["core/tests"];
+      const result = await runReview({ mode: "github_pr", prNumber: 44 }, config, {
+        repoRoot: repo, runArtifactDir, postGithubComments: true,
+        github: fakeGithub(base, head, []), repoLensesDisabled: kind === "repo-disabled lens",
+        repoSkipSvgReview: kind === "repo SVG skip",
+        writeOutput: () => undefined
+      });
+      expect(result.coverage.reviewedHunks).toBeGreaterThan(0);
+      expect(result.posting).toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "policy-changed" });
+    }
+  );
 
-    const excludedRepo = initRepo();
-    writeRepoFile(excludedRepo, "generated/out.ts", "export const value = 1;\n");
-    const excludedBase = commitAll(excludedRepo, "base");
-    git(excludedRepo, ["checkout", "-b", "feature"]);
-    writeRepoFile(excludedRepo, "generated/out.ts", "export const value = 2;\n");
-    const excludedHead = commitAll(excludedRepo, "feature");
-    const excludedDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-excluded-")), "pr-review");
-    const excludedDismissed: string[] = [];
-    const excludedEvents: string[] = [];
-    const excludedResult = await runReview({ mode: "github_pr", prNumber: 44 }, approveConfig(excludedDir), {
-      repoRoot: excludedRepo,
-      runArtifactDir: excludedDir,
-      postGithubComments: true,
-      github: fakeGithub(excludedBase, excludedHead, [], { reviews: staleApprove, dismissed: excludedDismissed, events: excludedEvents }),
+  it("refuses an explicit approve flag for a user and downgrades repository approval with a notice", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export const value = 1;\n");
+    const head = commitAll(repo, "base");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-identity-")), "pr-review");
+    const config = phase7Config(runArtifactDir);
+    config.github = { reviewMode: "approve", summaryWhenNoFindings: true };
+    const events: string[] = [];
+    const github = fakeGithub(head, head, [], { events });
+    github.getReviewIdentity = async () => "user";
+    const output: string[] = [];
+    const overrides = { repoRoot: repo, runArtifactDir, postGithubComments: true, github,
+      writeOutput: (text: string) => output.push(text) };
+    await expect(runReview({ mode: "github_pr", prNumber: 44 }, config, { ...overrides, explicitGitHubReviewMode: true }))
+      .rejects.toMatchObject({ code: "invalid_args", message: expect.stringContaining("bot token") });
+    expect(events).toEqual([]);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      await runReview({ mode: "github_pr", prNumber: 44 }, config, overrides);
+      expect(events).toEqual(["COMMENT"]);
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Posting comments only"));
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it("requests changes on an empty PR in approve mode", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export const value = 1;\n");
+    const head = commitAll(repo, "base");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-empty-")), "pr-review");
+    const config = phase7Config(runArtifactDir);
+    config.github.reviewMode = "approve";
+    const result = await runReview({ mode: "github_pr", prNumber: 44 }, config, {
+      repoRoot: repo, runArtifactDir, postGithubComments: true, github: fakeGithub(head, head, []),
       writeOutput: () => undefined
     });
-    expect(excludedDismissed).toEqual([]);
-    // Zero reviewed hunks is an incomplete run, so it must post a verdict that is not an approval.
-    expect(excludedEvents).toEqual(["COMMENT"]);
-    // Deliberate exclusions are not incomplete work, so no "Review incomplete" banner for any mode.
-    expect(excludedResult.coverage.partial).toBe(false);
+    expect(result.posting).toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "no-hunks" });
+  });
 
+  it("posts a failed verdict when a review throws after resolving the GitHub target", async () => {
     const repo = initRepo();
     writeRepoFile(repo, "app.ts", "export const value = 1;\n");
     const base = commitAll(repo, "base");
-    git(repo, ["checkout", "-b", "feature"]);
-    writeRepoFile(repo, "app.ts", "export const value = 2; // CODEGENIE_FAKE_FINDING HIGH_CONFIDENCE\n");
-    const head = commitAll(repo, "feature");
-    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-stale-")), "pr-review");
-    const dismissed: string[] = [];
-    await runReview({ mode: "github_pr", prNumber: 44 }, approveConfig(runArtifactDir), {
-      repoRoot: repo,
-      runArtifactDir,
-      postGithubComments: true,
-      github: fakeGithub(base, head, [], { reviews: staleApprove, dismissed }),
-      writeOutput: () => undefined
-    });
-    expect(dismissed).toEqual(["7"]);
-  }, 60_000);
+    writeRepoFile(repo, "app.ts", "export const value = 2;\n");
+    const head = commitAll(repo, "head");
+    const events: string[] = [];
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-failure-")), "pr-review");
+    const config = phase7Config(runArtifactDir);
+    config.github.reviewMode = "approve";
+    config.lenses.restrictTo = ["missing-lens"];
+    const posted: NonNullable<import("../src/types.js").ReviewResult["posting"]>[] = [];
+    await expect(runReview({ mode: "github_pr", prNumber: 44 }, config, {
+      repoRoot: repo, runArtifactDir, postGithubComments: true, github: fakeGithub(base, head, [], { events }),
+      onPosting: (posting) => posted.push(posting), writeOutput: () => undefined
+    })).rejects.toThrow("unknown lens");
+    expect(events).toEqual(["REQUEST_CHANGES"]);
+    expect(posted).toMatchObject([{ reviewEvent: "REQUEST_CHANGES", reviewReason: "failed", reviewedSha: head }]);
+  });
 
   it("scrubs pinned secret patterns from final review artifacts", async () => {
     const repo = initRepo();
@@ -159,7 +200,7 @@ function fakeGithub(
   baseSha: string,
   headSha: string,
   posted: Array<{ comments: unknown[]; body: string }>,
-  approvals: { reviews?: Awaited<ReturnType<GitHubClient["listOwnReviews"]>>; dismissed?: string[]; events?: string[] } = {}
+  approvals: { reviews?: Awaited<ReturnType<GitHubClient["listOwnReviews"]>>; events?: string[] } = {}
 ): GitHubClient {
   const metadata: PullRequestMetadata = {
     owner: "0xPolygon",
@@ -177,13 +218,11 @@ function fakeGithub(
     viewPr: async () => metadata,
     listOwnComments: async () => [],
     listOwnReviews: async () => approvals.reviews ?? [],
-    dismissReview: async (_number, reviewId) => {
-      approvals.dismissed?.push(reviewId);
-    },
-    compareFiles: async () => [],
+    getReviewIdentity: async () => "bot",
     createReview: async (_number, review) => {
       posted.push({ comments: review.comments, body: review.body });
       approvals.events?.push(review.event);
+      return String(posted.length);
     }
   };
 }

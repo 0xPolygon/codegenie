@@ -144,21 +144,29 @@ describe("config loader", () => {
     expect(rawConfigSchema.safeParse({ review: { compositionReasoningStepDown: "true" } }).success).toBe(false);
   });
 
-  it("defaults a missing reviewMode to comment and lets repo config only lower it", () => {
+  it("records user-enabled lenses removed when the repository overrides the enabled list", () => {
+    const repoRoot = tempDir();
+    const homeOverride = tempDir();
+    writeFileSync(path.join(homeOverride, "config.toml"), '[lenses]\nenabled = ["core/repo-extra", "core/tests"]\n');
+    writeFileSync(path.join(repoRoot, "codegenie.toml"), '[lenses]\nenabled = ["core/tests"]\n');
+    expect(loadConfig({ repoRoot, homeOverride }).repoRemovedEnabledLenses).toEqual(["core/repo-extra"]);
+  });
+
+  it("resolves review mode from CLI, then repository, then default and ignores the user review mode", () => {
     const repoRoot = tempDir();
     const homeOverride = tempDir();
     expect(loadConfig({ repoRoot, homeOverride }).config.github.reviewMode).toBe("comment");
     writeFileSync(path.join(repoRoot, "codegenie.toml"), "[github]\nreviewMode = \"approve\"\nsummaryWhenNoFindings = true\n");
     const loaded = loadConfig({ repoRoot, homeOverride });
-    expect(loaded.config.github.reviewMode).toBe("comment");
-    expect(loaded.warnings.some((warning) => warning.key === "github.reviewMode")).toBe(true);
+    expect(loaded.config.github.reviewMode).toBe("approve");
+    expect(loaded.sources["github.reviewMode"]).toBe("repo-config");
     expect(loaded.config.github.summaryWhenNoFindings).toBe(false);
     expect(loaded.warnings.some((warning) => warning.key === "github.summaryWhenNoFindings")).toBe(true);
-    const overridden = loadConfig({ repoRoot, homeOverride, cli: { reviewMode: "approve" } });
-    expect(overridden.config.github.reviewMode).toBe("approve");
+    const overridden = loadConfig({ repoRoot, homeOverride, cli: { reviewMode: "comment" } });
+    expect(overridden.config.github.reviewMode).toBe("comment");
     expect(overridden.sources["github.reviewMode"]).toBe("cli");
     writeFileSync(path.join(homeOverride, "config.toml"), "[github]\nreviewMode = \"approve\"\n");
-    expect(loadConfig({ repoRoot: tempDir(), homeOverride }).config.github.reviewMode).toBe("approve");
+    expect(loadConfig({ repoRoot: tempDir(), homeOverride }).config.github.reviewMode).toBe("comment");
     writeFileSync(path.join(repoRoot, "codegenie.toml"), "[github]\nreviewMode = \"comment\"\n");
     const lowered = loadConfig({ repoRoot, homeOverride });
     expect(lowered.config.github.reviewMode).toBe("comment");

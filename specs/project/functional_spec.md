@@ -899,7 +899,7 @@ GitHub posting cannot be enabled from configuration in v1; it requires the expli
 
 When enabled, codegenie should:
 
-- Post inline comments and the summary as a single GitHub review. The event is `COMMENT` unless `github.reviewMode` is `approve`. A missing `reviewMode` is `comment`. `approve` submits `REQUEST_CHANGES` when issues remain and `APPROVE` only for a clean completed review. There is no request-changes-only mode: the same reviewer must be able to clear its own request by approving. Incomplete, failed, and unresolved runs are never approved.
+- Post the inline comments and summary as a GitHub review. Resolve review mode from the explicit CLI flag or Action input, then the repository TOML, then `comment`. Approval requires a bot identity. In verdict mode codegenie approves a completed review without open findings or policy/coverage blockers. Otherwise it requests changes with a fixed reason. An existing own verdict keeps verdict mode active for that PR. An exact rerun reuses the review ID. A classified GitHub refusal posts a neutral comment and fails the command. Approval reports the absence of findings and is not a correctness guarantee.
 - Post inline comments for verified findings with valid changed-line anchors.
 - Use `RIGHT` anchors for new/head-side lines and `LEFT` anchors for removed/base-side lines when GitHub accepts old-side review comments.
 - Avoid posting low-confidence findings.

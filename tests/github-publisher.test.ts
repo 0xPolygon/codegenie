@@ -11,7 +11,9 @@ import type {
   ReviewResult
 } from "../src/types.js";
 import { CodegenieError } from "../src/util/errors.js";
-import { nullTelemetry } from "./helpers/git.js";
+import { parseVerdictMarker } from "../src/github/review-verdict.js";
+import { createGitClient } from "../src/git/git-client.js";
+import { commitAll, git, initRepo, writeRepoFile, nullTelemetry } from "./helpers/git.js";
 
 const RAW_DIFF = [
   "diff --git a/src/app.ts b/src/app.ts",
@@ -764,479 +766,192 @@ describe("GitHub publisher", () => {
     expect(createdBodies[0]).toContain("semantic composition skipped; deterministic fallback used");
   });
 
-  it("approves a clean completed review only in approve mode", async () => {
-    const created: Array<{ event: string; body: string }> = [];
-    const github = fakeGithub({
-      createReview: async (_number, review) => {
-        created.push(review);
-      }
-    });
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff: parseDiff(RAW_DIFF) });
-    expect(record?.reviewEvent).toBe("APPROVE");
-    expect(created[0]?.event).toBe("APPROVE");
-    expect(created[0]?.body).toContain("Approved.");
-    expect(created[0]?.body).toContain("codegenie:verdict=approve");
+  it("reuses the exact-head approval and its review receipt on a rerun", async () => {
+    const lane = verdictLane();
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "APPROVE", reviewId: "1" });
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ status: "unchanged", reviewEvent: "APPROVE", reviewId: "1" });
+    expect(lane.posts).toHaveLength(1);
+    expect(lane.posts[0]?.body).toContain("no findings");
+    expect(lane.posts[0]?.body).toContain("does not guarantee correctness");
   });
 
-  it("requests changes for findings and approves a clean review in approve mode", async () => {
+  it("cannot approve over a markerless standing change request, even after recording prior-unknown", async () => {
+    const lane = verdictLane();
+    lane.history.push({ id: "0", state: "CHANGES_REQUESTED", commitId: pr().headSha, submittedAt: "2026-01-01T00:00:00Z" });
+    for (let i = 0; i < 3; i += 1) {
+      await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "prior-unknown" });
+    }
+    expect(lane.posts).toHaveLength(1);
+  });
+
+  it("preserves body-only findings when the history lookup fails", async () => {
+    const lane = verdictLane();
+    const finding = finalFinding({ hunkId: "h", line: 1 });
+    const result = { ...reviewResult(), summaryOnlyFindings: [{ ...finding, publication: "summary-only" as const }] };
+    lane.unreadable = true;
+    await expect(lane.run(result)).resolves.toMatchObject({ reviewReason: "prior-unknown" });
+    expect(lane.posts[0]?.comments).toEqual([]);
+    expect(parseVerdictMarker(lane.posts[0]!.body)?.open).toMatchObject([{ fingerprint: finding.fingerprint, path: finding.path }]);
+    lane.unreadable = false;
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: "prior-unknown", status: "unchanged" });
+  });
+
+  it("keeps comment behavior if its history is unavailable and honors suppressed inline comments", async () => {
+    const result = { ...defaultConfig, github: { ...defaultConfig.github, summaryWhenNoFindings: true } };
+    const posted: string[] = [];
+    const github = fakeGithub({ listOwnReviews: async () => { throw new Error("history unavailable"); },
+      createReview: async (_number, review) => { posted.push(review.event); } });
+    await expect(maybePublishToGitHub(reviewResult(), resolved(), result, nullTelemetry(), { github }))
+      .resolves.toMatchObject({ reviewEvent: "COMMENT" });
+    await expect(maybePublishToGitHub(reviewResult(), resolved(), result, nullTelemetry(), { github, skipInlineComments: true }))
+      .resolves.toBeUndefined();
+    expect(posted).toEqual(["COMMENT"]);
+  });
+
+  it("keeps verdict mode after the repository changes its mode to comment", async () => {
+    const lane = verdictLane();
+    await lane.run(reviewResult());
+    lane.snapshot.headSha = "e".repeat(40);
+    const diff = parseDiff("diff --git a/codegenie.toml b/codegenie.toml\n--- a/codegenie.toml\n+++ b/codegenie.toml\n@@ -1 +1 @@\n-reviewMode = \"approve\"\n+reviewMode = \"comment\"\n");
+    await expect(lane.run(reviewResult(), { diff, mode: "comment" })).resolves.toMatchObject({
+      reviewEvent: "REQUEST_CHANGES", reviewReason: "policy-changed", reviewId: "2"
+    });
+  });
+
+  it("rejects malformed markers and respects the newest dismissal on equal timestamps", async () => {
+    const lane = verdictLane();
+    lane.history.push({ id: "9", state: "CHANGES_REQUESTED", commitId: pr().headSha, submittedAt: "2026-01-01T00:00:00Z",
+      body: `<!-- codegenie:verdict=v1;event=REQUEST_CHANGES;reason=findings;commit=${pr().headSha};open=invalid -->` });
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewReason: "prior-unknown" });
+    lane.history.push({ id: "10", state: "DISMISSED", commitId: pr().headSha, submittedAt: "2026-01-01T00:00:00Z" });
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "APPROVE" });
+  });
+
+  it("follows a pure rename and keeps the original issue open", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "src/app.ts", "before\nissue\nafter\n");
+    const original = commitAll(repo, "original");
+    const lane = verdictLane(repo);
+    lane.snapshot.headSha = original;
     const diff = parseDiff(RAW_DIFF);
-    const hunk = diff.files[0]?.hunks[0];
-    if (!hunk) throw new Error("missing hunk");
-    const created: Array<{ event: string }> = [];
-    const github = fakeGithub({
-      createReview: async (_number, review) => {
-        created.push(review);
-      }
-    });
-    await maybePublishToGitHub(reviewResult(finalFinding({ hunkId: hunk.id, line: 1 })), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff });
-    expect(created[0]?.event).toBe("REQUEST_CHANGES");
-
-    created.length = 0;
-    await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff });
-    expect(created[0]?.event).toBe("APPROVE");
+    const finding = finalFinding({ hunkId: diff.files[0]!.hunks[0]!.id, line: 2 });
+    await lane.run({ ...reviewResult(), summaryOnlyFindings: [finding] });
+    git(repo, ["mv", "src/app.ts", "src/renamed.ts"]);
+    lane.snapshot.headSha = commitAll(repo, "rename");
+    const renamed = parseDiff(git(repo, ["diff", "-M", original, lane.snapshot.headSha]));
+    await expect(lane.run(reviewResult(), { diff: renamed })).resolves.toMatchObject({ reviewReason: "findings" });
+    expect(parseVerdictMarker(lane.posts.at(-1)!.body)?.open).toMatchObject([{ path: "src/renamed.ts", fingerprint: finding.fingerprint }]);
   });
 
-  it("names the open issues when approve mode requests changes with every inline comment suppressed", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const hunk = diff.files[0]?.hunks[0];
-    if (!hunk) throw new Error("missing hunk");
-    const created: Array<{ event: string; body: string }> = [];
-    const github = fakeGithub({
-      createReview: async (_number, review) => {
-        created.push(review);
-      }
-    });
-    const finding = finalFinding({ hunkId: hunk.id, line: 1 });
-    await maybePublishToGitHub(reviewResult(finding), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve", summaryWhenNoFindings: false }
-    }, nullTelemetry(), { github, diff, skipInlineComments: true });
-    expect(created).toHaveLength(1);
-    expect(created[0]?.event).toBe("REQUEST_CHANGES");
-    expect(created[0]?.body).not.toMatch(/no open issues/iu);
-    expect(created[0]?.body).toContain(finding.title);
+  it("settles the fixed anchor and preserves the unchanged one after a diverging rewrite", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "src/app.ts", "one\nstart\nissue1\nend\n");
+    writeRepoFile(repo, "src/other.ts", "start\nissue2\nend\n");
+    const base = commitAll(repo, "base");
+    writeRepoFile(repo, "src/app.ts", "two\nstart\nissue1\nend\n");
+    writeRepoFile(repo, "src/other.ts", "start\nissue2\nend\nother\n");
+    const oldHead = commitAll(repo, "old head");
+    const lane = verdictLane(repo);
+    lane.snapshot.headSha = oldHead;
+    const fixed = finalFinding({ hunkId: "h", line: 3 });
+    const unchanged = finalFinding({ hunkId: "h", line: 2, path: "src/other.ts", fingerprint: "b".repeat(64) });
+    await lane.run({ ...reviewResult(), summaryOnlyFindings: [fixed, unchanged] });
+    git(repo, ["checkout", "--detach", base]);
+    writeRepoFile(repo, "src/app.ts", "two\nstart\nfixed\nend\n");
+    writeRepoFile(repo, "src/other.ts", "inserted\nstart\n  issue2  \nend\nother\n");
+    lane.snapshot.headSha = commitAll(repo, "new head");
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewReason: "findings" });
+    expect(parseVerdictMarker(lane.posts.at(-1)!.body)?.open.map((issue) => issue.fingerprint)).toEqual([unchanged.fingerprint]);
   });
 
-  it("keeps an untouched prior request open and settles a touched one", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const prior = "a".repeat(64);
-    const head = "h".repeat(40);
-    const reviews = [{
-      id: "9",
-      state: "CHANGES_REQUESTED",
-      commitId: "c".repeat(40),
-      submittedAt: "2026-01-01T00:00:00Z",
-      body: `<!-- codegenie:verdict=approve;commit=${"c".repeat(40)};open=${prior}:src%2Fapp.ts:1:RIGHT -->`
-    }];
-    const blocked = fakeGithub({
-      reviews,
-      compared: [{ path: "src/app.ts", patchMissing: false, addedLines: [], deletedLines: [] }],
-      createReview: async () => undefined
-    });
-    const blockedRecord = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github: blocked, diff });
-    expect(blockedRecord?.reviewEvent).toBe("REQUEST_CHANGES");
+  it.each(["codegenie.toml", ".codegenie/skills/local.md", ".github/workflows/review.yml"])(
+    "blocks a policy file change to %s even without hunks", async (file) => {
+      const lane = verdictLane();
+      const diff = parseDiff(`diff --git a/${file} b/ordinary.ts\nsimilarity index 100%\nrename from ${file}\nrename to ordinary.ts\n`);
+      await expect(lane.run(reviewResult(), { diff })).resolves.toMatchObject({ reviewReason: "policy-changed" });
+    }
+  );
 
-    const settled = fakeGithub({
-      reviews,
-      compared: [{ path: "src/app.ts", patchMissing: false, addedLines: [1], deletedLines: [1] }],
-      createReview: async () => undefined
-    });
-    const settledRecord = await maybePublishToGitHub(reviewResult(), { ...resolved(), pr: { ...pr(), headSha: head }, headSha: head }, {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github: settled, diff });
-    expect(settledRecord?.reviewEvent).toBe("APPROVE");
-  });
-
-  it("keeps open issues from a comment review that still carries the verdict marker", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const prior = "b".repeat(64);
-    const github = fakeGithub({
-      reviews: [{
-        id: "9",
-        state: "COMMENTED",
-        commitId: "c".repeat(40),
-        submittedAt: "2026-01-01T00:00:00Z",
-        body: `<!-- codegenie:verdict=approve;commit=${"c".repeat(40)};open=${prior}:src%2Fapp.ts:1:RIGHT -->`
-      }],
-      compared: [{ path: "src/app.ts", patchMissing: false, addedLines: [1], deletedLines: [] }],
-      createReview: async () => undefined
-    });
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff });
-    expect(record?.reviewEvent).toBe("REQUEST_CHANGES");
-  });
-
-  it("carries a standing change request past a later markerless comment-mode review", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const prior = "d".repeat(64);
-    const created: Array<{ event: string; body: string }> = [];
-    const github = fakeGithub({
-      reviews: [{
-        id: "9",
-        state: "CHANGES_REQUESTED",
-        commitId: "c".repeat(40),
-        submittedAt: "2026-01-01T00:00:00Z",
-        body: `<!-- codegenie:verdict=approve;commit=${"c".repeat(40)};open=${prior}:src%2Fapp.ts:1:RIGHT -->`
-      }, {
-        id: "10",
-        state: "COMMENTED",
-        commitId: "c".repeat(40),
-        submittedAt: "2026-01-02T00:00:00Z",
-        body: "Comment-mode review without a verdict marker."
-      }],
-      compared: [{ path: "src/app.ts", patchMissing: false, addedLines: [], deletedLines: [] }],
-      createReview: async (_number, review) => {
-        created.push(review);
-      }
-    });
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff });
-    expect(record?.reviewEvent).toBe("REQUEST_CHANGES");
-    expect(created[0]?.body).toContain("Still open from the previous review");
-    expect(created[0]?.body).toContain("src/app.ts:1");
-  });
-
-  it("posts COMMENT instead of APPROVE when prior reviews cannot be listed", async () => {
-    const created: Array<{ event: string; body: string }> = [];
-    const github = fakeGithub({
-      listOwnReviews: async () => {
-        throw new CodegenieError("github_post_failed", "rate limited");
-      },
-      createReview: async (_number, review) => {
-        created.push(review);
-      }
-    });
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff: parseDiff(RAW_DIFF) });
-    expect(record?.reviewEvent).toBe("COMMENT");
-    expect(created).toHaveLength(1);
-    expect(created[0]?.event).toBe("COMMENT");
-    expect(created[0]?.body.trim().length).toBeGreaterThan(0);
-  });
-
-  it("records an anchorless summary-only finding so a later clean run cannot approve over it", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const hunk = diff.files[0]?.hunks[0];
-    if (!hunk) throw new Error("missing hunk");
-    const { anchor: _anchor, ...unanchored } = finalFinding({ hunkId: hunk.id, line: 1, fingerprint: "9".repeat(64) });
-    const summaryOnly: FinalFinding = { ...unanchored, publication: "summary-only" };
-    const approve = { ...defaultConfig, github: { ...defaultConfig.github, reviewMode: "approve" as const } };
-
-    const firstBodies: string[] = [];
-    // The marker parser accepts only hex commit ids, so give the first run a hex head.
-    const hexHead = { ...resolved(), pr: { ...pr(), headSha: "e".repeat(40) }, headSha: "e".repeat(40) };
-    const first = await maybePublishToGitHub({ ...reviewResult(), summaryOnlyFindings: [summaryOnly], noFindings: false }, hexHead, approve, nullTelemetry(), {
-      github: fakeGithub({ viewPr: async () => hexHead.pr, createReview: async (_number, review) => { firstBodies.push(review.body); } }),
-      diff
-    });
-    expect(first?.reviewEvent).toBe("REQUEST_CHANGES");
-    expect(firstBodies[0]).toContain(`${"9".repeat(64)}:src%2Fapp.ts:0:RIGHT`);
-
-    const prior = [{ id: "9", state: "CHANGES_REQUESTED", commitId: "c".repeat(40), submittedAt: "2026-01-01T00:00:00Z", body: firstBodies[0] ?? "" }];
-    const untouchedBodies: string[] = [];
-    const untouched = await maybePublishToGitHub(reviewResult(), resolved(), approve, nullTelemetry(), {
-      github: fakeGithub({ reviews: prior, compared: [], createReview: async (_number, review) => { untouchedBodies.push(review.body); } }),
-      diff
-    });
-    expect(untouched?.reviewEvent).toBe("REQUEST_CHANGES");
-    expect(untouchedBodies[0]).toContain("- `src/app.ts` was not changed since the last request");
-
-    // Control: once the file changes and the finding is not raised again, the clean run approves.
-    const changed = await maybePublishToGitHub(reviewResult(), resolved(), approve, nullTelemetry(), {
-      github: fakeGithub({ reviews: prior, compared: [{ path: "src/app.ts", patchMissing: false, addedLines: [3], deletedLines: [] }] }),
-      diff
-    });
-    expect(changed?.reviewEvent).toBe("APPROVE");
-  });
-
-  it("keeps a carried issue open when the compare is unavailable, e.g. after a force-push", async () => {
-    const prior = "7".repeat(64);
-    const github = fakeGithub({
-      reviews: [{
-        id: "9",
-        state: "CHANGES_REQUESTED",
-        commitId: "c".repeat(40),
-        submittedAt: "2026-01-01T00:00:00Z",
-        body: `<!-- codegenie:verdict=approve;commit=${"c".repeat(40)};open=${prior}:src%2Fapp.ts:1:RIGHT -->`
-      }],
-      createReview: async () => undefined
-    });
-    github.compareFiles = async () => {
-      throw new CodegenieError("github_post_failed", "compare is diverged, not a fast-forward");
-    };
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff: parseDiff(RAW_DIFF) });
-    expect(record?.reviewEvent).toBe("REQUEST_CHANGES");
-  });
-
-  it("settles an un-rebased carried line against its own commit on the next run", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const issueFp = "4".repeat(64);
-    const c1 = "c".repeat(40);
-    const runAHead = "e".repeat(40);
-    const approve = { ...defaultConfig, github: { ...defaultConfig.github, reviewMode: "approve" as const } };
-    // Run A: the compare from C1 is diverged (force-push), so the carried line cannot move onto run A's head.
-    const runABodies: string[] = [];
-    const runA = fakeGithub({
-      viewPr: async () => ({ ...pr(), headSha: runAHead }),
-      reviews: [{ id: "9", state: "CHANGES_REQUESTED", commitId: c1, submittedAt: "2026-01-01T00:00:00Z",
-        body: `<!-- codegenie:verdict=approve;commit=${c1};open=${issueFp}:src%2Fapp.ts:4:RIGHT -->` }],
-      createReview: async (_number, review) => { runABodies.push(review.body); }
-    });
-    runA.compareFiles = async () => {
-      throw new CodegenieError("github_post_failed", "compare is diverged, not a fast-forward");
-    };
-    await maybePublishToGitHub(reviewResult(), { ...resolved(), pr: { ...pr(), headSha: runAHead }, headSha: runAHead }, approve, nullTelemetry(), { github: runA, diff });
-    expect(runABodies[0]).toContain(`${issueFp}:src%2Fapp.ts:4:RIGHT:${c1}`);
-
-    // Run B: run A's head deleted an unrelated old line 4, while nothing changed at the issue since C1.
-    const comparedFrom: string[] = [];
-    const runB = fakeGithub({
-      reviews: [{ id: "10", state: "CHANGES_REQUESTED", commitId: runAHead, submittedAt: "2026-01-02T00:00:00Z", body: runABodies[0] ?? "" }]
-    });
-    runB.compareFiles = async (base) => {
-      comparedFrom.push(base);
-      return base === runAHead ? [{ path: "src/app.ts", patchMissing: false, addedLines: [], deletedLines: [4] }] : [];
-    };
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), approve, nullTelemetry(), { github: runB, diff });
-    expect(comparedFrom).toEqual([c1]);
-    expect(record?.reviewEvent).toBe("REQUEST_CHANGES");
-  });
-
-  it("settles an issue raised by two prior reviews against the newer review's window", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const shared = "5".repeat(64);
-    const c1 = "c".repeat(40);
-    const c2 = "d".repeat(40);
-    const bodies: string[] = [];
-    const github = fakeGithub({
-      reviews: [{
-        id: "9", state: "CHANGES_REQUESTED", commitId: c1, submittedAt: "2026-01-01T00:00:00Z",
-        body: `<!-- codegenie:verdict=approve;commit=${c1};open=${shared}:src%2Fapp.ts:1:RIGHT -->`
-      }, {
-        id: "11", state: "CHANGES_REQUESTED", commitId: c2, submittedAt: "2026-01-03T00:00:00Z", body: "Markerless change request from a failed lookup."
-      }],
-      comments: [{
-        id: "c1", pullRequestReviewId: "11", path: "src/app.ts", line: 1, side: "RIGHT", author: "codebot",
-        isCodegenie: true, fingerprint: shared, body: `<!-- codegenie:fingerprint=${shared};run=r -->`
-      }],
-      createReview: async (_number, review) => { bodies.push(review.body); }
-    });
-    // Line 1 changed between C1 and C2, before the newer review raised the issue again; nothing changed since C2.
-    github.compareFiles = async (base) =>
-      base === c1 ? [{ path: "src/app.ts", patchMissing: false, addedLines: [1], deletedLines: [1] }] : [];
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff });
-    expect(record?.reviewEvent).toBe("REQUEST_CHANGES");
-    expect(bodies[0]).toContain("src/app.ts:1");
-  });
-
-  it("does not approve a hunk-less push such as binary or mode-only changes", async () => {
+  it.each([
+    ["no-hunks", { reviewedHunks: 0 }],
+    ["incomplete", { partial: true }],
+    ["failed", { unavailable: true, diagnostics: [{ kind: "failure", stage: 7, code: "llm_call_failed", reason: "offline fixture" }] }]
+  ] as const)("requests changes for %s", async (reason, partialCoverage) => {
+    const lane = verdictLane();
     const result = reviewResult();
-    const record = await maybePublishToGitHub({ ...result, coverage: { ...result.coverage, totalHunks: 0, reviewedHunks: 0 } }, resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github: fakeGithub(), diff: parseDiff(RAW_DIFF) });
-    expect(record?.reviewEvent).toBe("COMMENT");
+    result.coverage = { ...result.coverage, ...partialCoverage } as ReviewResult["coverage"];
+    await expect(lane.run(result)).resolves.toMatchObject({ reviewEvent: "REQUEST_CHANGES", reviewReason: reason });
   });
 
-  it("does not approve when the diff had hunks but none were reviewed", async () => {
-    const result = reviewResult();
-    const record = await maybePublishToGitHub({ ...result, coverage: { ...result.coverage, reviewedHunks: 0, skippedHunks: 1, excludedHunks: 1 } }, resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github: fakeGithub(), diff: parseDiff(RAW_DIFF) });
-    expect(record?.reviewEvent).toBe("COMMENT");
+  it("requests changes for unresolved work or a planner skip", async () => {
+    const lane = verdictLane();
+    const result = { ...reviewResult(), health: { status: "unresolved" as const, unresolvedCount: 1, diagnostics: [] } };
+    await expect(lane.run(result)).resolves.toMatchObject({ reviewReason: "unresolved" });
+    const anotherLane = verdictLane();
+    await expect(anotherLane.run(reviewResult(), { plannerSkipped: true })).resolves.toMatchObject({
+      reviewEvent: "REQUEST_CHANGES", reviewReason: "incomplete"
+    });
   });
 
-  it("omits the verdict marker when prior reviews cannot be listed", async () => {
-    const created: Array<{ event: string; body: string }> = [];
-    const github = fakeGithub({
-      listOwnReviews: async () => {
-        throw new CodegenieError("github_post_failed", "rate limited");
-      },
-      createReview: async (_number, review) => {
-        created.push(review);
-      }
-    });
-    await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff: parseDiff(RAW_DIFF) });
-    expect(created[0]?.event).toBe("COMMENT");
-    expect(created[0]?.body).not.toContain("codegenie:verdict=");
+  it("keeps LEFT anchors open on an unchanged blob, then settles when the blob changes", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "src/app.ts", "kept\n");
+    writeRepoFile(repo, "src/other.ts", "before\n");
+    const lane = verdictLane(repo);
+    lane.snapshot.headSha = commitAll(repo, "initial");
+    const finding = finalFinding({ hunkId: "h", line: 3, side: "LEFT" });
+    await lane.run({ ...reviewResult(), summaryOnlyFindings: [finding] });
+    writeRepoFile(repo, "src/other.ts", "after\n");
+    lane.snapshot.headSha = commitAll(repo, "unrelated change");
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewReason: "findings" });
+    writeRepoFile(repo, "src/app.ts", "revised\n");
+    lane.snapshot.headSha = commitAll(repo, "right blob changed");
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({ reviewEvent: "APPROVE" });
   });
 
-  it("carries a standing change request past a later failed-lookup review and its own inline issue", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const older = "1".repeat(64);
-    const newer = "2".repeat(64);
-    const github = fakeGithub({
-      reviews: [{
-        id: "9",
-        state: "CHANGES_REQUESTED",
-        commitId: "c".repeat(40),
-        submittedAt: "2026-01-01T00:00:00Z",
-        body: `<!-- codegenie:verdict=approve;commit=${"c".repeat(40)};open=${older}:src%2Fapp.ts:1:RIGHT -->`
-      }, {
-        id: "10",
-        state: "COMMENTED",
-        commitId: "d".repeat(40),
-        submittedAt: "2026-01-02T00:00:00Z",
-        body: "No open issues."
-      }, {
-        id: "11",
-        state: "CHANGES_REQUESTED",
-        commitId: "d".repeat(40),
-        submittedAt: "2026-01-03T00:00:00Z",
-        body: "Markerless change request from a failed lookup."
-      }],
-      comments: [{
-        id: "c1",
-        pullRequestReviewId: "11",
-        path: "src/lib.ts",
-        line: 7,
-        side: "RIGHT",
-        author: "codebot",
-        isCodegenie: true,
-        fingerprint: newer,
-        body: `<!-- codegenie:fingerprint=${newer};run=r -->`
-      }],
-      createReview: async () => undefined
+  it("blocks a head move before publication and never posts inline comments for a different head", async () => {
+    const lane = verdictLane();
+    const initial = { ...lane.snapshot };
+    lane.snapshot.headSha = "e".repeat(40);
+    await expect(lane.run(reviewResult(), { resolvedPr: initial })).resolves.toMatchObject({
+      reviewReason: "head-moved", reviewId: "1", reviewedSha: initial.headSha
     });
-    const created: string[] = [];
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), {
-      github: { ...github, createReview: async (_number, review) => { created.push(review.body); } },
-      diff
-    });
-    expect(record?.reviewEvent).toBe("REQUEST_CHANGES");
-    expect(created[0]).toContain("src/app.ts:1");
-    expect(created[0]).toContain("src/lib.ts:7");
-    expect(created[0]).toContain(`${older}:src%2Fapp.ts:1:RIGHT`);
-    expect(created[0]).toContain(`${newer}:src%2Flib.ts:7:RIGHT`);
+    expect(lane.posts.map(({ event, commitId, comments }) => ({ event, commitId, comments })))
+      .toEqual([{ event: "REQUEST_CHANGES", commitId: lane.snapshot.headSha, comments: [] }]);
   });
 
-  it("falls back to COMMENT on an own-PR rejection of the final summary-only post", async () => {
-    const diff = parseDiff(RAW_DIFF);
-    const hunk = diff.files[0]?.hunks[0];
-    if (!hunk) throw new Error("missing hunk");
-    const findings = ["a", "b", "c"].map((char, index) =>
-      finalFinding({ id: `f${index}`, hunkId: hunk.id, line: 1, fingerprint: char.repeat(64) })
-    );
-    const calls: Array<{ event: string; comments: number }> = [];
-    const github = fakeGithub({
-      createReview: async (_number, review) => {
-        calls.push({ event: review.event, comments: review.comments.length });
-        if (review.comments.length > 0) {
-          throw github422({ errors: [{ index: 0 }] });
-        }
-        if (review.event !== "COMMENT") {
-          throw new CodegenieError("github_post_failed", "Can not request changes on your own pull request", {
-            context: { httpStatus: 422, responseBody: { message: "Can not request changes on your own pull request" } }
-          });
-        }
-      }
+  it("supersedes an approval when the head moves during the POST", async () => {
+    const lane = verdictLane();
+    const originalHead = lane.snapshot.headSha;
+    lane.afterPost = (event) => { if (event === "APPROVE") lane.snapshot.headSha = "e".repeat(40); };
+    await expect(lane.run(reviewResult())).resolves.toMatchObject({
+      reviewEvent: "REQUEST_CHANGES", reviewReason: "head-moved", reviewId: "2", reviewedSha: originalHead
     });
-    const record = await maybePublishToGitHub(reviewResult(...findings), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff });
-    expect(calls).toEqual([
-      { event: "REQUEST_CHANGES", comments: 3 },
-      { event: "REQUEST_CHANGES", comments: 2 },
-      { event: "REQUEST_CHANGES", comments: 1 },
-      { event: "REQUEST_CHANGES", comments: 0 },
-      { event: "COMMENT", comments: 0 }
+    expect(lane.posts.map((item) => [item.event, item.commitId])).toEqual([
+      ["APPROVE", originalHead], ["REQUEST_CHANGES", lane.snapshot.headSha]
     ]);
-    expect(record?.status).toBe("summary_only_fallback");
-    expect(record?.verdictFallback).toBe("own_pr");
-    expect(record?.reviewEvent).toBe("COMMENT");
   });
 
-  it("falls back to COMMENT when GitHub rejects a verdict on the author's own PR", async () => {
-    const created: string[] = [];
-    const github = fakeGithub({
-      createReview: async (_number, review) => {
-        created.push(review.event);
-        if (review.event !== "COMMENT") {
-          throw new CodegenieError("github_post_failed", "Can not approve your own pull request", {
-            context: { httpStatus: 422, responseBody: { message: "Can not approve your own pull request" } }
-          });
-        }
-      }
-    });
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff: parseDiff(RAW_DIFF) });
-    expect(created).toEqual(["APPROVE", "COMMENT"]);
-    expect(record?.verdictFallback).toBe("own_pr");
-    expect(record?.reviewEvent).toBe("COMMENT");
-  });
+  it.each(["you cannot approve your own pull request", "GitHub Actions is not permitted to approve pull requests"])(
+    "fails after posting a neutral comment when GitHub says %s", async (message) => {
+      const lane = verdictLane();
+      lane.beforePost = (event) => { if (event === "APPROVE") throw github422({ message }); };
+      const result = reviewResult();
+      await expect(lane.run(result)).rejects.toMatchObject({
+        code: "github_post_failed", posting: { reviewId: "1", reviewEvent: "COMMENT", requestedReviewEvent: "APPROVE", reviewReason: "refused" }
+      });
+      expect(lane.posts.map((review) => review.event)).toEqual(["COMMENT"]);
+      expect(lane.posts[0]?.body).not.toContain("Approved");
+      expect(result.posting).toMatchObject({ reviewEvent: "COMMENT", reviewReason: "refused", requestedReviewEvent: "APPROVE", reviewId: "1" });
+      expect(parseVerdictMarker(lane.posts[0]!.body)).toMatchObject({ event: "COMMENT", reason: "refused" });
+    }
+  );
 
-  it("falls back to COMMENT when the repository does not let GitHub Actions approve pull requests", async () => {
-    const created: string[] = [];
-    const github = fakeGithub({
-      createReview: async (_number, review) => {
-        created.push(review.event);
-        if (review.event !== "COMMENT") {
-          throw new CodegenieError("github_post_failed", "gh api failed", {
-            context: { httpStatus: 422, responseBody: { message: "GitHub Actions is not permitted to approve pull requests." } }
-          });
-        }
-      }
-    });
-    const record = await maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff: parseDiff(RAW_DIFF) });
-    expect(created).toEqual(["APPROVE", "COMMENT"]);
-    expect(record?.status).toBe("posted");
-    expect(record?.verdictFallback).toBe("actions_not_permitted");
-    expect(record?.reviewEvent).toBe("COMMENT");
-  });
-
-  it("does not treat an unrelated 422 on a summary-only verdict as a refusal", async () => {
-    const created: string[] = [];
-    const github = fakeGithub({
-      createReview: async (_number, review) => {
-        created.push(review.event);
-        throw new CodegenieError("github_post_failed", "gh api failed", {
-          context: { httpStatus: 422, responseBody: { message: "Validation Failed" } }
-        });
-      }
-    });
-    await expect(maybePublishToGitHub(reviewResult(), resolved(), {
-      ...defaultConfig,
-      github: { ...defaultConfig.github, reviewMode: "approve" }
-    }, nullTelemetry(), { github, diff: parseDiff(RAW_DIFF) })).rejects.toThrow();
-    expect(created.every((event) => event === "APPROVE")).toBe(true);
+  it("does not treat unrelated HTTP 422 as an approval refusal", async () => {
+    const lane = verdictLane();
+    lane.beforePost = () => { throw github422({ message: "Validation failed" }); };
+    await expect(lane.run(reviewResult())).rejects.toMatchObject({ code: "github_post_failed" });
+    expect(lane.posts).toHaveLength(0);
   });
 });
 
@@ -1244,20 +959,53 @@ function fakeGithub(
   opts: {
     comments?: ExistingReviewThread[];
     reviews?: import("../src/types.js").OwnPullRequestReview[];
-    compared?: import("../src/types.js").ComparedFileLines[];
     viewPr?: GitHubClient["viewPr"];
     listOwnReviews?: GitHubClient["listOwnReviews"];
-    createReview?: GitHubClient["createReview"];
+    createReview?: (...args: Parameters<GitHubClient["createReview"]>) => Promise<void | string>;
   } = {}
 ): GitHubClient {
   return {
     viewPr: opts.viewPr ?? (async () => pr()),
     listOwnComments: async () => opts.comments ?? [],
     listOwnReviews: opts.listOwnReviews ?? (async () => opts.reviews ?? []),
-    dismissReview: async () => undefined,
-    compareFiles: async () => opts.compared ?? [],
-    createReview: opts.createReview ?? (async () => undefined)
+    getReviewIdentity: async () => "bot",
+    createReview: async (...args) => await opts.createReview?.(...args) ?? "1"
   };
+}
+
+function verdictLane(repoRoot = "/repo") {
+  const posts: Array<Parameters<GitHubClient["createReview"]>[1]> = [];
+  const history: Awaited<ReturnType<GitHubClient["listOwnReviews"]>> = [];
+  const snapshot = pr();
+  const github = fakeGithub({
+    viewPr: async () => ({ ...snapshot }),
+    listOwnReviews: async () => {
+      if (lane.unreadable) throw new Error("history unavailable");
+      return history;
+    },
+    createReview: async (_number, review) => {
+      lane.beforePost(review.event);
+      posts.push(review);
+      const id = String(posts.length);
+      history.push({ id, state: { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[review.event],
+        body: review.body, commitId: review.commitId, submittedAt: "2026-01-01T00:00:00Z" });
+      lane.afterPost(review.event);
+      return id;
+    }
+  });
+  const lane = {
+    snapshot, posts, history, unreadable: false,
+    beforePost: (_event: string) => {},
+    afterPost: (_event: string) => {},
+    run(result: ReviewResult, opts: { resolvedPr?: PullRequestMetadata; diff?: ReturnType<typeof parseDiff>; mode?: "approve" | "comment"; plannerSkipped?: boolean } = {}) {
+      const pinned = opts.resolvedPr ?? { ...snapshot };
+      return maybePublishToGitHub(result, { ...resolved(), repoRoot, pr: pinned, headSha: pinned.headSha }, {
+        ...defaultConfig, github: { ...defaultConfig.github, reviewMode: opts.mode ?? "approve" }
+      }, nullTelemetry(), { github, git: createGitClient(repoRoot), skipInlineComments: true,
+        ...(opts.diff !== undefined ? { diff: opts.diff } : {}), ...(opts.plannerSkipped ? { plannerSkipped: true } : {}) });
+    }
+  };
+  return lane;
 }
 
 function resolved() {
@@ -1265,9 +1013,9 @@ function resolved() {
     mode: "github_pr" as const,
     repoRoot: "/repo",
     baseRef: "b".repeat(40),
-    headRef: "h".repeat(40),
+    headRef: "d".repeat(40),
     mergeBase: "m".repeat(40),
-    headSha: "h".repeat(40),
+    headSha: "d".repeat(40),
     pr: pr(),
     commits: [],
     rawDiff: RAW_DIFF
@@ -1285,7 +1033,7 @@ function pr(): PullRequestMetadata {
     baseRefName: "main",
     baseSha: "b".repeat(40),
     headRefName: "feature",
-    headSha: "h".repeat(40)
+    headSha: "d".repeat(40)
   };
 }
 

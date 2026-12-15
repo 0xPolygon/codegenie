@@ -140,10 +140,13 @@ export type ParsedReviewCommand = {
   codegenieHome: string;
   warnings: ConfigWarning[];
   configSources: Record<string, ConfigSource>;
+  repoRemovedEnabledLenses?: string[];
 };
 
 export type GitHubReviewMode = "comment" | "approve";
 export type GitHubReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
+export type GitHubReviewReason = "findings" | "incomplete" | "failed" | "unresolved" | "no-hunks" |
+  "prior-unknown" | "policy-changed" | "head-moved" | "refused";
 /** `own_pr`: the posting identity authored the PR. `actions_not_permitted`: the repo or org does not let GitHub Actions approve PRs. */
 export type VerdictRefusal = "own_pr" | "actions_not_permitted";
 
@@ -188,9 +191,7 @@ export type ExistingReviewThread = {
   /** Stable identity of the complete published prose, before the inline size cap. */
   contentFingerprint?: string;
   body?: string;
-  pullRequestReviewId?: string;
-  /** True when `line` is GitHub's current diff line, not `original_line`. */
-  lineIsCurrent?: boolean;
+
 };
 
 export type OwnPullRequestReview = {
@@ -201,26 +202,15 @@ export type OwnPullRequestReview = {
   submittedAt?: string;
 };
 
-export type ComparedFileLines = {
-  path: string;
-  /** Pre-rename path, when GitHub reports the file as renamed in this comparison. */
-  previousPath?: string;
-  status?: string;
-  patchMissing: boolean;
-  addedLines: number[];
-  deletedLines: number[];
-};
-
 export interface GitHubClient {
   viewPr(number: number, opts?: { refresh?: boolean }): Promise<PullRequestMetadata>;
+  getReviewIdentity(): Promise<"bot" | "user">;
   createReview(
     number: number,
-    review: { body: string; event: GitHubReviewEvent; comments: InlineCommentInput[] }
-  ): Promise<void>;
+    review: { body: string; event: GitHubReviewEvent; commitId: string; comments: InlineCommentInput[] }
+  ): Promise<string>;
   listOwnComments(number: number): Promise<ExistingReviewThread[]>;
   listOwnReviews(number: number): Promise<OwnPullRequestReview[]>;
-  dismissReview(number: number, reviewId: string, message: string): Promise<void>;
-  compareFiles(baseSha: string, headSha: string): Promise<ComparedFileLines[]>;
 }
 
 export type CommitInfo = {
@@ -1685,12 +1675,16 @@ export type FindingDuplicateDecision = {
 
 export type RunPostingRecord = {
   attempted: boolean;
-  status: "posted" | "skipped_no_findings" | "skipped_all_duplicates" | "summary_only_fallback" | "failed";
+  status: "posted" | "skipped_no_findings" | "skipped_all_duplicates" | "summary_only_fallback" | "unchanged" | "failed";
   inlinePosted: number;
   demotedToBody: number;
   skippedDuplicates: number;
   attempts: Array<{ httpStatus?: number; commentCount: number; outcome: "ok" | "rejected" | "error" | "fallback_summary_only" }>;
   reviewEvent?: GitHubReviewEvent;
+  reviewReason?: GitHubReviewReason;
+  requestedReviewEvent?: GitHubReviewEvent;
+  reviewedSha?: string;
+  reviewId?: string;
   /** Why GitHub refused the verdict and the review was posted as COMMENT instead. */
   verdictFallback?: VerdictRefusal;
   error?: string;

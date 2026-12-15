@@ -1,5 +1,4 @@
 import type {
-  ComparedFileLines,
   ExistingReviewThread,
   GitHubClient,
   GitHubReviewEvent,
@@ -10,7 +9,6 @@ import type {
 import { CodegenieError, isCodegenieError, type CodegenieErrorCode } from "../util/errors.js";
 import { runGh } from "../git/subprocess.js";
 import { parseCodegenieMarker } from "./duplicate-detector.js";
-import { changedLinesFromPatch } from "./review-verdict.js";
 
 type RunGh = typeof runGh;
 
@@ -46,7 +44,6 @@ type GhReviewComment = {
   line?: number | null;
   original_line?: number | null;
   body?: string;
-  pull_request_review_id?: number | string | null;
   user?: { login?: string };
 };
 
@@ -57,14 +54,6 @@ type GhPullReview = {
   commit_id?: string | null;
   submitted_at?: string | null;
   user?: { login?: string };
-};
-
-type GhCompareFile = {
-  filename?: string;
-  previous_filename?: string;
-  status?: string;
-  patch?: string;
-  changes?: number;
 };
 
 export function createGitHubClient(repoRoot: string, opts: CreateGitHubClientOptions = {}): GitHubClient {
@@ -182,23 +171,42 @@ export function createGitHubClient(repoRoot: string, opts: CreateGitHubClientOpt
   return {
     viewPr,
 
+    async getReviewIdentity(): Promise<"bot" | "user"> {
+      await preflight();
+      const stdout = await gh(repoRoot, ["api", "user"], { errorCode: "gh_auth_failed" }).catch(() => undefined);
+      if (stdout !== undefined) {
+        const identity = parseJson<{ type?: string }>(stdout, "invalid GitHub identity response", "gh_auth_failed");
+        if (identity.type === "Bot") return "bot";
+        if (identity.type === "User") return "user";
+        throw new CodegenieError("gh_auth_failed", "GitHub did not identify the review account as a user or bot");
+      }
+      // This endpoint only authenticates GitHub App installation tokens.
+      await gh(repoRoot, ["api", "installation/repositories?per_page=1"], { errorCode: "gh_auth_failed" });
+      return "bot";
+    },
+
     async createReview(
       number: number,
-      review: { body: string; event: GitHubReviewEvent; comments: InlineCommentInput[] }
-    ): Promise<void> {
-      const pr = prCache.get(number) ?? await viewPr(number);
+      review: { body: string; event: GitHubReviewEvent; commitId: string; comments: InlineCommentInput[] }
+    ): Promise<string> {
       const loadedRepo = await loadRepo();
       const payload = {
         body: review.body,
         event: review.event,
-        commit_id: pr.headSha,
+        commit_id: review.commitId,
         comments: review.comments
       };
       try {
-        await gh(repoRoot, ["api", `repos/${loadedRepo.owner}/${loadedRepo.repo}/pulls/${number}/reviews`, "--method", "POST", "--input", "-"], {
+        const stdout = await gh(repoRoot, ["api", `repos/${loadedRepo.owner}/${loadedRepo.repo}/pulls/${number}/reviews`, "--method", "POST", "--input", "-"], {
           input: JSON.stringify(payload),
           errorCode: "github_post_failed"
         });
+        const response = parseJson<GhPullReview>(stdout, "invalid GitHub review receipt", "github_post_failed");
+        const state = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[review.event];
+        if (response.id === undefined || !/^\d+$/u.test(String(response.id)) || response.state !== state || response.commit_id !== review.commitId) {
+          throw new CodegenieError("github_post_failed", "GitHub review receipt did not match the submitted verdict");
+        }
+        return String(response.id);
       } catch (error) {
         throw normalizeCreateReviewError(error);
       }
@@ -241,12 +249,6 @@ export function createGitHubClient(repoRoot: string, opts: CreateGitHubClientOpt
             thread.fingerprint = marker.fingerprint;
             if (marker.contentFingerprint !== undefined) thread.contentFingerprint = marker.contentFingerprint;
             if (comment.body !== undefined) thread.body = comment.body;
-          }
-          if (typeof comment.line === "number") {
-            thread.lineIsCurrent = true;
-          }
-          if (comment.pull_request_review_id !== undefined && comment.pull_request_review_id !== null) {
-            thread.pullRequestReviewId = String(comment.pull_request_review_id);
           }
           own.push(thread);
         }
@@ -294,53 +296,7 @@ export function createGitHubClient(repoRoot: string, opts: CreateGitHubClientOpt
       return own;
     },
 
-    async dismissReview(number: number, reviewId: string, message: string): Promise<void> {
-      const loadedRepo = await loadRepo();
-      try {
-        await gh(
-          repoRoot,
-          ["api", `repos/${loadedRepo.owner}/${loadedRepo.repo}/pulls/${number}/reviews/${reviewId}/dismissals`, "--method", "PUT", "--input", "-"],
-          {
-            input: JSON.stringify({ message, event: "DISMISS" }),
-            errorCode: "github_post_failed"
-          }
-        );
-      } catch (error) {
-        throw normalizeCreateReviewError(error);
-      }
-    },
 
-    async compareFiles(baseSha: string, headSha: string): Promise<ComparedFileLines[]> {
-      const loadedRepo = await loadRepo();
-      // GitHub caps `files` at 300 for the whole comparison and does not paginate it (page/per_page page commits).
-      // A file past the cap is absent, so anchorSettled keeps its issue open: conservative, never a wrong approval.
-      const stdout = await gh(
-        repoRoot,
-        ["api", `repos/${loadedRepo.owner}/${loadedRepo.repo}/compare/${baseSha}...${headSha}`],
-        { errorCode: "github_post_failed" }
-      );
-      const compared = parseJson<{ status?: string; files?: GhCompareFile[] }>(stdout, "failed to parse gh compare", "github_post_failed");
-      // Three-dot compare diffs from the merge base. Unless base is an ancestor of head (ahead/identical), e.g. after a
-      // force-push, the files describe the whole branch rather than changes since base, so they cannot settle anything.
-      if (compared.status !== "ahead" && compared.status !== "identical") {
-        throw new CodegenieError("github_post_failed", `compare ${baseSha}...${headSha} is ${compared.status ?? "unknown"}, not a fast-forward`);
-      }
-      return (compared.files ?? []).flatMap((file) => {
-        if (file.filename === undefined) {
-          return [];
-        }
-        const patch = file.patch;
-        const parsed = patch === undefined ? { addedLines: [], deletedLines: [] } : changedLinesFromPatch(patch);
-        return [{
-          path: file.filename,
-          ...(file.previous_filename !== undefined ? { previousPath: file.previous_filename } : {}),
-          ...(file.status !== undefined ? { status: file.status } : {}),
-          patchMissing: patch === undefined && (file.changes ?? 0) > 0,
-          addedLines: parsed.addedLines,
-          deletedLines: parsed.deletedLines
-        }];
-      });
-    }
   };
 }
 

@@ -1,287 +1,148 @@
-import type {
-  ComparedFileLines,
-  ExistingReviewThread,
-  FinalFinding,
-  GitHubReviewEvent,
-  GitHubReviewMode,
-  OwnPullRequestReview,
-  ReviewHealth
-} from "../types.js";
+import type { InternalGitClient } from "../git/git-client.js";
+import type { FinalFinding, GitHubReviewReason, OwnPullRequestReview, UnifiedDiff } from "../types.js";
+import { sha256Hex } from "../util/hashing.js";
+import { inlineCode } from "../util/markdown.js";
+
+export const VERDICT_REASONS = [
+  "findings", "incomplete", "failed", "unresolved", "no-hunks", "prior-unknown", "policy-changed", "head-moved", "refused"
+] as const;
 
 export type OpenReviewIssue = {
   fingerprint: string;
   path: string;
-  line: number;
-  side: "RIGHT" | "LEFT";
-  /** `previous` lines belong to the prior review commit. `current` lines belong to the new head. */
-  lineBasis: "previous" | "current";
-  /** The commit this line is numbered on, when it could not be moved onto the commit that records it. */
-  commit?: string;
+  side: "RIGHT" | "LEFT" | "FILE";
+  anchorHash: string;
 };
 
-const VERDICT_MARKER =
-  /<!--\s*codegenie:verdict=(comment|approve);commit=([0-9a-f]{7,40});open=([^>]*?)\s*-->/u;
+export type ReviewVerdict = (
+  { event: "APPROVE"; reason?: undefined } |
+  { event: "REQUEST_CHANGES"; reason: Exclude<GitHubReviewReason, "refused"> }
+) & { commit: string; open: OpenReviewIssue[] };
 
-export function selectPostedEvent(input: {
-  mode: GitHubReviewMode;
-  health: ReviewHealth["status"];
-  openIssueCount: number;
-}): { event: GitHubReviewEvent; forcePost: boolean } {
-  if (input.mode === "comment") {
-    return { event: "COMMENT", forcePost: false };
+type ReviewMarker = ReviewVerdict | { commit: string; open: OpenReviewIssue[]; event: "COMMENT"; reason: "refused" };
+
+const MARKER = /<!-- codegenie:verdict=v1;event=(APPROVE|REQUEST_CHANGES|COMMENT);reason=([a-z-]*);commit=([a-f0-9]{40}|[a-f0-9]{64});open=([^>\s]*) -->/gu;
+const HASH = /^[a-f0-9]{64}$/u;
+const BLOB = /^(?:[a-f0-9]{40}|[a-f0-9]{64}|absent)$/u;
+// The line count is stored with the digest so a later review scans only
+// windows of the original width, independent of line numbers or ancestry.
+const WINDOW = /^(\d+)\.([a-f0-9]{64})$/u;
+
+export function submittedReviews(reviews: OwnPullRequestReview[]): OwnPullRequestReview[] {
+  return reviews.filter((review) => review.state !== "PENDING" && review.submittedAt !== undefined)
+    .sort((a, b) => b.submittedAt!.localeCompare(a.submittedAt!) ||
+      b.id.length - a.id.length || b.id.localeCompare(a.id));
+}
+
+export function formatVerdictMarker(verdict: ReviewMarker): string {
+  return `<!-- codegenie:verdict=v1;event=${verdict.event};reason=${verdict.reason ?? ""};commit=${verdict.commit};open=${openKey(verdict.open)} -->`;
+}
+
+export function openKey(open: OpenReviewIssue[]): string {
+  return open.map(({ fingerprint, path, side, anchorHash }) =>
+    `${fingerprint}:${encodeURIComponent(path)}:${side}:${anchorHash}`).sort().join(",");
+}
+
+export function hasVerdictMarker(body: string): boolean {
+  return /<!--\s*codegenie:verdict=/u.test(body);
+}
+
+export function parseVerdictMarker(body: string): ReviewMarker | undefined {
+  const match = [...body.matchAll(MARKER)][0];
+  if (match === undefined || body.split(/<!--\s*codegenie:verdict=/u).length !== 2) return;
+  const [, event, reason, commit, encoded] = match;
+  if (commit === undefined || encoded === undefined) return;
+  const open: OpenReviewIssue[] = [];
+  for (const item of encoded === "" ? [] : encoded.split(",")) {
+    const [fingerprint, escaped, side, anchorHash, extra] = item.split(":");
+    if (extra !== undefined || fingerprint === undefined || !HASH.test(fingerprint) ||
+        escaped === undefined || anchorHash === undefined || (side !== "LEFT" && side !== "RIGHT" && side !== "FILE")) return;
+    const width = Number(WINDOW.exec(anchorHash)?.[1]);
+    if (anchorHash !== "unknown" && (side === "RIGHT"
+      ? !Number.isSafeInteger(width) || width < 1
+      : !BLOB.test(anchorHash))) return;
+    let path: string;
+    try { path = decodeURIComponent(escaped); } catch { return; }
+    if (path.split("/").some((segment) => segment === "" || segment === "." || segment === "..") ||
+        /[\u0000-\u001f\u007f]/u.test(path) || open.some((entry) => entry.fingerprint === fingerprint)) return;
+    open.push({ fingerprint, path, side, anchorHash });
   }
-  if (input.openIssueCount > 0) {
-    return { event: "REQUEST_CHANGES", forcePost: true };
+  if (event === "APPROVE" && reason === "" && open.length === 0) return { event, commit, open };
+  if (event === "COMMENT" && reason === "refused") return { event, reason, commit, open };
+  if (event === "REQUEST_CHANGES" && reason !== "refused" && VERDICT_REASONS.includes(reason as GitHubReviewReason)) {
+    return { event, reason: reason as Exclude<GitHubReviewReason, "refused">, commit, open };
   }
-  if (input.health !== "completed") {
-    return { event: "COMMENT", forcePost: true };
+  return undefined;
+}
+
+type AnchorGit = Pick<InternalGitClient, "catFile" | "lsTreeEntry">;
+
+export function openIssuesAtHead(git: AnchorGit, head: string, diff: UnifiedDiff) {
+  const blobs = new Map<string, ReturnType<AnchorGit["lsTreeEntry"]>>();
+  const files = new Map<string, Promise<string[]>>();
+  const changedPaths = diff.files.filter((file) => file.status !== "deleted" && !file.isBinary).map((file) => file.path).sort();
+  function blob(path: string) {
+    if (!blobs.has(path)) blobs.set(path, git.lsTreeEntry(head, path));
+    return blobs.get(path)!;
   }
-  return { event: "APPROVE", forcePost: true };
-}
-
-export function staleApproval(reviews: OwnPullRequestReview[], headSha: string): OwnPullRequestReview | undefined {
-  // GitHub ignores COMMENTED reviews when deciding a reviewer's standing verdict, so a later comment must not hide an approval.
-  const latest = latestSubmittedReview(reviews.filter((review) => review.state !== "COMMENTED"));
-  if (latest?.state !== "APPROVED" || latest.commitId === undefined || latest.commitId === headSha) {
-    return undefined;
+  function lines(path: string) {
+    if (!files.has(path)) files.set(path, git.catFile(head, path).then((text) =>
+      text.replace(/\r\n/gu, "\n").replace(/\n$/u, "").split("\n").map((line) => line.trim().replace(/\s+/gu, " "))));
+    return files.get(path)!;
   }
-  return latest;
-}
-
-export function latestSubmittedReview(reviews: OwnPullRequestReview[]): OwnPullRequestReview | undefined {
-  return reviews
-    .filter((review) => review.state !== "PENDING" && review.state !== "DISMISSED" && review.submittedAt !== undefined)
-    .sort((left, right) => (left.submittedAt ?? "").localeCompare(right.submittedAt ?? ""))
-    .at(-1);
-}
-
-/**
- * The newest review whose verdict marker records the full open-issue state. Comment-mode reviews carry no marker,
- * and an approve-mode run whose prior-review lookup failed omits it because its state would be incomplete.
- */
-export function latestVerdictReview(reviews: OwnPullRequestReview[]): OwnPullRequestReview | undefined {
-  return latestSubmittedReview(reviews.filter((review) => parseVerdictMarker(review.body ?? "") !== undefined));
-}
-
-/** Markerless change requests newer than the verdict review: runs whose lookup failed, still blocking with their own inline issues. */
-export function unrecordedChangeRequests(reviews: OwnPullRequestReview[], verdict: OwnPullRequestReview | undefined): OwnPullRequestReview[] {
-  const after = verdict?.submittedAt ?? "";
-  return reviews.filter((review) =>
-    review.state === "CHANGES_REQUESTED" &&
-    review.submittedAt !== undefined &&
-    review.submittedAt > after &&
-    parseVerdictMarker(review.body ?? "") === undefined
-  );
-}
-
-export function issuesFromReview(
-  review: OwnPullRequestReview,
-  comments: ExistingReviewThread[]
-): OpenReviewIssue[] {
-  const fromComments = comments.flatMap((comment) => {
-    if (comment.pullRequestReviewId !== review.id || comment.fingerprint === undefined || comment.path === undefined || comment.line === undefined || comment.side === undefined) {
-      return [];
+  async function matches(issue: OpenReviewIssue, path: string): Promise<boolean> {
+    const entry = await blob(path);
+    if (issue.side !== "RIGHT") return (entry?.oid ?? "absent") === issue.anchorHash;
+    if (entry?.type !== "blob" || entry.mode === "120000") return false;
+    const [, width, digest] = WINDOW.exec(issue.anchorHash)!;
+    const source = await lines(path);
+    const count = Number(width);
+    for (let start = 0; start + count <= source.length; start += 1) {
+      if (sha256Hex(source.slice(start, start + count).join("\n")) === digest) return true;
     }
-    return [{
-      fingerprint: comment.fingerprint,
-      path: comment.path,
-      line: comment.line,
-      side: comment.side,
-      lineBasis: comment.lineIsCurrent === true ? "current" as const : "previous" as const
-    }];
-  });
-  const fromBody = parseVerdictMarker(review.body ?? "")?.open ?? [];
-  const seen = new Set<string>();
-  return [...fromComments, ...fromBody].filter((issue) => {
-    if (seen.has(issue.fingerprint)) {
-      return false;
-    }
-    seen.add(issue.fingerprint);
-    return true;
-  });
-}
-
-/**
- * Keeps prior issues that were not re-raised and whose anchors did not settle, moved onto the new head.
- * `origin` is the commit `files` was compared from; a line that cannot be moved keeps it so the next run settles it there.
- */
-export function carryForwardIssues(
-  prior: OpenReviewIssue[],
-  currentFingerprints: ReadonlySet<string>,
-  files: ComparedFileLines[] | undefined,
-  origin?: string
-): OpenReviewIssue[] {
-  return prior.flatMap((issue) => {
-    if (currentFingerprints.has(issue.fingerprint) || anchorSettled(issue, files)) {
-      return [];
-    }
-    return [rebaseOntoHead(issue, files, origin)];
-  });
-}
-
-export function formatVerdictMarker(mode: GitHubReviewMode, commit: string, open: OpenReviewIssue[]): string {
-  // An optional fifth field names the commit an un-rebased line is numbered on; older readers ignore it.
-  const encoded = open.map((issue) =>
-    `${issue.fingerprint}:${encodeURIComponent(issue.path)}:${issue.line}:${issue.side}${issue.commit !== undefined ? `:${issue.commit}` : ""}`
-  ).join(",");
-  return `<!-- codegenie:verdict=${mode};commit=${commit};open=${encoded} -->`;
-}
-
-export function parseVerdictMarker(body: string): { mode: GitHubReviewMode; commit: string; open: OpenReviewIssue[] } | undefined {
-  const match = VERDICT_MARKER.exec(body);
-  if (match === null) {
-    return undefined;
+    return false;
   }
-  const mode = match[1];
-  const commit = match[2];
-  if (mode !== "comment" && mode !== "approve" || commit === undefined) {
-    return undefined;
-  }
-  return { mode, commit, open: parseOpenList(match[3] ?? "") };
-}
-
-/** Line 0 marks a file-level issue: a summary-only finding with no diff anchor. */
-const FILE_LEVEL_LINE = 0;
-
-export function issuesFromFindings(findings: FinalFinding[]): OpenReviewIssue[] {
-  return findings.flatMap((finding) => {
-    if (finding.anchor === undefined) {
-      return [{ fingerprint: finding.fingerprint, path: finding.path, line: FILE_LEVEL_LINE, side: "RIGHT" as const, lineBasis: "current" as const }];
+  return {
+    async finding(finding: FinalFinding): Promise<OpenReviewIssue> {
+      const anchor = finding.anchor;
+      const path = anchor?.path ?? finding.path;
+      const side = anchor?.side ?? "FILE";
+      let anchorHash = "unknown";
+      try {
+        if (anchor?.side === "RIGHT") {
+          const source = await lines(path);
+          const start = anchor.startLine ?? anchor.line;
+          if (start >= 1 && start <= anchor.line && anchor.line <= source.length) {
+            const window = source.slice(Math.max(0, start - 2), anchor.line + 1);
+            anchorHash = `${window.length}.${sha256Hex(window.join("\n"))}`;
+          }
+        } else {
+          anchorHash = (await blob(path))?.oid ?? "absent";
+        }
+      } catch {
+        // Missing evidence cannot prove a future issue was settled.
+      }
+      return { fingerprint: finding.fingerprint, path, side, anchorHash };
+    },
+    async carry(issue: OpenReviewIssue, commit: string): Promise<OpenReviewIssue | undefined> {
+      if (commit === head || issue.anchorHash === "unknown") return issue;
+      if (await matches(issue, issue.path)) return issue;
+      if (await blob(issue.path) === undefined) {
+        // Search only paths in the review diff, in deterministic order. A
+        // content match follows a rename even when the prior commit is gone.
+        let failure: unknown;
+        for (const path of changedPaths) {
+          try { if (await matches(issue, path)) return { ...issue, path }; }
+          catch (error) { failure = error; }
+        }
+        if (failure !== undefined) throw failure;
+      }
+      return undefined;
     }
-    return [{
-      fingerprint: finding.fingerprint,
-      path: finding.anchor.path,
-      line: finding.anchor.line,
-      side: finding.anchor.side,
-      lineBasis: "current"
-    }];
-  });
-}
-
-export function changedLinesFromPatch(patch: string): { addedLines: number[]; deletedLines: number[] } {
-  const addedLines: number[] = [];
-  const deletedLines: number[] = [];
-  let oldLine = 0;
-  let newLine = 0;
-  for (const line of patch.split("\n")) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      continue;
-    }
-    if (line.startsWith("+")) {
-      addedLines.push(newLine);
-      newLine += 1;
-    } else if (line.startsWith("-")) {
-      deletedLines.push(oldLine);
-      oldLine += 1;
-    } else if (line.startsWith("\\")) {
-      continue;
-    } else if (oldLine > 0 || newLine > 0) {
-      oldLine += 1;
-      newLine += 1;
-    }
-  }
-  return { addedLines, deletedLines };
+  };
 }
 
 export function renderCarriedIssues(issues: OpenReviewIssue[]): string {
-  if (issues.length === 0) {
-    return "";
-  }
-  const lines = issues.map((issue) =>
-    `- \`${issue.line === FILE_LEVEL_LINE ? issue.path : `${issue.path}:${issue.line}`}\` was not changed since the last request`
-  );
-  return ["## Still open from the previous review", "", ...lines].join("\n");
-}
-
-/**
- * Moves a previous-commit RIGHT line onto the new head so the marker's line matches its `commit=`. LEFT lines are
- * numbered on the PR base and current lines already sit on the head. Without a usable patch the line is kept as is.
- */
-function rebaseOntoHead(issue: OpenReviewIssue, files: ComparedFileLines[] | undefined, origin: string | undefined): OpenReviewIssue {
-  if (issue.side !== "RIGHT" || issue.line === FILE_LEVEL_LINE || issue.lineBasis === "current") {
-    return issue;
-  }
-  const file = files?.find((candidate) => candidate.path === issue.path || candidate.previousPath === issue.path);
-  if (files === undefined || file?.patchMissing === true) {
-    // The line cannot be moved, so keep it tied to the commit it is numbered on rather than the new head.
-    return origin === undefined ? issue : { ...issue, commit: origin };
-  }
-  // From here the line is on the new head: unchanged when its file is absent from the compare, else shifted.
-  const { commit: _numberedOn, ...onHead } = issue;
-  if (file === undefined) {
-    return onHead;
-  }
-  const added = new Set(file.addedLines);
-  const deleted = new Set(file.deletedLines);
-  let oldLine = 1;
-  let newLine = 1;
-  while (oldLine < issue.line) {
-    if (added.has(newLine)) {
-      newLine += 1;
-    } else if (deleted.has(oldLine)) {
-      oldLine += 1;
-    } else {
-      oldLine += 1;
-      newLine += 1;
-    }
-  }
-  while (added.has(newLine)) {
-    newLine += 1;
-  }
-  return { ...onHead, line: newLine };
-}
-
-function anchorSettled(issue: OpenReviewIssue, files: ComparedFileLines[] | undefined): boolean {
-  if (files === undefined) {
-    return false;
-  }
-  // A carried issue keeps its pre-rename path, so a rename in this window is found by its previous path.
-  const file = files.find((candidate) => candidate.path === issue.path || candidate.previousPath === issue.path);
-  if (file === undefined) {
-    return false;
-  }
-  if (file.status === "added" || file.status === "removed" || file.status === "renamed") {
-    return true;
-  }
-  if (file.patchMissing) {
-    return false;
-  }
-  // A LEFT line is numbered on the PR base, which the previous-to-head compare never expresses, and a file-level
-  // issue has no line. Treat any change to the file since the last review as settling it; a still-present issue is
-  // re-raised by fingerprint.
-  if (issue.side === "LEFT" || issue.line === FILE_LEVEL_LINE) {
-    return file.addedLines.length > 0 || file.deletedLines.length > 0;
-  }
-  // A marker line is numbered on the previous commit. Compare deleted lines, not new-head added lines.
-  if (issue.lineBasis !== "current") {
-    return file.deletedLines.includes(issue.line);
-  }
-  return file.addedLines.includes(issue.line);
-}
-
-function parseOpenList(raw: string): OpenReviewIssue[] {
-  if (raw.trim() === "") {
-    return [];
-  }
-  return raw.split(",").flatMap((entry) => {
-    const [fingerprint, encodedPath, line, side, numberedOn] = entry.split(":");
-    if (fingerprint === undefined || encodedPath === undefined || line === undefined || (side !== "RIGHT" && side !== "LEFT")) {
-      return [];
-    }
-    if (!/^[0-9a-f]{64}$/u.test(fingerprint) || !/^\d+$/u.test(line)) {
-      return [];
-    }
-    let path: string;
-    try {
-      path = decodeURIComponent(encodedPath);
-    } catch {
-      // The marker sits in an editable review body; a bad escape drops this entry like any other malformed field.
-      return [];
-    }
-    const commit = numberedOn !== undefined && /^[0-9a-f]{7,40}$/u.test(numberedOn) ? { commit: numberedOn } : {};
-    return [{ fingerprint, path, line: Number(line), side, lineBasis: "previous" as const, ...commit }];
-  });
+  if (issues.length === 0) return "";
+  return ["## Still open from the previous review", "", ...issues.map((issue) => `- ${inlineCode(issue.path)}`)].join("\n");
 }

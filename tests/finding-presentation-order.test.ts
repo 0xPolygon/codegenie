@@ -711,13 +711,12 @@ function reviewResult(findings: FinalFinding[], summaryOnlyFindings: FinalFindin
   };
 }
 
-function fakeGithub(opts: { createReview?: GitHubClient["createReview"] } = {}): GitHubClient {
+function fakeGithub(opts: { createReview?: (...args: Parameters<GitHubClient["createReview"]>) => Promise<void> } = {}): GitHubClient {
   return {
     viewPr: async () => pr(),
     listOwnComments: async () => [],
-    createReview: opts.createReview ?? (async () => undefined),
+    createReview: async (...args) => { await opts.createReview?.(...args); return "1"; },
     listOwnReviews: async () => [],
-    dismissReview: async () => undefined,
-    compareFiles: async () => []
+    getReviewIdentity: async () => "bot"
   };
 }

@@ -11,6 +11,21 @@ outputs:
   pr-number:
     description: "Pull request number resolved by an authorized preflight."
     value: ${{ steps.run.outputs.pr-number }}
+  review-event:
+    description: "Actual GitHub review event, including a recognized refusal's COMMENT fallback."
+    value: ${{ steps.run.outputs.review-event }}
+  review-reason:
+    description: "Reason a review did not approve, when available."
+    value: ${{ steps.run.outputs.review-reason }}
+  reviewed-sha:
+    description: "Commit SHA inspected by the review."
+    value: ${{ steps.run.outputs.reviewed-sha }}
+  review-id:
+    description: "GitHub's review ID, reused if the verdict was already posted."
+    value: ${{ steps.run.outputs.review-id }}
+  requested-review-event:
+    description: "Review event requested before any GitHub refusal."
+    value: ${{ steps.run.outputs.requested-review-event }}
 
 inputs:
   trigger-phrase:
@@ -26,10 +41,10 @@ inputs:
     description: "Comma-separated logins allowed to trigger regardless of association. Widening this is a deliberate security decision."
     default: ""
   post-inline-comments:
-    description: "Also post inline finding comments as a PR review (true/false). The status-comment report posts either way. review-mode approve still posts a verdict when this is false, but it does not post inline comments."
+    description: "Post inline findings. When false, existing or configured verdict mode still posts a verdict. The status report posts in either mode."
     default: "true"
   review-mode:
-    description: "GitHub review ceiling: comment or approve. approve also requests changes when issues remain, because only that reviewer can clear its own request. Empty defaults to comment. A repository codegenie.toml cannot enable approve, so set this input to post verdicts. approve needs the repository setting that allows GitHub Actions to approve pull requests; without it the review posts as a comment."
+    description: "Review mode, comment or approve. An empty input uses repository codegenie.toml, then comment. Approve requires a bot identity. Once an identity has posted a verdict on a PR, verdict mode stays active for that identity."
     default: ""
   lenses:
     description: "Comma-separated review lenses to enable."
@@ -53,7 +68,7 @@ inputs:
     description: "Scale per-packet review budgets by this factor."
     default: ""
   github-token:
-    description: "Token used for PR metadata, the status comment, and inline posting."
+    description: "Token for PR metadata, the status comment and reviews. Use a dedicated GitHub App installation token for approval."
     default: "${{ github.token }}"
   bot-login:
     description: "Exact comment-author login when using a custom GitHub App token (e.g. my-app[bot]). Defaults to /user lookup for PATs, else github-actions[bot]."
