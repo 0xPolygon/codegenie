@@ -901,6 +901,10 @@ dispatch.</li>
 <li>On exhaustion: stop scheduling new packet reviews, then verify
 already-produced candidates using the reserved budget slice, and always
 run composition and emit a partial-review disclosure.</li>
+<li>Stage 7 work stopped by budget counts as skipped work, distinct from
+configuration exclusions and packet failures. Stage 9 budget stops leave
+the affected verifications incomplete and retain findings from completed
+verification.</li>
 <li>codegenie should reserve approximately 15% of the configured token
 and model-call budgets, and a fixed tail of the runtime budget, for
 Stages 9-10 so completed review work is never lost to exhaustion.</li>

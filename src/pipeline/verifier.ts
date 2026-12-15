@@ -386,7 +386,9 @@ export async function verifyFindings(
     }
     const candidateId = outcome.task.candidateId ?? "unknown";
     const verdict = incompleteVerificationVerdict(candidateId, verifierOutcomeReason(outcome));
-    verdict.diagnostic = reviewDiagnostic(9, outcome.error, candidateId, outcome.outcome);
+    const budgetLimited = isBudgetExhaustedWorkerError(outcome.error);
+    verdict.diagnostic = reviewDiagnostic(9, outcome.error, candidateId, budgetLimited ? "not_dispatched" : outcome.outcome);
+    if (budgetLimited) verdict.diagnostic.code = "budget_exhausted";
     verdicts.push(verdict);
     const meta = {
       ...candidateRecordMeta(candidateId, verificationLaneByCandidateId, gateReasonByCandidateId, gateFactsByCandidateId),

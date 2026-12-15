@@ -26,6 +26,7 @@ import type {
   Severity
 } from "../types.js";
 import { isLocalToolBudgetRejectionReason } from "../util/context-pressure.js";
+import { BUDGET_SKIPPED_REASON } from "../util/coverage-reasons.js";
 import { aggregateAttentionEfficiency } from "../pipeline/attention.js";
 import { safeDiagnosticLine } from "../util/review-health.js";
 import { isReviewStage } from "../review-stages.js";
@@ -1417,10 +1418,16 @@ function missedSubReason(expectation: EvalFindingExpectation, artifacts: EvalArt
     return "path-not-in-diff";
   }
   const failed = records.find((record) =>
-    record.status === "review_failed" && coverageRecordCoversExpectation(record, expectation, artifacts)
+    record.status === "review_failed" && record.reason !== BUDGET_SKIPPED_REASON &&
+    coverageRecordCoversExpectation(record, expectation, artifacts)
   );
   if (failed !== undefined) {
     return "packet-review-failed";
+  }
+  if (records.some((record) =>
+    record.reason === BUDGET_SKIPPED_REASON && coverageRecordCoversExpectation(record, expectation, artifacts)
+  )) {
+    return "hunk-skipped-by-budget";
   }
   const plannerSkipped = records.find((record) =>
     record.status === "skipped" &&

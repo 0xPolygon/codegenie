@@ -50,9 +50,10 @@ function assertReservationSkip(review: ReviewResult, runDir: string): void {
   const skippedIds = new Set(skippedEvents.map(event => event.packetId));
   const hunkIds = packets.filter(packet => skippedIds.has(packet.id)).flatMap(packet => packet.hunks.map(hunk => hunk.hunkId));
   expect(hunkIds.length).toBeGreaterThan(0);
+  expect(review.coverage).toMatchObject({ skippedHunks: hunkIds.length, excludedHunks: 0, failedHunks: 0 });
   const { records } = JSON.parse(readFileSync(path.join(runDir, canonicalArtifactPath("coverage.json")), "utf8"));
   for (const hunkId of hunkIds) {
-    expect(records).toContainEqual(expect.objectContaining({ hunkId, status: "review_failed", reason: "budget_stopped before dispatch" }));
+    expect(records).toContainEqual(expect.objectContaining({ hunkId, status: "skipped", reason: "budget_stopped before dispatch" }));
   }
 }
 

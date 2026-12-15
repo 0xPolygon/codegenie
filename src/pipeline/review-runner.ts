@@ -66,7 +66,7 @@ import { verifyFindings } from "./verifier.js";
 import { dedupeRankAndComposeReview, refreshReviewHealth, reviewRetainedOnCompositionFailure } from "./composer.js";
 import { renderMarkdownReview } from "../output/markdown-renderer.js";
 import { renderReviewForStdout, renderPostingSummaryForStdout } from "../output/stdout-renderer.js";
-import { isDisclosableCoverageReason, PLANNER_DEGRADED_REASON, uniqueDisclosableCoverageReasons } from "../util/coverage-reasons.js";
+import { BUDGET_SKIPPED_REASON, isDisclosableCoverageReason, PLANNER_DEGRADED_REASON, uniqueDisclosableCoverageReasons } from "../util/coverage-reasons.js";
 import { sha256Hex } from "../util/hashing.js";
 import { scaleOptionalBudgetValue } from "../util/budget.js";
 import { scheduleLongTimeout } from "../util/long-timeout.js";
@@ -1174,10 +1174,11 @@ export function aggregateRunCoverage(
   const packetById = new Map(packets.map((packet) => [packet.id, packet]));
   const totalHunks = opts.allFiles?.reduce((sum, file) => sum + file.hunks.length, 0) ?? plan.coverage.length;
   const coverageByLevel: Record<CoverageLevel, number> = { deep: 0, normal: 0, light: 0, skip: 0 };
-  const skippedHunks = filterSkippedHunkCount(opts.allFiles ?? [], decisions);
-  coverageByLevel.skip = skippedHunks;
+  const excludedHunks = filterSkippedHunkCount(opts.allFiles ?? [], decisions);
+  coverageByLevel.skip = excludedHunks;
 
   let reviewedHunks = 0;
+  let skippedHunks = excludedHunks;
   let failedHunks = 0;
   const reasons: string[] = [];
   const unreviewedHunksByPath = unreviewedCoverageGaps(decisions, packetResults, packets, opts.allFiles ?? []);
@@ -1192,7 +1193,9 @@ export function aggregateRunCoverage(
     }
     if (result.status === "completed") {
       reviewedHunks += packetHunks;
-    } else if (result.status === "failed" || result.status === "skipped" || result.status === "incomplete") {
+    } else if (result.status === "skipped") {
+      skippedHunks += packetHunks;
+    } else if (result.status === "failed" || result.status === "incomplete") {
       failedHunks += packetHunks;
     }
   }
@@ -1235,7 +1238,7 @@ export function aggregateRunCoverage(
       ...(verified.verdicts ?? []).flatMap(verdict => verdict.diagnostic ? [verdict.diagnostic] : [])],
     reviewedHunks,
     skippedHunks,
-    excludedHunks: skippedHunks,
+    excludedHunks,
     failedHunks,
     coverageByLevel,
     degradedPlanning: opts.degradedPlanning === true,
@@ -1244,7 +1247,7 @@ export function aggregateRunCoverage(
     ...(unreviewedHunksByPath.length > 0 ? { unreviewedHunksByPath } : {}),
     verificationIncompleteCount: verified.incompleteCount,
     verificationSkipped: verified.verificationSkipped === true,
-    partial: failedHunks > 0 || verified.incompleteCount > 0 || opts.budgetStopped === true,
+    partial: skippedHunks > excludedHunks || failedHunks > 0 || verified.incompleteCount > 0 || opts.budgetStopped === true,
     reasons: uniqueDisclosableCoverageReasons(reasons)
   };
 }
@@ -1438,7 +1441,7 @@ function buildCoverageRecords(
           path: file.path,
           coverage: packet.coverage,
           source: coverageSource,
-          status: "review_failed",
+          status: result?.status === "skipped" ? "skipped" : "review_failed",
           reason: packetResultFailureReason(result)
         });
       }
@@ -1474,7 +1477,7 @@ function packetResultFailureReason(result: PacketReviewResult | undefined): stri
     return "not reviewed";
   }
   if (result.status === "skipped") {
-    return "budget_stopped before dispatch";
+    return BUDGET_SKIPPED_REASON;
   }
   return result.status;
 }

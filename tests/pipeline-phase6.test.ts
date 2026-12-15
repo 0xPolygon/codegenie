@@ -269,9 +269,9 @@ describe("phase 6 live review path", () => {
     expect(result.coverage).toMatchObject({
       totalHunks: 5,
       reviewedHunks: limited ? 1 : 3,
-      skippedHunks: 2,
+      skippedHunks: limited ? 4 : 2,
       excludedHunks: 2,
-      failedHunks: limited ? 2 : 0,
+      failedHunks: 0,
       coverageByLevel: { deep: 1, normal: 2, light: 0, skip: 2 },
       partial: limited,
       budgetStopped: limited
@@ -280,8 +280,14 @@ describe("phase 6 live review path", () => {
     expect(coverage.records).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "excluded.ts", source: "config", status: "skipped", reason: "configured skip rule" }),
       expect.objectContaining({ path: "schema.generated.ts", source: "config", status: "skipped", reason: "generated file" }),
-      ...["a.ts", "m.ts"].map(file => expect.objectContaining({ path: file, status: limited ? "review_failed" : "reviewed" }))
+      ...["a.ts", "m.ts"].map(file => expect.objectContaining({ path: file, status: limited ? "skipped" : "reviewed",
+        ...(limited ? { reason: "budget_stopped before dispatch" } : {}) }))
     ]));
+    if (limited) {
+      const score = scoreEvalRun({ name: "coverage-skips", should_find: [{ id: "skipped-hunk", path: "a.ts" }] },
+        await loadEvalArtifacts(runArtifactDir), "live");
+      expect(score.expectationResults[0]?.loss?.subReason).toBe("hunk-skipped-by-budget");
+    }
     const plan = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("review-plan.json")), "utf8")) as ReviewPlan;
     expect(plan.partialReview).toBeUndefined();
     expect(plan.coverage).toEqual(expect.arrayContaining([
@@ -470,6 +476,52 @@ describe("phase 6 live review path", () => {
     expect(score.metrics.costUSD).toBeGreaterThan(0);
   });
 
+  it("retains verified findings when the budget stops verification", async () => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) {\n  return total / Math.max(1, count);\n}\n");
+    const base = commitAll(repo, "base");
+    writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) {\n  return total / count;\n}\n");
+    const head = commitAll(repo, "remove zero guard");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-verification-budget-")), "run");
+    const config = liveConfig(runArtifactDir);
+    const adapter = liveReviewAdapter({ exerciseRecovery: false });
+    const complete = adapter.complete;
+    const maxBudgetTokens = 100_000;
+    adapter.complete = async (model, context, options) => {
+      const prompt = firstPrompt(context);
+      if (options.submitToolName === "submit_review") {
+        const packet = extractPromptJson<ReviewPacket>(prompt, "review-packet")!;
+        const review = packetReviewFromPacket(packet);
+        const [finding] = review.findings as Record<string, unknown>[];
+        return assistant([toolCall("submit-review", "submit_review", { ...review, followUpHints: [], findings: [finding, {
+          ...finding, severity: "medium", title: "Division result bypasses the range check",
+          failureMode: "The denominator change could cause a range check to reject a formerly accepted result."
+        }] })]);
+      }
+      const response = await complete(model, context, options);
+      if (options.submitToolName !== "submit_verdict") return response;
+      expect(prompt).toContain("Division by zero guard was removed");
+      // The first completed verdict uses the rest of the run budget after the planner and packet calls.
+      const input = maxBudgetTokens - 2 * 140 - 40;
+      return { ...response, usage: { input, output: 40, totalTokens: input + 40 } };
+    };
+
+    const result = await runReview({ mode: "commit_range", startCommit: base, endCommit: head }, {
+      ...config, review: { ...config.review, maxBudgetTokens, concurrency: 1 }
+    }, { repoRoot: repo, runArtifactDir, piAdapter: adapter });
+
+    expect(adapter.callsByPrompt).toMatchObject({ verifier: 1, composer: 0 });
+    expect(result.coverage).toMatchObject({ partial: true, reviewedHunks: 1, verificationIncompleteCount: 1,
+      budgetStop: { reason: "max_budget_tokens", stage: 9 } });
+    expect(result.health).toMatchObject({ status: "incomplete", verificationCandidateCount: 2 });
+    expect(result.health?.diagnostics).toContainEqual(expect.objectContaining({ stage: 9, kind: "incomplete", code: "budget_exhausted" }));
+    expect(result.composition?.mode).toBe("deterministic_fallback");
+    expect([...result.findings, ...result.summaryOnlyFindings].map((finding) => finding.title)).toEqual(["Division by zero guard was removed"]);
+    expect(readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8")).toContain("Division by zero guard was removed");
+    const run = JSON.parse(readFileSync(path.join(runArtifactDir, "run.json"), "utf8"));
+    expect(run.outcome).toMatchObject({ status: "completed_partial", exitCode: 0 });
+  });
+
   it("marks budget-limited packet dispatch as a partial run with explicit artifacts", async () => {
     const repo = initRepo();
     for (const name of ["one", "two", "three", "four"]) {
@@ -503,13 +555,16 @@ describe("phase 6 live review path", () => {
       partial: true,
       budgetStopped: true,
       reviewedHunks: 1,
-      failedHunks: 3,
+      skippedHunks: 3,
+      excludedHunks: 0,
+      failedHunks: 0,
       budgetStop: expect.objectContaining({ reason: "max_model_calls", stage: 7 })
     });
     expect(result.coverage.unreviewedHunksByPath).toHaveLength(3);
 
     const finalReview = readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8");
     expect(finalReview).toContain("**Partial review:** 3 hunks were not reviewed because budget was exhausted before dispatch.");
+    expect(finalReview).toContain("**Incomplete work:** skipped due to budget 3.");
     expect(finalReview).toContain("Unreviewed hunks by file:");
     expect(finalReview).toContain("budget stopped before dispatch");
 
@@ -519,7 +574,7 @@ describe("phase 6 live review path", () => {
     };
     expect(coverageJson.status.budgetStop).toMatchObject({ reason: "max_model_calls" });
     expect(coverageJson.status.unreviewedHunksByPath).toHaveLength(3);
-    expect(coverageJson.records.filter((record) => record.reason === "budget_stopped before dispatch")).toHaveLength(3);
+    expect(coverageJson.records.filter((record) => record.status === "skipped" && record.reason === "budget_stopped before dispatch")).toHaveLength(3);
 
     const runJson = JSON.parse(readFileSync(path.join(runArtifactDir, "run.json"), "utf8")) as {
       outcome: { status: string; exitCode: number; budgetStop?: { reason?: string } };
