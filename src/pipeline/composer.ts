@@ -173,6 +173,10 @@ export async function dedupeRankAndComposeReview(
   });
 
   const known = new Map(pretrim.kept.map((finding) => [finding.id, finding]));
+  const findingGroupIndexById = new Map<string, number>();
+  groups.forEach((group, index) => {
+    for (const finding of group.findings) findingGroupIndexById.set(finding.id, index);
+  });
   const anchorDowngradeReasons = new Map<string, string>();
   const publicationAnchorDecisions = new Map<string, PublicationAnchorDecision>();
   const confidenceSelections = new Map<string, ConfidenceSelection & { representativeConfidence: Confidence }>();
@@ -186,6 +190,7 @@ export async function dedupeRankAndComposeReview(
     pretrim.suppressed.map((finding) => [finding.id, { findingId: finding.id, decision: "suppressed", reason: "composer-pre-trim" }])
   );
   const used = new Set<string>();
+  const rejectedStandaloneFindings: CandidateFinding[] = [];
 
   for (const composed of composition.composedFindings) {
     const unknownIds = composed.findingIds.filter((id) => !known.has(id));
@@ -206,12 +211,63 @@ export async function dedupeRankAndComposeReview(
       telemetry.event({ stage: 10, level: "warn", message: "composer_overlapping_finding_group", data: { findingIds: composed.findingIds, expandedFindingIds: ids, overlappingIds } });
       continue;
     }
-    const mergedFindings = ids.map((id) => known.get(id)).filter((finding): finding is CandidateFinding => finding !== undefined);
+    let mergedFindings = ids.map((id) => known.get(id)).filter((finding): finding is CandidateFinding => finding !== undefined);
     const representative = canonicalMergedRepresentative(mergedFindings, opts.diff);
+    let mergeRejectedFromGroup = false;
+    if (!fallbackUsed && mergedFindings.length > 1) {
+      const representativeStage9Key = stage8ClusterKey(representative);
+      const accepted: CandidateFinding[] = [representative];
+      const foreignCandidates: CandidateFinding[] = [];
+      for (const candidate of mergedFindings) {
+        if (candidate.id === representative.id) continue;
+        if (stage8ClusterKey(candidate) === representativeStage9Key) {
+          accepted.push(candidate);
+          continue;
+        }
+        foreignCandidates.push(candidate);
+      }
+      const foreignClusters = partitionNonTransitiveClusters(
+        foreignCandidates,
+        findingGroupIndexById,
+        findingGroupIndexById.get(representative.id)
+      );
+      for (const members of foreignClusters) {
+        const evaluations = members.map((member) => ({
+          member,
+          reason: mergeRejectionReason(member, representative, opts.diff, findingGroupIndexById)
+        }));
+        const firstRejection = evaluations.find((entry) => entry.reason !== undefined)?.reason;
+        if (firstRejection === undefined) {
+          accepted.push(...members);
+        } else {
+          mergeRejectedFromGroup = true;
+          for (const { member, reason } of evaluations) {
+            rejectedStandaloneFindings.push(member);
+            telemetry.event({
+              stage: 10,
+              level: "info",
+              message: "composer_merge_rejected",
+              file: member.anchor?.path ?? member.path,
+              data: {
+                sourceFindingId: member.id,
+                destinationFindingId: representative.id,
+                reason: reason ?? "cluster_member_rejected"
+              }
+            });
+          }
+        }
+      }
+      if (mergeRejectedFromGroup) {
+        mergedFindings = accepted;
+      }
+    }
+    const acceptedIds = mergedFindings.map((finding) => finding.id);
     const fingerprint = fingerprintFinding(representative, packetsById);
     let body = composed.finalBody ?? "";
     let attributed = false;
-    if (composed.sections !== undefined || composed.evidenceRefs !== undefined) {
+    if (mergeRejectedFromGroup) {
+      body = templateBody(representative, mergedFindings, link);
+    } else if (composed.sections !== undefined || composed.evidenceRefs !== undefined) {
       try {
         const normalizeProse = (text: string) => normalizeFinalBodyForRendering(text, representative);
         const sections = (composed.sections ?? []).map(section => ({ ...section, text: normalizeProse(section.text) }));
@@ -219,28 +275,48 @@ export async function dedupeRankAndComposeReview(
           normalizeRecordedVerification: normalizeProse
         });
         body = presentation.body;
-        recordPresentation(ids, "composed", presentation.metrics);
+        recordPresentation(acceptedIds, "composed", presentation.metrics);
         attributed = true;
-        telemetry.event({ stage: 10, level: "info", message: "composition_sources_accounted", data: { findingIds: ids, sections: composed.sections, evidenceRefs: composed.evidenceRefs, semanticPreservation: "not_machine_proven" } });
+        telemetry.event({ stage: 10, level: "info", message: "composition_sources_accounted", data: { findingIds: acceptedIds, sections: composed.sections, evidenceRefs: composed.evidenceRefs, semanticPreservation: "not_machine_proven" } });
       } catch (error) {
         compositionDegraded = true;
         body = templateBody(representative, mergedFindings, link);
-        telemetry.event({ stage: 10, level: "warn", message: "composition_source_validation_failed", data: { findingIds: ids, error: String(error) } });
+        telemetry.event({ stage: 10, level: "warn", message: "composition_source_validation_failed", data: { findingIds: acceptedIds, error: String(error) } });
       }
     } else {
       // Legacy outputs remain readable, but lack component-level attribution.
       compositionDegraded = true;
-      telemetry.event({ stage: 10, level: "warn", message: "composition_legacy_content_fallback", data: { findingIds: ids } });
+      telemetry.event({ stage: 10, level: "warn", message: "composition_legacy_content_fallback", data: { findingIds: acceptedIds } });
     }
-    const fallbackGrouping = ids.some(id => mergedFallbackCauseIds.has(id)) ? "same_cause"
-      : ids.some(id => colocatedFallbackIds.has(id)) ? "colocated" : undefined;
-    const final = toFinalFinding(representative, fingerprint, body, composed.publication, mergedFindings, opts.diff, publicationAnchorDecisions, confidenceSelections, link, attributed, metrics => recordPresentation(ids, "fallback", metrics), pretrim.kept, fallbackGrouping);
+    const fallbackGrouping = acceptedIds.some(id => mergedFallbackCauseIds.has(id)) ? "same_cause"
+      : acceptedIds.some(id => colocatedFallbackIds.has(id)) ? "colocated" : undefined;
+    const final = toFinalFinding(representative, fingerprint, body, composed.publication, mergedFindings, opts.diff, publicationAnchorDecisions, confidenceSelections, link, attributed, metrics => recordPresentation(acceptedIds, "fallback", metrics), pretrim.kept, fallbackGrouping);
     if (fallbackGrouping) final.severity = strongest(mergedFindings).severity;
     recordAnchorDowngrade(final, composed.publication, anchorDowngradeReasons);
     finalFindings.push(final);
     used.add(representative.id);
     baseSelection.set(representative.id, { findingId: representative.id, decision: "published", reason: "composer-selected" });
-    for (const id of ids.filter((id) => id !== representative.id)) {
+    for (const id of acceptedIds.filter((id) => id !== representative.id)) {
+      used.add(id);
+      baseSelection.set(id, { findingId: id, decision: "merged", reason: "composer-merged", mergedIntoFingerprint: fingerprint });
+    }
+  }
+
+  const rejectedGroups = partitionNonTransitiveClusters(
+    rejectedStandaloneFindings.filter((finding) => !used.has(finding.id)),
+    findingGroupIndexById
+  );
+  for (const group of rejectedGroups) {
+    const rep = canonicalMergedRepresentative(group, opts.diff);
+    const groupIds = group.map((finding) => finding.id);
+    const fingerprint = fingerprintFinding(rep, packetsById);
+    const requestedPublication = rep.anchor ? "inline" : "summary-only";
+    const final = toFinalFinding(rep, fingerprint, templateBody(rep, group, link), requestedPublication, group, opts.diff, publicationAnchorDecisions, confidenceSelections, link, false, metrics => recordPresentation(groupIds, "fallback", metrics), pretrim.kept);
+    recordAnchorDowngrade(final, requestedPublication, anchorDowngradeReasons);
+    finalFindings.push(final);
+    used.add(rep.id);
+    baseSelection.set(rep.id, { findingId: rep.id, decision: "published", reason: "composer-merge-rejected" });
+    for (const id of groupIds.filter((id) => id !== rep.id)) {
       used.add(id);
       baseSelection.set(id, { findingId: id, decision: "merged", reason: "composer-merged", mergedIntoFingerprint: fingerprint });
     }
@@ -877,6 +953,96 @@ function groupFindings(findings: CandidateFinding[], packetsById: Map<string, Re
   return mergeRootCauseGroups(mergeProximityGroups(exactGroups, packetsById), packetsById);
 }
 
+type MergeRejectionReason =
+  | "missing_inline_location"
+  | "cross_file"
+  | "different_side"
+  | "non_overlapping_lines"
+  | "cluster_member_rejected";
+
+function stage8ClusterKey(finding: CandidateFinding): string {
+  return finding.duplicateOf ?? finding.clusterId ?? finding.id;
+}
+
+function directlySharesDedupGroup(
+  source: CandidateFinding,
+  destination: CandidateFinding,
+  findingGroupIndexById?: ReadonlyMap<string, number>
+): boolean {
+  if (stage8ClusterKey(source) === stage8ClusterKey(destination)) {
+    return true;
+  }
+  const sourceGroup = findingGroupIndexById?.get(source.id);
+  const destinationGroup = findingGroupIndexById?.get(destination.id);
+  return sourceGroup !== undefined && sourceGroup === destinationGroup;
+}
+
+function partitionNonTransitiveClusters(
+  candidates: CandidateFinding[],
+  findingGroupIndexById: ReadonlyMap<string, number>,
+  representativeGroupIndex?: number
+): CandidateFinding[][] {
+  const stage9Counts = new Map<string, number>();
+  for (const candidate of candidates) {
+    const key = stage8ClusterKey(candidate);
+    stage9Counts.set(key, (stage9Counts.get(key) ?? 0) + 1);
+  }
+  const buckets = new Map<string, CandidateFinding[]>();
+  for (const candidate of candidates) {
+    const stage9Key = stage8ClusterKey(candidate);
+    const groupIndex = findingGroupIndexById.get(candidate.id);
+    const bucketKey = (stage9Counts.get(stage9Key) ?? 0) > 1
+      ? `s9:${stage9Key}`
+      : (groupIndex !== undefined && groupIndex !== representativeGroupIndex)
+        ? `gf:${groupIndex}`
+        : `id:${candidate.id}`;
+    const members = buckets.get(bucketKey) ?? [];
+    members.push(candidate);
+    buckets.set(bucketKey, members);
+  }
+  return [...buckets.values()];
+}
+
+function resolvedInlineAnchor(finding: CandidateFinding, diff: UnifiedDiff | undefined): DiffAnchor | undefined {
+  if (finding.anchor === undefined || finding.anchorSource === "backfill_packet_representative") {
+    return undefined;
+  }
+  return validateAnchorForDiff(finding.anchor, diff);
+}
+
+function anchorLineRange(anchor: DiffAnchor): [number, number] {
+  const start = anchor.startLine ?? anchor.line;
+  return start <= anchor.line ? [start, anchor.line] : [anchor.line, start];
+}
+
+function mergeRejectionReason(
+  source: CandidateFinding,
+  destination: CandidateFinding,
+  diff: UnifiedDiff | undefined,
+  findingGroupIndexById?: ReadonlyMap<string, number>
+): MergeRejectionReason | undefined {
+  if (directlySharesDedupGroup(source, destination, findingGroupIndexById)) {
+    return undefined;
+  }
+  const sourceAnchor = resolvedInlineAnchor(source, diff);
+  const destinationAnchor = resolvedInlineAnchor(destination, diff);
+  if (!sourceAnchor || !destinationAnchor) {
+    return "missing_inline_location";
+  }
+  if (sourceAnchor.path !== destinationAnchor.path) {
+    return "cross_file";
+  }
+  if (sourceAnchor.side !== destinationAnchor.side) {
+    return "different_side";
+  }
+  const [sourceStart, sourceEnd] = anchorLineRange(sourceAnchor);
+  const [destStart, destEnd] = anchorLineRange(destinationAnchor);
+  if (sourceStart <= destEnd && destStart <= sourceEnd) {
+    return undefined;
+  }
+  return "non_overlapping_lines";
+}
+
 function expandClusterFindingIds(findingIds: string[], known: Map<string, CandidateFinding>): string[] {
   const expanded = new Set<string>();
   for (const id of findingIds) {
@@ -884,7 +1050,7 @@ function expandClusterFindingIds(findingIds: string[], known: Map<string, Candid
     if (!finding) {
       continue;
     }
-    const representativeId = finding.duplicateOf ?? finding.clusterId ?? finding.id;
+    const representativeId = stage8ClusterKey(finding);
     for (const candidate of known.values()) {
       if (candidate.id === representativeId || candidate.duplicateOf === representativeId || candidate.clusterId === representativeId) {
         expanded.add(candidate.id);

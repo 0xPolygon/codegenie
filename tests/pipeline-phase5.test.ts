@@ -427,6 +427,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it.each([true, false])("publishes supplied summary conclusions with original disagreement retained, resolved=%s", async resolved => {
     const fixture = contractComposition();
+    for (const finding of fixture.findings) finding.clusterId = fixture.findings[0]!.id;
     const historical = "Whether caller requirements permit reducing the advertised minimum is unknown.";
     fixture.findings[0]!.verification = historical;
     fixture.findings[1]!.verification = resolved
@@ -928,8 +929,10 @@ describe("phase 5 pipeline regressions", () => {
 
   it.each(["timeout", "legacy", "invalid-attribution"] as const)("withholds unreconciled fallback advice in both report and structured output (%s)", async mode => {
     const fixture = authorizationComposition();
+    fixture.findings[0]!.clusterId = fixture.findings[0]!.id;
     const second = structuredClone(fixture.findings[0]!);
     second.id = "alternative";
+    second.clusterId = fixture.findings[0]!.id;
     second.suggestedFix = "Revalidate session membership when loading the document.";
     second.suggestedTest = "Check active access, then revoke the session and check that access is denied.";
     second.suggestionAssessments!.suggestedFix!.suggestionText = second.suggestedFix;
@@ -1024,11 +1027,11 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("composes across initial clusters, retains all sources and selects a valid member anchor", async () => {
-    const helper: CandidateFinding = { ...fakeFinding(), id: "helper", path: "helper.ts", title: "Transformation understates a required bound",
+    const helper: CandidateFinding = { ...fakeFinding(), id: "helper", clusterId: "caller", path: "helper.ts", title: "Transformation understates a required bound",
       confidence: "high", failureMode: "A helper drops required capacity before returning its result.",
       evidence: { changedCode: "capacity -= reserved" }, proofAssessment: { status: "established", evidence: "UNIQUE_HELPER_PROOF", assumptions: [] } };
     delete helper.anchor;
-    const caller: CandidateFinding = { ...fakeFinding(), id: "caller", title: "Caller publishes an unsatisfiable guarantee",
+    const caller: CandidateFinding = { ...fakeFinding(), id: "caller", clusterId: "caller", title: "Caller publishes an unsatisfiable guarantee",
       confidence: "high", failureMode: "The caller promises the original capacity after the helper reduces it.",
       proofAssessment: { status: "established", evidence: "UNIQUE_CALLER_PROOF", assumptions: [] } };
     let initialGroups = 0;
@@ -1204,6 +1207,7 @@ describe("phase 5 pipeline regressions", () => {
     const direct: CandidateFinding = {
       ...fakeFinding(),
       id: "direct-scale-finding",
+      clusterId: "direct-scale-finding",
       title: "scaleAmount truncation under-delivers the reported ToAmountMin",
       severity: "low",
       confidence: "medium",
@@ -1214,6 +1218,7 @@ describe("phase 5 pipeline regressions", () => {
     const promoted: CandidateFinding = {
       ...anchorless,
       id: "promoted-scale-uncertainty",
+      clusterId: "direct-scale-finding",
       changedLine: false,
       title: "For EXACT_OUTPUT cross-decimal routes, does scaleAmount truncate the deliverable amount...",
       severity: "medium",
@@ -11569,6 +11574,7 @@ describe("phase 5 pipeline regressions", () => {
     const correctness = {
       ...fakeFinding(),
       id: "finding-correctness",
+      clusterId: "finding-correctness",
       title: "Explicit preference no longer falls back",
       category: "correctness" as const,
       severity: "high" as const,
@@ -11579,6 +11585,7 @@ describe("phase 5 pipeline regressions", () => {
     const logicBug = {
       ...fakeFinding(),
       id: "finding-logic",
+      clusterId: "finding-correctness",
       title: "Preferred route skips fallback",
       category: "logic_bug" as const,
       path: "routes/v15.ts",
@@ -12773,8 +12780,10 @@ describe("phase 5 pipeline regressions", () => {
       confidence: "medium",
       path: "app.ts",
       anchor: { path: "app.ts", line: 12, side: "RIGHT", hunkId: "h1" },
+      clusterId: "finding-selected",
       producedBy: { ...fakeFinding().producedBy, packetId: "packet-app" }
     };
+    selected.clusterId = "finding-selected";
     const artifacts = new Map<string, unknown>();
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
 
@@ -12902,6 +12911,7 @@ describe("phase 5 pipeline regressions", () => {
     const selected: CandidateFinding = {
       ...selectedBase,
       id: "finding-selected",
+      clusterId: "finding-selected",
       severity: "high",
       confidence: "high",
       changedLine: false
@@ -12909,6 +12919,7 @@ describe("phase 5 pipeline regressions", () => {
     const anchored: CandidateFinding = {
       ...fakeFinding(),
       id: "finding-anchor",
+      clusterId: "finding-selected",
       anchor: { path: "app.ts", line: 12, side: "RIGHT", hunkId: "h1" }
     };
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
@@ -12998,6 +13009,7 @@ describe("phase 5 pipeline regressions", () => {
     const selected: CandidateFinding = {
       ...selectedBase,
       id: "finding-selected",
+      clusterId: "finding-selected",
       severity: "high",
       confidence: "high",
       changedLine: false
@@ -13005,6 +13017,7 @@ describe("phase 5 pipeline regressions", () => {
     const invalidAnchor: CandidateFinding = {
       ...fakeFinding(),
       id: "finding-invalid-anchor",
+      clusterId: "finding-selected",
       anchor: { path: "app.ts", line: 99, side: "RIGHT", hunkId: "h1" }
     };
 
@@ -16731,8 +16744,9 @@ describe("plan 124 conservative grouping", () => {
     const promoted = { ...structuredClone(test), id: "promoted", provenance: { source: "uncertainty_promotion" as const, sourceKind: "uncertainty" as const, sourcePacketId: "packet-1", reason: "Open coverage question", question: diagnosis, files: [test.path], symbols: [] } };
     const { result, groups } = await compose([handler, test, promoted], fallback);
     expect(groups).toHaveLength(1);
-    expect([...result.findings, ...result.summaryOnlyFindings]).toHaveLength(1);
-    expect([...result.findings, ...result.summaryOnlyFindings][0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["handler", "test", "promoted"]));
+    const published = [...result.findings, ...result.summaryOnlyFindings];
+    expect(published).toHaveLength(1);
+    expect(published[0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["handler", "test", "promoted"]));
   });
   it("keeps distinct endpoints separate despite a common helper and identical validation patterns", async () => {
     const a = candidate("archive", "archive.custom", 20, "checkInput(batch)");
@@ -17045,5 +17059,403 @@ describe("fallback same-cause merging across changed hunks", () => {
     };
     const result = await compose({ verified: [third, release, reserve], verdicts: [] });
     expect(result.findings.map(finding => [...finding.mergedCandidateIds].sort())).toEqual([[release.id, reserve.id], [third.id]]);
+  });
+});
+
+describe("Stage 10 merge guard (#599)", () => {
+  function diffFor(entries: Array<{ path: string; hunkId: string; lines: number[] }>): UnifiedDiff {
+    const byPath = new Map<string, Array<{ hunkId: string; lines: number[] }>>();
+    for (const entry of entries) {
+      const list = byPath.get(entry.path) ?? [];
+      list.push({ hunkId: entry.hunkId, lines: entry.lines });
+      byPath.set(entry.path, list);
+    }
+    return {
+      files: [...byPath.entries()].map(([filePath, hunks]) => ({
+        path: filePath,
+        language: "typescript",
+        status: "modified",
+        isBinary: false,
+        hunks: hunks.map(({ hunkId, lines }) => {
+          const sorted = [...lines].sort((a, b) => a - b);
+          const start = sorted[0]!;
+          const end = sorted[sorted.length - 1]!;
+          const changed = new Set(sorted);
+          return {
+            id: hunkId,
+            hunkHash: hunkId,
+            path: filePath,
+            oldStart: start,
+            oldLines: 0,
+            newStart: start,
+            newLines: end - start + 1,
+            header: `@@ -${start},0 +${start},${end - start + 1} @@`,
+            lines: Array.from({ length: end - start + 1 }, (_, i) => {
+              const lineNumber = start + i;
+              return changed.has(lineNumber)
+                ? { kind: "add" as const, content: `changed(${lineNumber});`, newLineNumber: lineNumber }
+                : { kind: "context" as const, content: `context(${lineNumber});`, oldLineNumber: lineNumber, newLineNumber: lineNumber };
+            })
+          };
+        })
+      }))
+    };
+  }
+
+  async function runProposedMerge(verified: CandidateFinding[], diff?: UnifiedDiff) {
+    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
+    const artifacts = new Map<string, unknown>();
+    const result = await dedupeRankAndComposeReview(
+      { verified, verdicts: [] },
+      fakePlan(),
+      { mode: "branch", repoRoot: "/repo", commits: [], rawDiff: "" },
+      fakeCoverage(),
+      { ...config(), review: { ...config().review, maxFindings: 100, softCommentCap: 100 } },
+      { ...nullTelemetry(), event: (event) => { events.push(event); }, writeArtifact: async (name, data) => { artifacts.set(name, data); } },
+      {
+        runner: {
+          runStructured: async <T>() => ({
+            summary: "Proposed merge",
+            composedFindings: [{
+              findingIds: verified.map(f => f.id),
+              ...attributedSources(verified, "Blended prose mentioning both defects."),
+              publication: "inline"
+            }]
+          }) as T
+        },
+        promptBuilder: fakePromptBuilder(),
+        ...(diff !== undefined ? { diff } : {})
+      }
+    );
+    return { result, events, artifacts };
+  }
+
+  it("rejects a cross-file merge, emits telemetry, and publishes both findings independently", async () => {
+    const first: CandidateFinding = {
+      ...fakeFinding(), id: "defect-auth", severity: "high", path: "auth.ts",
+      title: "Auth token bypass", failureMode: "Missing signature check lets forged tokens pass.",
+      anchor: { path: "auth.ts", line: 10, side: "RIGHT", hunkId: "h-auth" }
+    };
+    const second: CandidateFinding = {
+      ...fakeFinding(), id: "defect-cache", severity: "medium", path: "cache.ts",
+      title: "Cache key collision", failureMode: "Tenant ID omitted from cache key leaks data.",
+      anchor: { path: "cache.ts", line: 20, side: "RIGHT", hunkId: "h-cache" }
+    };
+    const diff = diffFor([
+      { path: "auth.ts", hunkId: "h-auth", lines: [10] },
+      { path: "cache.ts", hunkId: "h-cache", lines: [20] }
+    ]);
+
+    const { result, events } = await runProposedMerge([first, second], diff);
+
+    expect(result.findings).toHaveLength(2);
+    expect(result.summaryOnlyFindings).toHaveLength(0);
+    expect(result.findings.map(f => f.id)).toEqual(["defect-auth", "defect-cache"]);
+    expect(result.findings.map(f => f.mergedCandidateIds)).toEqual([["defect-auth"], ["defect-cache"]]);
+    expect(result.findings[0]!.finalBody).not.toContain("Blended prose mentioning both defects.");
+    expect(result.composition?.mode).toBe("llm");
+    expect(events).toContainEqual(expect.objectContaining({
+      stage: 10,
+      message: "composer_merge_rejected",
+      file: "cache.ts",
+      data: {
+        sourceFindingId: "defect-cache",
+        destinationFindingId: "defect-auth",
+        reason: "cross_file"
+      }
+    }));
+  });
+
+  it("rejects same-file non-overlapping lines and missing inline locations when not in a shared Stage 8 cluster", async () => {
+    const dest: CandidateFinding = {
+      ...fakeFinding(), id: "defect-top", severity: "high", path: "service.ts",
+      anchor: { path: "service.ts", line: 10, side: "RIGHT", hunkId: "h1" }
+    };
+    const nonOverlapping: CandidateFinding = {
+      ...fakeFinding(), id: "defect-bottom", severity: "medium", path: "service.ts",
+      failureMode: "Separate failure lower in the file.",
+      anchor: { path: "service.ts", line: 40, side: "RIGHT", hunkId: "h2" }
+    };
+    const { anchor: _omitted, ...unanchoredBase } = fakeFinding();
+    const unanchored: CandidateFinding = {
+      ...unanchoredBase, id: "defect-unanchored", severity: "medium", path: "service.ts",
+      changedLine: false, failureMode: "Unanchored separate defect."
+    };
+    const diff = diffFor([
+      { path: "service.ts", hunkId: "h1", lines: [10] },
+      { path: "service.ts", hunkId: "h2", lines: [40] }
+    ]);
+
+    const { result, events } = await runProposedMerge([dest, nonOverlapping, unanchored], diff);
+
+    expect(result.findings.map(f => f.id)).toEqual(["defect-top", "defect-bottom"]);
+    expect(result.summaryOnlyFindings.map(f => f.id)).toEqual(["defect-unanchored"]);
+    const rejections = events.filter(e => e.message === "composer_merge_rejected").map(e => e.data);
+    expect(rejections).toEqual(expect.arrayContaining([
+      { sourceFindingId: "defect-bottom", destinationFindingId: "defect-top", reason: "non_overlapping_lines" },
+      { sourceFindingId: "defect-unanchored", destinationFindingId: "defect-top", reason: "missing_inline_location" }
+    ]));
+  });
+
+  it("accepts a merge when findings share a Stage 8 dedup cluster", async () => {
+    const rep: CandidateFinding = {
+      ...fakeFinding(), id: "cluster-rep", clusterId: "cluster-rep", severity: "high", path: "a.ts",
+      anchor: { path: "a.ts", line: 10, side: "RIGHT", hunkId: "h1" }
+    };
+    const dup: CandidateFinding = {
+      ...fakeFinding(), id: "cluster-dup", clusterId: "cluster-rep", duplicateOf: "cluster-rep", severity: "medium", path: "b.ts",
+      anchor: { path: "b.ts", line: 30, side: "RIGHT", hunkId: "h2" }
+    };
+    const diff = diffFor([
+      { path: "a.ts", hunkId: "h1", lines: [10] },
+      { path: "b.ts", hunkId: "h2", lines: [30] }
+    ]);
+
+    const { result, events } = await runProposedMerge([rep, dup], diff);
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.mergedCandidateIds).toHaveLength(2);
+    expect(result.findings[0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["cluster-rep", "cluster-dup"]));
+    expect(events.filter(e => e.message === "composer_merge_rejected")).toHaveLength(0);
+  });
+
+  it("accepts a same-file merge when changed-line ranges overlap", async () => {
+    const dest: CandidateFinding = {
+      ...fakeFinding(), id: "range-dest", severity: "high", path: "handler.ts",
+      anchor: { path: "handler.ts", startLine: 10, line: 14, side: "RIGHT", startSide: "RIGHT", hunkId: "h1" }
+    };
+    const overlapping: CandidateFinding = {
+      ...fakeFinding(), id: "range-source", severity: "medium", path: "handler.ts",
+      anchor: { path: "handler.ts", line: 12, side: "RIGHT", hunkId: "h1" }
+    };
+    const diff = diffFor([{ path: "handler.ts", hunkId: "h1", lines: [10, 11, 12, 13, 14] }]);
+
+    const { result, events } = await runProposedMerge([dest, overlapping], diff);
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.mergedCandidateIds).toEqual(["range-dest", "range-source"]);
+    expect(events.filter(e => e.message === "composer_merge_rejected")).toHaveLength(0);
+  });
+
+  it("keeps the original destination fixed when rejecting a promoted member from a mixed group", async () => {
+    const wide: CandidateFinding = {
+      ...fakeFinding(), id: "wide", path: "a.ts", severity: "medium", title: "Wide declarative defect",
+      failureMode: "Token parser skips expiry check on cached headers.",
+      whyThisMatters: "Expired tokens remain accepted across cache refreshes.",
+      evidence: { changedCode: "parseCachedHeader(token)" },
+      anchor: { path: "a.ts", startLine: 10, line: 12, side: "RIGHT", startSide: "RIGHT", hunkId: "h-a" }
+    };
+    const left: CandidateFinding = {
+      ...fakeFinding(), id: "left", path: "a.ts", severity: "high", title: "Does the left check fail?",
+      failureMode: "Retry loop ignores backoff jitter under load.",
+      whyThisMatters: "Workers synchronize retries during outages.",
+      evidence: { changedCode: "scheduleRetry(attempt)" },
+      anchor: { path: "a.ts", line: 10, side: "RIGHT", hunkId: "h-a" }
+    };
+    const right: CandidateFinding = {
+      ...fakeFinding(), id: "right", path: "a.ts", severity: "low", title: "Defect right",
+      failureMode: "Metrics counter overflows unsigned 32-bit bucket.",
+      whyThisMatters: "Telemetry reports negative counts after rollover.",
+      evidence: { changedCode: "metrics.increment(bucket)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const promo: CandidateFinding = {
+      ...fakeFinding(), id: "prom", path: "b.ts", severity: "low", title: "Defect prom",
+      failureMode: "Migration drops legacy index before backfill completes.",
+      whyThisMatters: "Queries table-scan during rolling deploy.",
+      evidence: { changedCode: "DROP INDEX old_idx" },
+      anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" },
+      provenance: { source: "uncertainty_promotion", sourceKind: "uncertainty", sourcePacketId: "p", reason: "why", question: "why", files: [], symbols: [] }
+    };
+    const diff = diffFor([
+      { path: "a.ts", hunkId: "h-a", lines: [10, 11, 12] },
+      { path: "b.ts", hunkId: "h-b", lines: [6] }
+    ]);
+
+    const { result, events } = await runProposedMerge([wide, left, right, promo], diff);
+
+    const group = result.findings.find(f => f.mergedCandidateIds.includes("right"))!;
+    expect(group.id).toBe("wide");
+    expect(group.mergedCandidateIds).toEqual(expect.arrayContaining(["wide", "left", "right"]));
+    expect(group.mergedCandidateIds).not.toContain("prom");
+    expect(result.findings.find(f => f.id === "prom")).toBeDefined();
+    expect(events).toContainEqual(expect.objectContaining({
+      stage: 10, message: "composer_merge_rejected",
+      data: { sourceFindingId: "prom", destinationFindingId: "wide", reason: "cross_file" }
+    }));
+  });
+
+  it("evaluates foreign Stage 8 clusters atomically so a confirmed duplicate cluster is never split", async () => {
+    const external: CandidateFinding = {
+      ...fakeFinding(), id: "external", path: "a.ts", severity: "high", title: "External defect",
+      failureMode: "Auth middleware skips signature verification on fallback route.",
+      whyThisMatters: "Forged cookies bypass authentication.",
+      evidence: { changedCode: "verifyFallbackRoute(req)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const c1: CandidateFinding = {
+      ...fakeFinding(), id: "c1", clusterId: "c1", path: "a.ts", severity: "medium", title: "Cluster member 1",
+      failureMode: "Pagination cursor drops trailing records when page size equals limit.",
+      whyThisMatters: "Export silently omits rows at page boundaries.",
+      evidence: { changedCode: "nextCursor(rows, limit)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const c2: CandidateFinding = {
+      ...fakeFinding(), id: "c2", clusterId: "c1", duplicateOf: "c1", path: "b.ts", severity: "low", title: "Cluster member 2",
+      failureMode: "Pagination cursor omits final page entries at exact boundary.",
+      whyThisMatters: "Downstream sync misses rows at the end of a page.",
+      evidence: { changedCode: "exportPage(cursor)" },
+      anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" }
+    };
+    const diff = diffFor([
+      { path: "a.ts", hunkId: "h-a", lines: [12] },
+      { path: "b.ts", hunkId: "h-b", lines: [6] }
+    ]);
+
+    const { result, events } = await runProposedMerge([external, c1, c2], diff);
+
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings.find(f => f.id === "external")!.mergedCandidateIds).toEqual(["external"]);
+    const clusterPub = result.findings.find(f => f.mergedCandidateIds.includes("c1"))!;
+    expect(clusterPub.id).toBe("c1");
+    expect(clusterPub.mergedCandidateIds).toEqual(expect.arrayContaining(["c1", "c2"]));
+    expect(events.filter(e => e.message === "composer_merge_rejected").map(e => e.data)).toEqual(expect.arrayContaining([
+      { sourceFindingId: "c1", destinationFindingId: "external", reason: "cluster_member_rejected" },
+      { sourceFindingId: "c2", destinationFindingId: "external", reason: "cross_file" }
+    ]));
+  });
+
+  it("rejects inline-overlap merges when diff is absent because anchors have no publishable inline location", async () => {
+    const a: CandidateFinding = {
+      ...fakeFinding(), id: "a", path: "a.ts", severity: "high", title: "Defect a",
+      failureMode: "Webhook verifier accepts unsigned payloads when header is empty.",
+      whyThisMatters: "Unauthenticated callers can trigger webhook handlers.",
+      evidence: { changedCode: "verifyWebhookSignature(header)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const b: CandidateFinding = {
+      ...fakeFinding(), id: "b", path: "a.ts", severity: "medium", title: "Defect b",
+      failureMode: "Rate limiter resets counter on every worker restart.",
+      whyThisMatters: "Restarting pods clears active abuse throttles.",
+      evidence: { changedCode: "resetRateLimiter()" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+
+    const { result, events } = await runProposedMerge([a, b], undefined);
+
+    expect(result.findings).toHaveLength(0);
+    expect(result.summaryOnlyFindings.map(f => f.id)).toEqual(["a", "b"]);
+    expect(events).toContainEqual(expect.objectContaining({
+      stage: 10, message: "composer_merge_rejected",
+      data: { sourceFindingId: "b", destinationFindingId: "a", reason: "missing_inline_location" }
+    }));
+  });
+
+  it("accepts a cross-file merge when deterministic groupFindings dedup grouped the findings", async () => {
+    const first: CandidateFinding = {
+      ...fakeFinding(),
+      id: "gf-a",
+      severity: "high",
+      path: "kernel/src/review-loop.ts",
+      title: "Changing requestHash to include comments invalidates stored rejection hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Existing parked tasks silently lift after deployment.",
+      evidence: {
+        changedCode: "const hash = requestHash(chain, comments);",
+        relatedCode: [{ path: "kernel/src/writes.ts", lines: "export function requestHash(chain, comments) { return sha256(chain, comments); }", whyRelevant: "Defines the changed requestHash digest." }]
+      },
+      anchor: { path: "kernel/src/review-loop.ts", line: 148, side: "RIGHT", hunkId: "h-loop" }
+    };
+    const second: CandidateFinding = {
+      ...fakeFinding(),
+      id: "gf-b",
+      severity: "medium",
+      path: "kernel/src/writes.ts",
+      title: "Re-keying stored rejection chain hashes with comments breaks pre-deploy hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Pre-deploy parked tasks fail hash comparison on restart.",
+      evidence: {
+        changedCode: "export function requestHash(chain, comments) { return sha256(chain, comments); }",
+        relatedCode: [{ path: "kernel/src/review-loop.ts", lines: "const hash = requestHash(chain, comments);", whyRelevant: "Compares stored hashes against the updated requestHash output." }]
+      },
+      anchor: { path: "kernel/src/writes.ts", line: 606, side: "RIGHT", hunkId: "h-writes" }
+    };
+    const diff = diffFor([
+      { path: "kernel/src/review-loop.ts", hunkId: "h-loop", lines: [148] },
+      { path: "kernel/src/writes.ts", hunkId: "h-writes", lines: [606] }
+    ]);
+
+    const { result, events } = await runProposedMerge([first, second], diff);
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["gf-a", "gf-b"]));
+    expect(events.filter(e => e.message === "composer_merge_rejected")).toHaveLength(0);
+  });
+
+  it("does not bridge A/B verifier cluster and B/C groupFindings group into accepting A->C", async () => {
+    const bridgeA: CandidateFinding = {
+      ...fakeFinding(),
+      id: "bridge-a",
+      clusterId: "bridge-a",
+      severity: "high",
+      path: "a.ts",
+      title: "Webhook verifier accepts unsigned payloads when header is empty",
+      failureMode: "Webhook verifier skips signature checks whenever the header is empty.",
+      whyThisMatters: "Unauthenticated callers can forge webhook deliveries.",
+      evidence: { changedCode: "verifyWebhookSignature(header)" },
+      anchor: { path: "a.ts", line: 10, side: "RIGHT", hunkId: "h-a" }
+    };
+    const bridgeB: CandidateFinding = {
+      ...fakeFinding(),
+      id: "bridge-b",
+      clusterId: "bridge-a",
+      duplicateOf: "bridge-a",
+      severity: "medium",
+      path: "b.ts",
+      title: "Changing requestHash to include comments invalidates stored rejection hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Existing parked tasks silently lift after deployment.",
+      evidence: {
+        changedCode: "const hash = requestHash(chain, comments);",
+        relatedCode: [{ path: "c.ts", lines: "export function requestHash(chain, comments) { return sha256(chain, comments); }", whyRelevant: "Defines the changed requestHash digest." }]
+      },
+      anchor: { path: "b.ts", line: 20, side: "RIGHT", hunkId: "h-b" }
+    };
+    const bridgeC: CandidateFinding = {
+      ...fakeFinding(),
+      id: "bridge-c",
+      severity: "low",
+      path: "c.ts",
+      title: "Re-keying stored rejection chain hashes with comments breaks pre-deploy hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Pre-deploy parked tasks fail hash comparison on restart.",
+      evidence: {
+        changedCode: "export function requestHash(chain, comments) { return sha256(chain, comments); }",
+        relatedCode: [{ path: "b.ts", lines: "const hash = requestHash(chain, comments);", whyRelevant: "Compares stored hashes against the updated requestHash output." }]
+      },
+      anchor: { path: "c.ts", line: 30, side: "RIGHT", hunkId: "h-c" }
+    };
+    const diff = diffFor([
+      { path: "a.ts", hunkId: "h-a", lines: [10] },
+      { path: "b.ts", hunkId: "h-b", lines: [20] },
+      { path: "c.ts", hunkId: "h-c", lines: [30] }
+    ]);
+
+    const { result, events, artifacts } = await runProposedMerge([bridgeA, bridgeB, bridgeC], diff);
+
+    const selection = artifacts.get("final-selection.json") as { groups: Array<{ findingIds: string[] }> };
+    expect(selection.groups.map(g => [...g.findingIds].sort())).toEqual(expect.arrayContaining([
+      ["bridge-a"],
+      ["bridge-b", "bridge-c"]
+    ]));
+    expect(result.findings).toHaveLength(2);
+    const destPub = result.findings.find(f => f.id === "bridge-a")!;
+    expect(destPub.mergedCandidateIds).toEqual(expect.arrayContaining(["bridge-a", "bridge-b"]));
+    expect(destPub.mergedCandidateIds).not.toContain("bridge-c");
+    const splitPub = result.findings.find(f => f.id === "bridge-c")!;
+    expect(splitPub.mergedCandidateIds).toEqual(["bridge-c"]);
+    expect(events.filter(e => e.message === "composer_merge_rejected").map(e => e.data)).toEqual([
+      { sourceFindingId: "bridge-c", destinationFindingId: "bridge-a", reason: "cross_file" }
+    ]);
   });
 });
