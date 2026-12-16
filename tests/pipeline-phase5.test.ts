@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"a739b2bd950d8c6524344314693856f74df1d52f55cb7d65066ee7dfa2036768"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"d50b347d292952647c2a921d074d5a014f7ad883cb6e64ae15f8635fd5ae393d"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -157,7 +157,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"8016eb3a4e9bddb2e64a3e66592748414e9237da4d0fd24637f98f4087b461ae"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"28b2496f329da4d952bedc2f5d5bdff5d4960b02ee635b57aebbd87ff44fbf9a"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {

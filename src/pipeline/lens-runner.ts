@@ -246,7 +246,7 @@ async function runPacket(
     finalization: {
       noResultInstruction: STAGE7_NO_FINDINGS_SUBMIT_INSTRUCTION,
       ...(toolSurface === "six"
-        ? { softTargetNotice: "The local investigation target has been reached. Continue only while a removed or added line in this packet's hunks is still unaccounted for; then submit." }
+        ? { softTargetNotice: "Continue only while a removed or added line in this packet's hunks is still unaccounted for; then submit." }
         : {})
     }
   });

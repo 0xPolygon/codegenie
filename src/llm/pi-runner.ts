@@ -370,7 +370,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         toolName: "read_range"
       }));
       const messages: ConversationMessage[] = [
-        { role: "user", content: request.prompt + (repositoryTools.length ? `\n\n${initialBudget.text}` : ""), timestamp: 0 }
+        { role: "user", content: request.prompt, timestamp: 0 }
       ];
       if (repositoryTools.length) opts.telemetry.event({ stage: request.stage, level: "debug", message: "tool_budget_initial",
         data: { ...initialBudget.remaining, ...request.telemetryContext } });
@@ -1011,8 +1011,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             const feedback = remainingToolBudgetFeedback(toolBudgetState({
               toolCallsUsed, investigationRounds, resultCharsUsed, sourceResultCharsUsed, budget, softBudget,
               toolName: "read_range"
-            }), rejectedToolCalls, resultPoolExhausted, request.finalization?.softTargetNotice);
-            messages.push({ role: "user", content: feedback.text, timestamp: 0 });
+            }), rejectedToolCalls, resultPoolExhausted, softTargetReported ? undefined
+              : request.finalization?.softTargetNotice ?? "Submit unless a concrete question about the changed lines remains.");
+            if (feedback.text) messages.push({ role: "user", content: feedback.text, timestamp: 0 });
             opts.telemetry.event(definedRecord({
               stage: request.stage, level: "debug", message: "tool_budget_remaining",
               packetId: request.telemetryContext?.packetId,
@@ -2745,17 +2746,13 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
   }
   const hard = remaining.hardRemaining;
   const exhausted = hard.toolCalls === 0 || hard.investigationRounds === 0 || rejectedCalls >= remaining.rejectionLimit;
-  const text = [
-    `Local investigation target remaining: ${remaining.ordinaryCalls} tool calls; ${remaining.investigationRounds} investigation rounds; ${remaining.resultChars} result characters (${remaining.discoveryResultChars} within the discovery target).`,
-    ...(softTargetReached ? [`Hard limits remaining: ${hard.toolCalls} tool calls; ${hard.investigationRounds} investigation rounds; ${hard.resultChars} result characters.`] : []),
-    ...(softTargetReached && !exhausted ? [softTargetNotice
-      ?? "The local investigation target has been reached. Finish with the evidence collected where possible; use bounded continuation only for concrete unresolved questions, then submit."] : []),
-    ...(remaining.maxSingleToolResultChars !== undefined ? [`Per-result cap: ${remaining.maxSingleToolResultChars} characters.`] : []),
-    ...(remaining.maxDiscoveryResultChars !== undefined ? [`Discovery per-result cap: ${remaining.maxDiscoveryResultChars} characters. Prefer scoped searches and decisive source reads.`] : []),
-    "Each executed tool request or cached result consumes a call. Invalid or refused requests do not consume the executed-call allowance, but repeated invalid requests end investigation. Source reads satisfy the source target. Global limits may stop work sooner.",
-    ...(exhausted ? ["No further repository tool calls are allowed; submit your result now."] : [])
-  ].join("\n");
-  return { text, remaining };
+  if (exhausted) {
+    return { text: "No further repository tool calls are allowed; submit your result now.", remaining };
+  }
+  if (softTargetReached && softTargetNotice) {
+    return { text: `Investigation target reached; ${hard.toolCalls} tool calls left. ${softTargetNotice}`, remaining };
+  }
+  return { remaining };
 }
 
 function toolBudgetState(input: {
