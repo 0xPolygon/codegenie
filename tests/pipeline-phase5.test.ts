@@ -17303,7 +17303,7 @@ describe("Stage 10 merge guard (#599)", () => {
     expect(clusterPub.id).toBe("c1");
     expect(clusterPub.mergedCandidateIds).toEqual(expect.arrayContaining(["c1", "c2"]));
     expect(events.filter(e => e.message === "composer_merge_rejected").map(e => e.data)).toEqual(expect.arrayContaining([
-      { sourceFindingId: "c1", destinationFindingId: "external", reason: "cross_file" },
+      { sourceFindingId: "c1", destinationFindingId: "external", reason: "cluster_member_rejected" },
       { sourceFindingId: "c2", destinationFindingId: "external", reason: "cross_file" }
     ]));
   });

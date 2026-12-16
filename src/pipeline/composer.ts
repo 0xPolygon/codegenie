@@ -245,7 +245,7 @@ export async function dedupeRankAndComposeReview(
               data: {
                 sourceFindingId: member.id,
                 destinationFindingId: representative.id,
-                reason: reason ?? firstRejection
+                reason: reason ?? "cluster_member_rejected"
               }
             });
           }
@@ -955,7 +955,8 @@ type MergeRejectionReason =
   | "missing_inline_location"
   | "cross_file"
   | "different_side"
-  | "non_overlapping_lines";
+  | "non_overlapping_lines"
+  | "cluster_member_rejected";
 
 function stage8ClusterKey(finding: CandidateFinding): string {
   return finding.duplicateOf ?? finding.clusterId ?? finding.id;
