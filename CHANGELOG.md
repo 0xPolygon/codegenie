@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Raised the default review token ceiling from 16 million to 32 million; per-packet investigation limits still govern normal reviews.
+
 ## 0.12.1
 
 ### Changed

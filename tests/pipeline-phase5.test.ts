@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"ef4a4e441cc40510ba05df48b5c026086db567bea71761b6269455d6f7402ffa"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"cd327b100cd562f70f051be4c2c1c1ebe1bca678b39b55f01ea1bf489c605509"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
