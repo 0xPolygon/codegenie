@@ -173,8 +173,10 @@ export async function dedupeRankAndComposeReview(
   });
 
   const known = new Map(pretrim.kept.map((finding) => [finding.id, finding]));
-  const dedupClusterKeys = buildDedupClusterKeys(pretrim.kept, groups);
-  const clusterKeyOf = (finding: CandidateFinding): string => dedupClusterKeys.get(finding.id) ?? stage8ClusterKey(finding);
+  const findingGroupIndexById = new Map<string, number>();
+  groups.forEach((group, index) => {
+    for (const finding of group.findings) findingGroupIndexById.set(finding.id, index);
+  });
   const anchorDowngradeReasons = new Map<string, string>();
   const publicationAnchorDecisions = new Map<string, PublicationAnchorDecision>();
   const confidenceSelections = new Map<string, ConfidenceSelection & { representativeConfidence: Confidence }>();
@@ -213,24 +215,26 @@ export async function dedupeRankAndComposeReview(
     const representative = canonicalMergedRepresentative(mergedFindings, opts.diff);
     let mergeRejectedFromGroup = false;
     if (!fallbackUsed && mergedFindings.length > 1) {
-      const representativeClusterKey = clusterKeyOf(representative);
+      const representativeStage9Key = stage8ClusterKey(representative);
       const accepted: CandidateFinding[] = [representative];
-      const foreignClusters = new Map<string, CandidateFinding[]>();
+      const foreignCandidates: CandidateFinding[] = [];
       for (const candidate of mergedFindings) {
         if (candidate.id === representative.id) continue;
-        const clusterKey = clusterKeyOf(candidate);
-        if (clusterKey === representativeClusterKey) {
+        if (stage8ClusterKey(candidate) === representativeStage9Key) {
           accepted.push(candidate);
           continue;
         }
-        const members = foreignClusters.get(clusterKey) ?? [];
-        members.push(candidate);
-        foreignClusters.set(clusterKey, members);
+        foreignCandidates.push(candidate);
       }
-      for (const members of foreignClusters.values()) {
+      const foreignClusters = partitionNonTransitiveClusters(
+        foreignCandidates,
+        findingGroupIndexById,
+        findingGroupIndexById.get(representative.id)
+      );
+      for (const members of foreignClusters) {
         const evaluations = members.map((member) => ({
           member,
-          reason: mergeRejectionReason(member, representative, opts.diff, dedupClusterKeys)
+          reason: mergeRejectionReason(member, representative, opts.diff, findingGroupIndexById)
         }));
         const firstRejection = evaluations.find((entry) => entry.reason !== undefined)?.reason;
         if (firstRejection === undefined) {
@@ -298,15 +302,11 @@ export async function dedupeRankAndComposeReview(
     }
   }
 
-  const rejectedGroups = new Map<string, CandidateFinding[]>();
-  for (const finding of rejectedStandaloneFindings) {
-    if (used.has(finding.id)) continue;
-    const key = clusterKeyOf(finding);
-    const group = rejectedGroups.get(key) ?? [];
-    group.push(finding);
-    rejectedGroups.set(key, group);
-  }
-  for (const group of rejectedGroups.values()) {
+  const rejectedGroups = partitionNonTransitiveClusters(
+    rejectedStandaloneFindings.filter((finding) => !used.has(finding.id)),
+    findingGroupIndexById
+  );
+  for (const group of rejectedGroups) {
     const rep = canonicalMergedRepresentative(group, opts.diff);
     const groupIds = group.map((finding) => finding.id);
     const fingerprint = fingerprintFinding(rep, packetsById);
@@ -964,42 +964,43 @@ function stage8ClusterKey(finding: CandidateFinding): string {
   return finding.duplicateOf ?? finding.clusterId ?? finding.id;
 }
 
-function buildDedupClusterKeys(findings: CandidateFinding[], groups: FindingGroup[]): Map<string, string> {
-  const parent = new Map<string, string>();
-  for (const finding of findings) parent.set(finding.id, finding.id);
-  const find = (id: string): string => {
-    let root = id;
-    while (parent.get(root) !== root) root = parent.get(root)!;
-    let current = id;
-    while (current !== root) {
-      const next = parent.get(current)!;
-      parent.set(current, root);
-      current = next;
-    }
-    return root;
-  };
-  const union = (left: string, right: string) => {
-    const leftRoot = find(left);
-    const rightRoot = find(right);
-    if (leftRoot !== rightRoot) parent.set(rightRoot, leftRoot);
-  };
-  const byClusterKey = new Map<string, string>();
-  for (const finding of findings) {
-    const key = stage8ClusterKey(finding);
-    const first = byClusterKey.get(key);
-    if (first === undefined) byClusterKey.set(key, finding.id);
-    else union(first, finding.id);
+function directlySharesDedupGroup(
+  source: CandidateFinding,
+  destination: CandidateFinding,
+  findingGroupIndexById?: ReadonlyMap<string, number>
+): boolean {
+  if (stage8ClusterKey(source) === stage8ClusterKey(destination)) {
+    return true;
   }
-  for (const group of groups) {
-    const first = group.findings[0];
-    if (!first) continue;
-    for (let index = 1; index < group.findings.length; index += 1) {
-      union(first.id, group.findings[index]!.id);
-    }
+  const sourceGroup = findingGroupIndexById?.get(source.id);
+  const destinationGroup = findingGroupIndexById?.get(destination.id);
+  return sourceGroup !== undefined && sourceGroup === destinationGroup;
+}
+
+function partitionNonTransitiveClusters(
+  candidates: CandidateFinding[],
+  findingGroupIndexById: ReadonlyMap<string, number>,
+  representativeGroupIndex?: number
+): CandidateFinding[][] {
+  const stage9Counts = new Map<string, number>();
+  for (const candidate of candidates) {
+    const key = stage8ClusterKey(candidate);
+    stage9Counts.set(key, (stage9Counts.get(key) ?? 0) + 1);
   }
-  const resolved = new Map<string, string>();
-  for (const finding of findings) resolved.set(finding.id, find(finding.id));
-  return resolved;
+  const buckets = new Map<string, CandidateFinding[]>();
+  for (const candidate of candidates) {
+    const stage9Key = stage8ClusterKey(candidate);
+    const groupIndex = findingGroupIndexById.get(candidate.id);
+    const bucketKey = (stage9Counts.get(stage9Key) ?? 0) > 1
+      ? `s9:${stage9Key}`
+      : (groupIndex !== undefined && groupIndex !== representativeGroupIndex)
+        ? `gf:${groupIndex}`
+        : `id:${candidate.id}`;
+    const members = buckets.get(bucketKey) ?? [];
+    members.push(candidate);
+    buckets.set(bucketKey, members);
+  }
+  return [...buckets.values()];
 }
 
 function resolvedInlineAnchor(finding: CandidateFinding, diff: UnifiedDiff | undefined): DiffAnchor | undefined {
@@ -1018,11 +1019,9 @@ function mergeRejectionReason(
   source: CandidateFinding,
   destination: CandidateFinding,
   diff: UnifiedDiff | undefined,
-  dedupClusterKeys?: Map<string, string>
+  findingGroupIndexById?: ReadonlyMap<string, number>
 ): MergeRejectionReason | undefined {
-  const sourceCluster = dedupClusterKeys?.get(source.id) ?? stage8ClusterKey(source);
-  const destinationCluster = dedupClusterKeys?.get(destination.id) ?? stage8ClusterKey(destination);
-  if (sourceCluster === destinationCluster) {
+  if (directlySharesDedupGroup(source, destination, findingGroupIndexById)) {
     return undefined;
   }
   const sourceAnchor = resolvedInlineAnchor(source, diff);

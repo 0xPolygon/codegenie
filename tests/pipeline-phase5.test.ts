@@ -17104,13 +17104,14 @@ describe("Stage 10 merge guard (#599)", () => {
 
   async function runProposedMerge(verified: CandidateFinding[], diff?: UnifiedDiff) {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
+    const artifacts = new Map<string, unknown>();
     const result = await dedupeRankAndComposeReview(
       { verified, verdicts: [] },
       fakePlan(),
       { mode: "branch", repoRoot: "/repo", commits: [], rawDiff: "" },
       fakeCoverage(),
       { ...config(), review: { ...config().review, maxFindings: 100, softCommentCap: 100 } },
-      { ...nullTelemetry(), event: (event) => { events.push(event); } },
+      { ...nullTelemetry(), event: (event) => { events.push(event); }, writeArtifact: async (name, data) => { artifacts.set(name, data); } },
       {
         runner: {
           runStructured: async <T>() => ({
@@ -17126,7 +17127,7 @@ describe("Stage 10 merge guard (#599)", () => {
         ...(diff !== undefined ? { diff } : {})
       }
     );
-    return { result, events };
+    return { result, events, artifacts };
   }
 
   it("rejects a cross-file merge, emits telemetry, and publishes both findings independently", async () => {
@@ -17389,5 +17390,72 @@ describe("Stage 10 merge guard (#599)", () => {
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["gf-a", "gf-b"]));
     expect(events.filter(e => e.message === "composer_merge_rejected")).toHaveLength(0);
+  });
+
+  it("does not bridge A/B verifier cluster and B/C groupFindings group into accepting A->C", async () => {
+    const bridgeA: CandidateFinding = {
+      ...fakeFinding(),
+      id: "bridge-a",
+      clusterId: "bridge-a",
+      severity: "high",
+      path: "a.ts",
+      title: "Webhook verifier accepts unsigned payloads when header is empty",
+      failureMode: "Webhook verifier skips signature checks whenever the header is empty.",
+      whyThisMatters: "Unauthenticated callers can forge webhook deliveries.",
+      evidence: { changedCode: "verifyWebhookSignature(header)" },
+      anchor: { path: "a.ts", line: 10, side: "RIGHT", hunkId: "h-a" }
+    };
+    const bridgeB: CandidateFinding = {
+      ...fakeFinding(),
+      id: "bridge-b",
+      clusterId: "bridge-a",
+      duplicateOf: "bridge-a",
+      severity: "medium",
+      path: "b.ts",
+      title: "Changing requestHash to include comments invalidates stored rejection hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Existing parked tasks silently lift after deployment.",
+      evidence: {
+        changedCode: "const hash = requestHash(chain, comments);",
+        relatedCode: [{ path: "c.ts", lines: "export function requestHash(chain, comments) { return sha256(chain, comments); }", whyRelevant: "Defines the changed requestHash digest." }]
+      },
+      anchor: { path: "b.ts", line: 20, side: "RIGHT", hunkId: "h-b" }
+    };
+    const bridgeC: CandidateFinding = {
+      ...fakeFinding(),
+      id: "bridge-c",
+      severity: "low",
+      path: "c.ts",
+      title: "Re-keying stored rejection chain hashes with comments breaks pre-deploy hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Pre-deploy parked tasks fail hash comparison on restart.",
+      evidence: {
+        changedCode: "export function requestHash(chain, comments) { return sha256(chain, comments); }",
+        relatedCode: [{ path: "b.ts", lines: "const hash = requestHash(chain, comments);", whyRelevant: "Compares stored hashes against the updated requestHash output." }]
+      },
+      anchor: { path: "c.ts", line: 30, side: "RIGHT", hunkId: "h-c" }
+    };
+    const diff = diffFor([
+      { path: "a.ts", hunkId: "h-a", lines: [10] },
+      { path: "b.ts", hunkId: "h-b", lines: [20] },
+      { path: "c.ts", hunkId: "h-c", lines: [30] }
+    ]);
+
+    const { result, events, artifacts } = await runProposedMerge([bridgeA, bridgeB, bridgeC], diff);
+
+    const selection = artifacts.get("final-selection.json") as { groups: Array<{ findingIds: string[] }> };
+    expect(selection.groups.map(g => [...g.findingIds].sort())).toEqual(expect.arrayContaining([
+      ["bridge-a"],
+      ["bridge-b", "bridge-c"]
+    ]));
+    expect(result.findings).toHaveLength(2);
+    const destPub = result.findings.find(f => f.id === "bridge-a")!;
+    expect(destPub.mergedCandidateIds).toEqual(expect.arrayContaining(["bridge-a", "bridge-b"]));
+    expect(destPub.mergedCandidateIds).not.toContain("bridge-c");
+    const splitPub = result.findings.find(f => f.id === "bridge-c")!;
+    expect(splitPub.mergedCandidateIds).toEqual(["bridge-c"]);
+    expect(events.filter(e => e.message === "composer_merge_rejected").map(e => e.data)).toEqual([
+      { sourceFindingId: "bridge-c", destinationFindingId: "bridge-a", reason: "cross_file" }
+    ]);
   });
 });
