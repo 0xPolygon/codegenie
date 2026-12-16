@@ -41,12 +41,9 @@ import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import { scaleBudgetValue, scaleToolBudget } from "../util/budget.js";
 
 const VERIFIER_TOOL_BUDGET = {
-  maxToolCalls: 8,
   maxInvestigationRounds: 3,
-  maxResultChars: 32_000,
-  maxSingleToolResultChars: 6_000,
-  maxDiscoveryResultChars: 4_000,
-  reservedSourceResultChars: 4_000
+  maxResultChars: 96_000,
+  maxSingleToolResultChars: 6_000
 };
 const VERIFIER_EXPECTED_CALLS_PER_CANDIDATE = 2;
 const VERIFIER_BASE_TOKEN_ESTIMATE = 1_000;

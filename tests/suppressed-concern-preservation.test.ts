@@ -1085,7 +1085,7 @@ function fakePacket(hunkId: string): ReviewPacket {
     labels: [],
     attentionNotes: [],
     relatedChangedContext: [],
-    toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 4000 }
+    toolBudget: { maxInvestigationRounds: 1, maxResultChars: 4000 }
   };
 }
 

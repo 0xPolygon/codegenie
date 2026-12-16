@@ -486,7 +486,7 @@ Provide proofAssessment with status established, refuted, or unresolved; cite co
 
 For a demonstrated test weakness, state the concrete behavior change that this named test would fail to detect. That claim does not require proving there are no other tests. Keep broader coverage claims bounded; do not infer absent middleware from a zero-hit search for one term.
 
-Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary because budget ran out; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
+Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
 
 After narrowing a finding, review the entire assembled result: title, failureMode, whyThisMatters, verification and suggestions must describe the same remaining claim. Include compact updates for every dependent field that became false or stale; independent fields need not be repeated. Saying in reason that a claim was removed does not remove it from the finding text.
 
@@ -670,7 +670,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Placement alone cannot complete a promoted investigation. Do not combine findingUpdates with finalFinding.",
-    "sha256": "c8ace88012b09583f4afe0309a7234ae50c19e84b63e6669abba565550e02ca4",
+    "sha256": "235159a5a7cd164553d072376e52a7e0702a93a266ea8a88b04fc41b39501cde",
     "stage": 9,
   },
   {
@@ -1267,7 +1267,7 @@ Provide proofAssessment with status established, refuted, or unresolved; cite co
 
 For a demonstrated test weakness, state the concrete behavior change that this named test would fail to detect. That claim does not require proving there are no other tests. Keep broader coverage claims bounded; do not infer absent middleware from a zero-hit search for one term.
 
-Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary because budget ran out; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
+Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
 
 After narrowing a finding, review the entire assembled result: title, failureMode, whyThisMatters, verification and suggestions must describe the same remaining claim. Include compact updates for every dependent field that became false or stale; independent fields need not be repeated. Saying in reason that a claim was removed does not remove it from the finding text.
 
@@ -1429,7 +1429,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Placement alone cannot complete a promoted investigation. Do not combine findingUpdates with finalFinding.",
-    "sha256": "edd3c355f5c5bcee25948758976ca7dcf9de022f3aa0b2c76f530693ca119a67",
+    "sha256": "f9855f9987fb2953d5db7f79cd161d2096fc23104b88dad9f4031d5927706228",
     "stage": 9,
   },
   {

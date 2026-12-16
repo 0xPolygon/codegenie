@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"d50b347d292952647c2a921d074d5a014f7ad883cb6e64ae15f8635fd5ae393d"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"ef4a4e441cc40510ba05df48b5c026086db567bea71761b6269455d6f7402ffa"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -2549,7 +2549,7 @@ describe("phase 5 pipeline regressions", () => {
     const helperPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-helper"));
     expect(helperPacket?.coverage).toBe("normal");
     expect(helperPacket?.reviewProfile).toBe("investigate");
-    expect(helperPacket?.toolBudget.maxToolCalls).toBe(6);
+    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 2, maxResultChars: 96_000 });
     expect(helperPacket?.relatedChangedContext).toEqual([
       expect.objectContaining({
         hunkId: "h-caller",
@@ -2679,7 +2679,7 @@ describe("phase 5 pipeline regressions", () => {
     const helperPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-helper"));
     expect(helperPacket?.coverage).toBe("light");
     expect(helperPacket?.reviewProfile).toBe("standard");
-    expect(helperPacket?.toolBudget.maxToolCalls).toBe(1);
+    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000 });
     expect(helperPacket?.relatedChangedContext).toEqual([
       expect.objectContaining({
         hunkId: "h-caller",
@@ -4737,18 +4737,17 @@ describe("phase 5 pipeline regressions", () => {
     expect(packets[0]).toMatchObject({
       reviewProfile: "standard",
       lenses: ["lang/typescript"],
-      toolBudget: { maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 10_000 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 80_000 }
     });
   });
 
   it("derives packet tool budgets from coverage and profile, scaled only by budget boost (#129)", async () => {
     expect(toolBudget("light", "investigate")).toEqual({
-      maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 4_000,
-      maxDiscoveryResultChars: 2_000, reservedSourceResultChars: 2_000,
+      maxInvestigationRounds: 2, maxResultChars: 48_000
     });
     // The single review mode keeps the budgets the plan 128 campaign measured
     // as "normal" depth; no depth scale or rounding remains.
-    expect(toolBudget("light", "standard")).toMatchObject({ maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 4_000 });
+    expect(toolBudget("light", "standard")).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000 });
     const budgetFor = async (coverage: Exclude<CoverageLevel, "skip">, budgetBoost = 1) => {
       const plan = {
         ...fakePlan(),
@@ -4766,18 +4765,14 @@ describe("phase 5 pipeline regressions", () => {
     };
 
     await expect(budgetFor("deep")).resolves.toEqual({
-      maxToolCalls: 20, maxInvestigationRounds: 6, maxResultChars: 48_000,
-      maxDiscoveryResultChars: 4_000, reservedSourceResultChars: 4_000,
+      maxInvestigationRounds: 6, maxResultChars: 160_000
     });
     await expect(budgetFor("deep", 1.5)).resolves.toEqual({
-      maxToolCalls: 30, maxInvestigationRounds: 9, maxResultChars: 72_000,
-      maxDiscoveryResultChars: 6_000, reservedSourceResultChars: 6_000,
+      maxInvestigationRounds: 9, maxResultChars: 240_000
     });
     await expect(budgetFor("normal", 1.5)).resolves.toEqual({
-      maxToolCalls: 6,
       maxInvestigationRounds: 3,
-      maxResultChars: 15_000,
-      maxDiscoveryResultChars: 6_000, reservedSourceResultChars: 6_000
+      maxResultChars: 120_000
     });
   });
 
@@ -4806,7 +4801,7 @@ describe("phase 5 pipeline regressions", () => {
 
     expect(packets).toHaveLength(100);
     expect(packets.every((packet) => packet.reviewProfile === "simple")).toBe(true);
-    expect(packets.reduce((sum, packet) => sum + packet.toolBudget.maxToolCalls, 0)).toBe(0);
+    expect(packets.reduce((sum, packet) => sum + packet.toolBudget.maxInvestigationRounds, 0)).toBe(0);
     expect(new Set(packets.flatMap((packet) => packet.lenses))).toEqual(new Set(["lang/typescript"]));
   });
 
@@ -4837,7 +4832,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(packet.degraded?.reason).toContain("patch truncated");
     expect(packet.contextLoss).toContainEqual(expect.stringContaining("1 changed rows missing or partial"));
     expect(packet.reviewProfile).toBe("standard");
-    expect(packet.toolBudget.maxToolCalls).toBeGreaterThan(0);
+    expect(packet.toolBudget.maxInvestigationRounds).toBeGreaterThan(0);
     expect(events).toContainEqual(expect.objectContaining({
       message: "packet_hunk_truncated", data: expect.objectContaining({
         omittedChangedLineCount: 1, omittedChangedRanges: hunk.omittedChangedRanges, partialChangedLine: hunk.partialChangedLine
@@ -6023,7 +6018,7 @@ describe("phase 5 pipeline regressions", () => {
       ...fakePacket({ id: "simple-packet" }),
       reviewProfile: "simple",
       lenses: ["lang/typescript"],
-      toolBudget: { maxToolCalls: 0, maxInvestigationRounds: 0, maxResultChars: 0 }
+      toolBudget: { maxInvestigationRounds: 0, maxResultChars: 0 }
     };
 
     const results = await runLensPackets(
@@ -6041,7 +6036,7 @@ describe("phase 5 pipeline regressions", () => {
 
     expect(callCount).toBe(1);
     expect(toolCount).toBe(0);
-    expect(toolBudget).toEqual({ maxToolCalls: 0, maxInvestigationRounds: 0, maxResultChars: 0 });
+    expect(toolBudget).toEqual({ maxInvestigationRounds: 0, maxResultChars: 0 });
     expect(results).toEqual([expect.objectContaining({ packetId: "simple-packet", status: "completed" })]);
   });
 
@@ -6358,7 +6353,7 @@ describe("phase 5 pipeline regressions", () => {
     });
     expect(budgetSummary.contextPressure?.toolBudgetRejections).toBeGreaterThan(0);
     expect(budgetSummary.contextPressure?.rejectionReasons).toContainEqual(
-      expect.objectContaining({ reason: "tool_call_budget_exhausted", count: expect.any(Number) })
+      expect.objectContaining({ reason: "per_round_tool_call_limit", count: 5 })
     );
     const finalReview = readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8");
     expect(finalReview).toContain("**Local context pressure:**");
@@ -8157,7 +8152,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("uses lean guidance for six-tool and no-tool packets", () => {
     const packet = fakePacket();
-    const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxToolCalls: 0 } };
+    const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
       const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface: "six" }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
       expect(templateVersion).toBe("p7.20-six.1");
@@ -8945,12 +8940,9 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     expect(verifierBudget).toEqual({
-      maxToolCalls: 8,
       maxInvestigationRounds: 3,
-      maxResultChars: 32_000,
+      maxResultChars: 96_000,
       maxSingleToolResultChars: 6_000,
-      maxDiscoveryResultChars: 4_000,
-      reservedSourceResultChars: 4_000,
     });
   });
 
@@ -16146,7 +16138,7 @@ function fakePacket(opts: {
     labels: opts.labels ?? [],
     attentionNotes: opts.attentionNotes ?? [],
     relatedChangedContext: [],
-    toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 4000 }
+    toolBudget: { maxInvestigationRounds: 1, maxResultChars: 4000 }
   };
 }
 

@@ -360,7 +360,7 @@ describe("Anthropic request-level effort", () => {
         await expect(runner.runStructured({
           stage: 7, prompt: "Test request", schema: Type.Object({}), templateVersion: "test", timeoutMs: 5_000,
           tools: [{ ...context.tools[0]!, execute: async () => ({ text: "fixture" }) }],
-          toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 1_000 }
+          toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1_000 }
         })).rejects.toMatchObject({ code: "llm_call_failed" });
       }
       expect(captured).toHaveLength(2);

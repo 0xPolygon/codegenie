@@ -23,39 +23,22 @@ export function scaleOptionalBudgetValue(value: number | undefined, multiplier: 
 
 export function scaleToolBudget(budget: ToolBudget, multiplier: number): ToolBudget {
   const scaled: ToolBudget = {
-    maxToolCalls: scaleBudgetValue(budget.maxToolCalls, multiplier),
     maxInvestigationRounds: scaleBudgetValue(budget.maxInvestigationRounds, multiplier),
     maxResultChars: scaleBudgetValue(budget.maxResultChars, multiplier)
   };
   if (budget.maxSingleToolResultChars !== undefined) {
     scaled.maxSingleToolResultChars = scaleBudgetValue(budget.maxSingleToolResultChars, multiplier);
   }
-  if (budget.maxDiscoveryResultChars !== undefined) {
-    scaled.maxDiscoveryResultChars = scaleBudgetValue(budget.maxDiscoveryResultChars, multiplier);
-  }
-  if (budget.reservedSourceResultChars !== undefined) {
-    scaled.reservedSourceResultChars = scaleBudgetValue(budget.reservedSourceResultChars, multiplier);
-  }
-  if (budget.sourceExtension !== undefined) {
-    scaled.sourceExtension = {
-      maxToolCalls: scaleBudgetValue(budget.sourceExtension.maxToolCalls, multiplier),
-      maxResultChars: scaleBudgetValue(budget.sourceExtension.maxResultChars, multiplier)
-    };
-  }
   return scaled;
 }
 
 /**
- * Local investigation totals have one configured target and a fixed 2x ceiling.
- * Per-result limits and source targets are not multiplied. Legacy source
- * extensions are subsumed by this headroom, never added to the ceiling.
+ * Local investigation rounds have one configured target and a fixed 2x ceiling.
+ * Aggregate and per-result character limits are runtime backstops and are not multiplied.
  */
 export function hardToolBudget(soft: ToolBudget): ToolBudget {
-  const { sourceExtension: _legacyExtension, ...limits } = soft;
   return {
-    ...limits,
-    maxToolCalls: scaleBudgetValue(soft.maxToolCalls, 2),
-    maxInvestigationRounds: scaleBudgetValue(soft.maxInvestigationRounds, 2),
-    maxResultChars: scaleBudgetValue(soft.maxResultChars, 2)
+    ...soft,
+    maxInvestigationRounds: scaleBudgetValue(soft.maxInvestigationRounds, 2)
   };
 }
