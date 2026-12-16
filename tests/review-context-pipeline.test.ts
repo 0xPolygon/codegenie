@@ -64,9 +64,7 @@ function readPackets(runDir: string): ReviewPacket[] {
     .map(name => JSON.parse(readFileSync(path.join(packetDir, name), "utf8")));
 }
 
-// Captured on the assigned master base before the reviewer-context implementation.
-// The sole exception is the Stage 10 prompt after a token reservation denial
-// in Stage 7: its coverage diagnostic now classifies the skip as incomplete.
+// Pin the current prompts for reviews run without reviewer context.
 it.each(["commit intent", "no intent"] as const)("keeps all no-context prompts byte-identical with %s", async (kind) => {
   const { repo, args } = createFixture(kind);
   const home = mkdtempSync(path.join(tmpdir(), "codegenie-context-baseline-"));

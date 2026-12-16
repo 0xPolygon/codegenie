@@ -933,7 +933,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       schema: SubmitPacketReviewSchema,
       templateVersion: "test-template",
       tools: buildRepositoryToolDefinitions(fakeRepositoryTools()),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2000 },
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 },
       timeoutMs: 1000,
       telemetryContext: { workerId: "worker-1", packetId: "packet-1" }
     });
@@ -1113,7 +1113,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       schema: SubmitPacketReviewSchema,
       templateVersion: "debug-template",
       tools: buildRepositoryToolDefinitions(tools),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2000 },
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 },
       timeoutMs: 1000,
       telemetryContext: { workerId: "worker-debug", packetId: "packet-debug" }
     });
@@ -1335,7 +1335,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       runner.runStructured({
         ...submitReviewRequest("packet-rejected-tool"),
         tools: buildRepositoryToolDefinitions(tools),
-        toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2000 },
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 },
         telemetryContext: { workerId: "worker-reject", packetId: "packet-rejected-tool" }
       })
     ).resolves.toEqual({ findings: [], followUpHints: [], uncertainties: [] });
@@ -1450,7 +1450,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         ...submitReviewRequest("packet-timeout-signal"),
         timeoutMs,
         tools: [tool],
-        toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 3 }
+        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 6 }
       })).rejects.toMatchObject({ code: "llm_call_failed", context: { reason: "timeout" } });
     } finally {
       vi.useRealTimers();
@@ -1552,7 +1552,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const result = await runner.runStructured({
       ...submitReviewRequest("packet-soft-deadline"),
       tools: buildRepositoryToolDefinitions(fakeRepositoryTools()),
-      toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 2000 },
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2000 },
       timeoutMs: 150,
       telemetryContext: { workerId: "worker-1", packetId: "packet-soft-deadline" }
     });
@@ -1629,7 +1629,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({
       ...submitReviewRequest("packet-a"),
       tools: buildRepositoryToolDefinitions(fakeRepositoryTools()),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2000 },
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 },
       telemetryContext: { workerId: "w7-001", packetId: "packet-a" }
     });
     await runner.runStructured({
@@ -1931,7 +1931,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({
       ...submitReviewRequest("read-map-page-two"),
       tools: [buildSixReadRangeTool({ ...fakeRepositoryTools(), readSourceFileMap })],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2000 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 }
     });
     expect(readSourceFileMap).toHaveBeenCalledWith("decoder/model.go", undefined, cursor);
     expect(telemetry.toolCalls.map(call => call.args)).toEqual([{ path: "decoder/model.go", cursor }]);
@@ -1967,7 +1967,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       await runner.runStructured({
         ...submitReviewRequest("read-range-nested-bounds"),
         tools: [buildSixReadRangeTool(fixture.tools)],
-        toolBudget: { maxToolCalls: 8, maxInvestigationRounds: 2, maxResultChars: 4000 }
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 4000 }
       });
       expect(telemetry.toolCalls.slice(0, 2).map(call => call.args)).toEqual([
         { path, source: "head", startLine: 1, endLine: 90 },
@@ -2013,7 +2013,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         await runner.runStructured({
           ...submitReviewRequest(`read-definition-cursor-${i}`),
           tools: [buildReadDefinitionTool(fixture.tools)],
-          toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2_000 }
+          toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2_000 }
         });
       }
       expect(telemetry.toolCalls.slice(0, 2)).toMatchObject([
@@ -2070,7 +2070,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const request = {
       ...submitReviewRequest("packet-cache"),
       tools: buildRepositoryToolDefinitions(tools),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 1000 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1000 }
     };
 
     await runner.runStructured(request);
@@ -2104,7 +2104,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     for (const [i, hunk] of ["ab8", "c71", "ab8", "ab8", "c71"].entries()) {
       await runner.runStructured({ ...submitReviewRequest(`change-${i}`),
         tools: [buildSixReadChangeTool(tools, { currentHunks: [hunk] })],
-        toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 1200 } });
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1200 } });
     }
     expect(readChange.mock.calls).toEqual([[{}, ["ab8"]], [{}, ["c71"]], [selected, ["ab8"]]]);
     expect(telemetry.toolCalls.map(call => call.cacheStatus)).toEqual(["write", "write", "hit", "write", "hit"]);
@@ -2151,7 +2151,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const request = {
       ...submitReviewRequest("packet-inflight"),
       tools: buildRepositoryToolDefinitions(tools),
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 1000 }
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 1000 }
     };
 
     await Promise.all([runner.runStructured(request), runner.runStructured(request)]);
@@ -2203,7 +2203,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const request = {
       ...submitReviewRequest("packet-inflight-timeout"),
       tools: buildRepositoryToolDefinitions(tools),
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 1000 },
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 1000 },
       timeoutMs: 250
     };
     const first = runner.runStructured(request);
@@ -2265,7 +2265,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const request = {
       ...submitReviewRequest("packet-error-cache"),
       tools: [tool],
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 1000 }
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 1000 }
     };
 
     await runner.runStructured(request);
@@ -2316,7 +2316,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const request = {
       ...submitReviewRequest("packet-cache-args"),
       tools: buildRepositoryToolDefinitions(tools),
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 1000 }
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 1000 }
     };
 
     await runner.runStructured(request);
@@ -3498,7 +3498,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       const result = runner.runStructured({ ...submitReviewRequest("handoff"), timeoutMs: 1000,
         signal: worker.signal,
         tools: buildRepositoryToolDefinitions({ ...fakeRepositoryTools(), readRange: async () => ({ text: "COMPLETED_EVIDENCE", meta: { backend: "text", precision: "exact", degraded: false } }) }),
-        toolBudget: { maxToolCalls: 10, maxInvestigationRounds: 10, maxResultChars: 10000 }
+        toolBudget: { maxInvestigationRounds: 10, maxResultChars: 10000 }
       });
       const checked = mode === "success" ? expect(result).resolves.toHaveProperty("findings")
         : expect(result).rejects.toMatchObject({ code: "llm_call_failed" });
@@ -3944,7 +3944,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       templateVersion: "test", timeoutMs: 1000,
       tools: [{ name: "read_range", description: "read", parameters: Type.Object({ path: Type.String() }),
         execute: async () => ({ text: "UNIQUE_INSPECTED_SOURCE: return items[0].id;" }) }],
-      toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 10_000 },
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 10_000 },
       schemaRepair: { replaceConversation: false, buildPrompt: () => "Repair shape only; preserve the verdict." }
     });
     expect(adapter.contexts[2]).toContain("UNIQUE_INSPECTED_SOURCE");
@@ -4196,7 +4196,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       schema: SubmitPacketReviewSchema,
       templateVersion: "test-template",
       tools: [readRange],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 1_000 },
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1_000 },
       timeoutMs: 1_000,
       schemaRepair: {
         replaceConversation: true,
@@ -4621,11 +4621,11 @@ describe("Phase 4 Pi runner and model-call cache", () => {
 
     await runner.runStructured({
       ...submitReviewRequest("same-packet"),
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 100 }
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 100 }
     });
     await runner.runStructured({
       ...submitReviewRequest("same-packet"),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 1, maxResultChars: 100 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 100 }
     });
 
     expect(cache.get).toHaveBeenCalledTimes(2);
@@ -4894,7 +4894,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await investigativeRunner.runStructured({
       ...submitReviewRequest("packet-tool-choice"),
       tools: [tool],
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 3 }
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 6 }
     });
     expect(investigative.options.map((options) => options.toolChoice)).toEqual([
       "auto",
@@ -4961,7 +4961,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       runner.runStructured({
         ...submitReviewRequest("packet-full-finalize"),
         tools: [tool],
-        toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 2, maxResultChars: (`function decisive() {\n${"return true;\n".repeat(200)}}`).length / 2 },
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: (`function decisive() {\n${"return true;\n".repeat(200)}}`).length },
         telemetryContext: { workerId: "worker-full", packetId: "packet-full-finalize" },
         finalization: {
           noResultInstruction: "If there are no findings, submit reviewStatus:\"no_findings\", findings: []."
@@ -5038,7 +5038,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       runner.runStructured({
         ...submitReviewRequest("packet-full-finalize"),
         tools: [tool],
-        toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 2, maxResultChars: 13 },
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 26 },
         telemetryContext: { workerId: "worker-full", packetId: "packet-full-finalize" },
         finalization: {
           noResultInstruction: "If there are no findings, submit reviewStatus:\"no_findings\", findings: []. Concrete unresolved risk may still use followUpHints or uncertainties."
@@ -5348,7 +5348,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: run.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
         hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
       await runner.runStructured({ ...submitReviewRequest("sink-variants"), tools: [tool],
-        toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 4_000 },
+        toolBudget: { maxInvestigationRounds: 3, maxResultChars: 4_000 },
         onToolResults: rows => captured.push(...rows) });
       expect(adapter.contexts[1]).toContain(component);
       expect(captured[0]?.repositoryEvidence?.[0]?.text).toBe(source);
@@ -5544,7 +5544,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       await runner.runStructured({ ...submitReviewRequest("tool-boundary"), tools: [{ name: "search_files", description: "search",
         parameters: Type.Object({ name: Type.String(), pathGlob: Type.String() }),
         execute: async () => ({ text: "x".repeat(227) + secret + " trailing text" }) }],
-        toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 4_000 },
+        toolBudget: { maxInvestigationRounds: 3, maxResultChars: 4_000 },
         onToolResults: rows => summaries.push(...rows) });
       await run.finalize({ status: "completed_full", exitCode: 0 });
       const calls = readFileSync(path.join(attached.runDir, "tool-calls.jsonl"), "utf8");
@@ -5943,11 +5943,60 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({ ...submitReviewRequest("packet-no-closeout"), tools: [{
       name: "read_range", description: "read", parameters: Type.Object({ path: Type.String() }),
       execute: vi.fn(async () => ({ text: "line 1", meta: { backend: "text" as const, precision: "exact" as const, degraded: false } }))
-    }], toolBudget: { maxToolCalls: 20, maxInvestigationRounds: 6, maxResultChars: 48000 } });
+    }], toolBudget: { maxInvestigationRounds: 6, maxResultChars: 48000 } });
     expect(adapter.contexts).toHaveLength(4);
-    expect(adapter.contexts[3]).toContain("Local investigation target remaining: 17 tool calls; 3 investigation rounds");
+    expect(JSON.parse(adapter.contexts[3]!).at(-1)).toMatchObject({ role: "toolResult" });
     expect(adapter.contexts[3]).not.toContain("Only continue if the next repository tool call");
     expect(telemetry.events.some(event => event.message === "post_tool_close_nudge")).toBe(false);
+  });
+
+  it.each([7, 9] as const)("sends no budget notice on the Stage %i wire before the hard stop", async stage => {
+    const telemetry = fakeTelemetry();
+    const requests: Array<Array<{ role: string; content: unknown }>> = [];
+    const submit = stage === 7 ? validSubmitReviewCall("done") : validSubmitVerdictCall("done");
+    const execute = vi.fn(async () => ({ text: "source" }));
+    vi.stubEnv("OPENROUTER_API_KEY", "synthetic-key");
+    try {
+      const runner = await createPiRunner({
+        llmConfig: { provider: "openrouter", model: "openai/gpt-6-luna", reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+        fetchForCall: () => ({ fetch: async (input, init) => {
+          const { messages } = await new Request(input, init).json() as { messages: typeof requests[number] };
+          const round = requests.push(messages);
+          const call = round === 5 ? submit : { name: "read_range", arguments: { path: `src/${round}.ts` } };
+          const id = `chatcmpl-${round}`;
+          const chunk = { id, object: "chat.completion.chunk", created: 1, model: "openai/gpt-6-luna" };
+          const turn = { ...chunk, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: `call-${round}`,
+            type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } }] }, finish_reason: "tool_calls" }] };
+          const usage = { ...chunk, choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: 0.0001 } };
+          return new Response(`data: ${JSON.stringify(turn)}\n\ndata: ${JSON.stringify(usage)}\n\ndata: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } });
+        } }),
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+      const request = stage === 7 ? submitReviewRequest("budget-wire")
+        : { stage, prompt: "verify", schema: SubmitVerificationVerdictSchema, templateVersion: "test" };
+      await runner.runStructured({
+        ...request, timeoutMs: 5_000,
+        tools: [{ name: "read_range", description: "Read source", parameters: Type.Object({ path: Type.String() }), execute }],
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 100 }
+      });
+      const userText = (i: number) => requests[i]?.filter(message => message.role === "user").map(message => message.content);
+      expect(requests).toHaveLength(5);
+      expect(userText(0)).toEqual([request.prompt]);
+      expect(userText(1)).toEqual([request.prompt]);
+      expect(requests[1]?.at(-1)?.role).toBe("tool");
+      expect(userText(2)).toEqual([request.prompt]);
+      expect(requests[2]?.at(-1)?.role).toBe("tool");
+      expect(userText(3)).toEqual([request.prompt]);
+      expect(requests[3]?.at(-1)?.role).toBe("tool");
+      expect(userText(4)).toContain("No further repository tool calls are allowed; submit your result now.");
+      expect(JSON.stringify(requests)).not.toContain("Investigation target reached");
+      expect(execute).toHaveBeenCalledTimes(4);
+      expect(telemetry.events.filter(event => event.message === "tool_budget_initial")).toHaveLength(1);
+      expect(telemetry.events.filter(event => event.message === "tool_budget_remaining")).toHaveLength(4);
+      expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("allows a source-read recovery after crossing the outline batch soft target", async () => {
@@ -5965,19 +6014,19 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({ ...submitReviewRequest("outline-refusals"), tools: [
       { name: "read_file_outline", description: "outline", parameters: Type.Object({ path: Type.String() }), execute: outline },
       { name: "read_range", description: "read", parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }), execute: read }
-    ], toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 4000, sourceExtension: { maxToolCalls: 1, maxResultChars: 4000 } } });
+    ], toolBudget: { maxInvestigationRounds: 1, maxResultChars: 4000 } });
     expect(outline).toHaveBeenCalledTimes(3);
     expect(read).toHaveBeenCalledTimes(1);
-    expect(adapter.contexts[1]).toContain("target has been reached");
+    expect(adapter.contexts[1]).not.toContain("Investigation target reached");
     expect(adapter.toolNames[1]).toContain("read_range");
-    expect(telemetry.toolCalls[3]).toMatchObject({ status: "ok", budgetState: { toolCallsUsed: 3, maxToolCalls: 4 } });
+    expect(telemetry.toolCalls[3]).toMatchObject({ status: "ok", budgetState: { toolCallsUsed: 3, investigationRoundsUsed: 2, maxInvestigationRounds: 2 } });
     expect(telemetry.events.filter(event => event.message === "tool_budget_extension_granted")).toHaveLength(0);
   });
 
   it.each([
-    { profile: "standard", softCalls: 4, softChars: 10_000, batches: [[1934], [5875], [859, 6337, 979]], calls: 3, rounds: 1, chars: 4016 },
-    { profile: "investigate", softCalls: 6, softChars: 12_000, batches: [[1228], [2568, 6112, 3073, 1461, 340]], calls: 6, rounds: 2, chars: 9218 }
-  ])("shows positive hard calls, rounds and characters after the $profile target reaches zero", async fixture => {
+    { profile: "standard", backstopChars: 80_000, batches: [[1934], [5875], [859, 6337, 979]], rounds: 1, chars: 64_016 },
+    { profile: "investigate", backstopChars: 96_000, batches: [[1228], [2568, 6112, 3073, 1461, 340]], rounds: 2, chars: 81_218 }
+  ])("emits no wrap-up line at the $profile soft round target and retains telemetry", async fixture => {
     const telemetry = fakeTelemetry();
     const lengths = new Map<string, number>();
     const assistantTurns = fixture.batches.map((batch, round) => assistant(batch.map((length, index): PiToolCall => {
@@ -5990,24 +6039,20 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-    const scopedNotice = "The local investigation target has been reached. Continue only while a removed or added line in this packet's hunks is still unaccounted for; then submit.";
-    await runner.runStructured({ ...submitReviewRequest("soft-budget-fixture"), finalization: { softTargetNotice: scopedNotice }, tools: [{
+    await runner.runStructured({ ...submitReviewRequest("soft-budget-fixture"), tools: [{
       name: "read_change", description: "read", parameters: Type.Object({ hunkId: Type.Optional(Type.String()) }),
       execute: async args => {
         const { hunkId } = args as { hunkId?: string };
         return { text: "x".repeat(lengths.get(hunkId ?? "directory")!) };
       }
     }], toolBudget: {
-      maxToolCalls: fixture.softCalls, maxInvestigationRounds: 2, maxResultChars: fixture.softChars,
-      maxDiscoveryResultChars: 4000, reservedSourceResultChars: 4000
+      maxInvestigationRounds: 2, maxResultChars: fixture.backstopChars
     } });
 
-    const expected = { toolCalls: fixture.calls, investigationRounds: fixture.rounds, resultChars: fixture.chars };
-    const finalNotice = JSON.parse(adapter.contexts.at(-1)!).at(-1).content as string;
-    expect(finalNotice).toContain("Local investigation target remaining: 0 tool calls; 0 investigation rounds; 0 result characters");
-    expect(finalNotice).toContain(`Hard limits remaining: ${expected.toolCalls} tool calls; ${expected.investigationRounds} investigation rounds; ${expected.resultChars} result characters.`);
-    expect(finalNotice).toContain(scopedNotice);
-    expect(finalNotice).not.toContain("Finish with the evidence collected where possible");
+    const expected = { investigationRounds: fixture.rounds, resultChars: fixture.chars };
+    const notices = (JSON.parse(adapter.contexts.at(-1)!) as Array<{ role: string; content: string }>)
+      .filter(message => message.role === "user").map(message => message.content);
+    expect(notices).toEqual(["review soft-budget-fixture"]);
     expect(telemetry.events.some(event => event.message === "post_tool_close_nudge")).toBe(false);
     expect(adapter.toolNames.at(-1)).toContain("read_change");
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").at(-1)?.data).toMatchObject({
@@ -6017,11 +6062,11 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.toolCalls.every(call => call.status === "ok")).toBe(true);
   });
 
-  it("bounds invalid requests separately without consuming source-call slots", async () => {
+  it("bounds invalid requests separately with a fixed refusal limit without consuming executed-call counts", async () => {
     const telemetry = fakeTelemetry();
     const read = vi.fn(async () => ({ text: "source" }));
     const adapter = scriptedAdapter([
-      assistant(Array.from({ length: 4 }, (_, i) => ({ type: "toolCall" as const, id: `invalid-${i}`, name: "read_range", arguments: {} }))),
+      assistant(Array.from({ length: 8 }, (_, i) => ({ type: "toolCall" as const, id: `invalid-${i}`, name: "read_range", arguments: {} }))),
       assistant([validSubmitReviewCall("done")])
     ]);
     const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
@@ -6029,10 +6074,12 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("invalid-request-limit"), tools: [{ name: "read_range", description: "read",
       parameters: Type.Object({ path: Type.String() }), execute: read }],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 10, maxResultChars: 100, sourceExtension: { maxToolCalls: 1, maxResultChars: 100 } } });
+      toolBudget: { maxInvestigationRounds: 10, maxResultChars: 100 } });
     expect(read).not.toHaveBeenCalled();
-    expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "tool_refusal_limit_reached" }));
-    expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "tool_budget_remaining", data: expect.objectContaining({ ordinaryCalls: 2, resultChars: 100, rejectedCalls: 4 }) }));
+    expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "tool_refusal_limit_reached",
+      data: expect.objectContaining({ rejectedToolCalls: 8, maxRejectedToolCalls: 8 }) }));
+    expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "tool_budget_remaining",
+      data: expect.objectContaining({ rejectionLimit: 8, rejectedCalls: 8, hardRemaining: { investigationRounds: 19, resultChars: 100 } }) }));
     expect(adapter.toolNames[1]).toEqual(["submit_review"]);
   });
 
@@ -6050,7 +6097,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     let summaries: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
     await runner.runStructured({ ...submitReviewRequest("correct-invalid-range"), onToolResults: results => { summaries = results; },
       tools: [{ name: "read_range", description: "read", parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }), execute }],
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 2, maxResultChars: 1000 } });
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1000 } });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(adapter.contexts[1]).toContain("startLine");
     expect(telemetry.toolCalls[0]).toMatchObject({ errorCode: "invalid_args", backendExecuted: false });
@@ -6058,7 +6105,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(unresolvedToolDiagnostic(7, summaries, "packet")).toBeUndefined();
   });
 
-  it("caps discovery matches while preserving an ordinary source read in the same batch", async () => {
+  it("caps single large tool results via maxSingleToolResultChars while preserving later reads in the same batch", async () => {
     const telemetry = fakeTelemetry();
     const adapter = scriptedAdapter([
       assistant([
@@ -6069,52 +6116,20 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-    const source = "source branch\n".repeat(100);
-    await runner.runStructured({ ...submitReviewRequest("bounded-discovery"), tools: [
+    const source = "source branch\n".repeat(40);
+    await runner.runStructured({ ...submitReviewRequest("bounded-single-result"), tools: [
       { name: "search_files", description: "search", parameters: Type.Object({}), execute: async () => ({ text: "large search",
         searchResults: Array.from({ length: 80 }, (_, i) => ({ path: `src/a${i}.ts`, line: 1, column: 1, matchText: "a matching definition" })),
         meta: { backend: "text" as const, precision: "text" as const, degraded: false } }) },
       { name: "read_range", description: "read", parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }), execute: async () => ({ text: source }) }
-    ], toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 1, maxResultChars: 4000, maxDiscoveryResultChars: 1000, reservedSourceResultChars: 2000 } });
+    ], toolBudget: { maxInvestigationRounds: 1, maxResultChars: 4000, maxSingleToolResultChars: 1000 } });
     expect(telemetry.toolCalls[0]).toMatchObject({ status: "ok", truncated: true });
     expect(telemetry.toolCalls[0]!.resultChars).toBeLessThanOrEqual(1000);
     expect(telemetry.toolCalls[1]).toMatchObject({ status: "ok", resultChars: source.length });
-    expect(adapter.contexts[0]).toContain("Discovery per-result cap: 1000");
+    expect(telemetry.events.find(event => event.message === "tool_budget_initial")?.data).toMatchObject({ maxSingleToolResultChars: 1000 });
   });
 
-  it.each([
-    { size: 1000, kind: "source", remainingReserve: 3000, discovery: 6000 },
-    { size: 4000, kind: "source", remainingReserve: 0, discovery: 6000 },
-    { size: 8000, kind: "source", remainingReserve: 0, discovery: 2000 },
-    { size: 1000, kind: "error", remainingReserve: 4000, discovery: 5000 },
-    { size: 1000, kind: "missing", remainingReserve: 4000, discovery: 5000 },
-    { size: 1000, kind: "empty", remainingReserve: 4000, discovery: 5000 }
-  ])("credits delivered source against the reserve, not errors/empty lookups: $kind/$size", async ({ size, kind, remainingReserve, discovery }) => {
-    const telemetry = fakeTelemetry();
-    const adapter = scriptedAdapter([
-      assistant([{ type: "toolCall", id: "source", name: "read_range", arguments: {} }]),
-      assistant([{ type: "toolCall", id: "search", name: "search_files", arguments: {} }]),
-      assistant([validSubmitReviewCall("done")])
-    ]);
-    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-    await runner.runStructured({ ...submitReviewRequest("reserve-credit"), tools: [
-      { name: "read_range", description: "read", parameters: Type.Object({}), execute: async () => ({ text: "s".repeat(size),
-        ...(kind === "error" ? { isError: true } : {}),
-        meta: { backend: "text" as const, precision: "text" as const, degraded: false,
-          lookupStatus: kind === "missing" ? "not_found" as const : "found" as const,
-          deliveryStatus: kind === "empty" ? "empty" as const : "full" as const } }) },
-      { name: "search_files", description: "search", parameters: Type.Object({}), execute: async () => ({ text: "hit" }) }
-    ], toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 10000, reservedSourceResultChars: 4000 } });
-    expect(telemetry.toolCalls[1]).toMatchObject({ status: "ok", budgetState: {
-      remainingSourceReserveChars: remainingReserve, toolResultCharLimit: 20000 - size
-    } });
-    expect(telemetry.events.filter(event => event.message === "tool_budget_remaining")[0]?.data)
-      .toMatchObject({ remainingSourceReserveChars: remainingReserve, discoveryResultChars: discovery });
-  });
-
-  it.each(["find_definition", "read_definition"])("does not credit or retain incomplete %s results", async name => {
+  it.each(["find_definition", "read_definition"])("does not retain incomplete %s results as evidence", async name => {
     const telemetry = fakeTelemetry();
     const adapter = scriptedAdapter([
       assistant([{ type: "toolCall", id: "lookup", name, arguments: {} }]),
@@ -6132,36 +6147,13 @@ describe("Phase 4 Pi runner and model-call cache", () => {
           sourceUsed: "head" as const, deliveryStatus: "full" as const } }) },
       { name: "search_files", description: "search", parameters: Type.Object({}), execute: async () => ({ text: "hit" }) }
     ], onToolResults: results => captured.push(...results),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 10000, reservedSourceResultChars: 4000 } });
-    expect(telemetry.toolCalls[1]).toMatchObject({ budgetState: { remainingSourceReserveChars: 4000, sourceResultCharsUsed: 0 } });
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 10000 } });
     expect(telemetry.toolCalls[0]).toMatchObject({ lookupStatus: "incomplete" });
     expect(captured[0]).toMatchObject({ lookupStatus: "incomplete" });
     expect(captured[0]!.repositoryEvidence).toBeUndefined();
   });
 
-  it("allows a final discovery request after the source reserve has already been satisfied", async () => {
-    const telemetry = fakeTelemetry();
-    const calls = [1198, 1497, 1927, 1215, 3941].map((size, i): PiToolCall => ({
-      type: "toolCall", id: `call-${i}`, name: i === 3 ? "list_files" : "read_range", arguments: { size }
-    }));
-    const adapter = scriptedAdapter([assistant(calls),
-      assistant([{ type: "toolCall", id: "search", name: "search_files", arguments: { size: 2000 } }]),
-      assistant([validSubmitReviewCall("done")])]);
-    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-    await runner.runStructured({ ...submitReviewRequest("reserve-regression"), tools:
-      ["read_range", "list_files", "search_files"].map(name => ({ name, description: name,
-        parameters: Type.Object({ size: Type.Number() }), execute: async (args: Record<string, unknown>) => ({ text: "s".repeat(Number(args.size)) }) })),
-      toolBudget: { maxToolCalls: 6, maxInvestigationRounds: 2, maxResultChars: 12000,
-        maxDiscoveryResultChars: 4000, reservedSourceResultChars: 4000 } });
-    expect(telemetry.toolCalls[5]).toMatchObject({ status: "ok", resultChars: 2000,
-      budgetState: { resultCharsUsed: 9778, sourceResultCharsUsed: 8563, remainingSourceReserveChars: 0, toolResultCharLimit: 4000 } });
-    expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").at(-1)?.data)
-      .toMatchObject({ resultChars: 222, discoveryResultChars: 222 });
-  });
-
-  it("reports batch consumption and the source-only reserve before the next model call", async () => {
+  it("emits no model-facing wrap-up at the soft round target and retains hard remaining telemetry", async () => {
     const telemetry = fakeTelemetry();
     const call = (line: number): PiToolCall => ({ type: "toolCall", id: `read-${line}`, name: "read_range",
       arguments: { path: "src/a.ts", startLine: line, endLine: line } });
@@ -6177,26 +6169,20 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({ ...submitReviewRequest("budget-feedback"),
       tools: [{ name: "read_range", description: "read",
         parameters: Type.Object({ path: Type.String(), startLine: Type.Number(), endLine: Type.Number() }), execute }],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 4, maxResultChars: 100,
-        reservedSourceResultChars: 20, maxSingleToolResultChars: 40,
-        sourceExtension: { maxToolCalls: 1, maxResultChars: 50 } }
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 200, maxSingleToolResultChars: 40 }
     });
-    expect(adapter.contexts[0]).toContain("2 tool calls; 4 investigation rounds; 100 result characters (80 within the discovery target)");
-    expect(adapter.contexts[1]).toContain("0 tool calls; 3 investigation rounds; 80 result characters");
-    expect(adapter.contexts[1]).toContain("target has been reached");
-    expect(adapter.contexts[1]).toContain("Per-result cap: 40 characters");
-    expect(adapter.contexts[2]).not.toContain("No further repository tool calls are allowed");
+    expect(JSON.parse(adapter.contexts[1]!).at(-1)).toMatchObject({ role: "toolResult" });
+    expect(adapter.contexts[1]).not.toContain("Investigation target reached");
+    expect(adapter.contexts[2]).toContain("No further repository tool calls are allowed; submit your result now.");
     expect(execute).toHaveBeenCalledTimes(3);
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").map(event => event.data))
       .toEqual([
-        expect.objectContaining({ ordinaryCalls: 0, investigationRounds: 3, resultChars: 80,
-          sourceResultCharsUsed: 20, remainingSourceReserveChars: 0,
-          hardRemaining: { toolCalls: 2, investigationRounds: 7, resultChars: 180 } }),
-        expect.objectContaining({ ordinaryCalls: 0, investigationRounds: 2, resultChars: 70,
-          sourceResultCharsUsed: 30, remainingSourceReserveChars: 0,
-          hardRemaining: { toolCalls: 1, investigationRounds: 6, resultChars: 170 } })
+        expect.objectContaining({ investigationRounds: 0, softTargetReached: true,
+          hardRemaining: { investigationRounds: 1, resultChars: 180 } }),
+        expect.objectContaining({ investigationRounds: 0, softTargetReached: true,
+          hardRemaining: { investigationRounds: 0, resultChars: 170 } })
       ]);
-    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(1);
+    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
   });
 
   it("registers the planner's line range as a portable fixed-length array", async () => {
@@ -6262,7 +6248,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
     await runner.runStructured({ ...submitReviewRequest("evidence"), tools: [tool], onToolResults: results => captured.push(...results),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2000 } });
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 } });
     expect(captured).toHaveLength(1);
     if (mode === "full") expect(captured[0]!.repositoryEvidence).toMatchObject([{ path: "store.ts", source: "base", text: "return db.list(tenantId);" }]);
     else expect(captured[0]!.repositoryEvidence).toBeUndefined();
@@ -6281,7 +6267,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
       await runner.runStructured({ stage: 9, prompt: "verify", schema: SubmitVerificationVerdictSchema, templateVersion: "test", timeoutMs: 1_000,
         tools: [tool], onToolResults: results => captured.push(...results),
-        toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 4_000 } });
+        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 4_000 } });
       expect(captured[0]?.repositoryEvidence).toMatchObject([{ path: "src/guard.ts", source: "head", lineRange: [1, 1],
         text: "export function guard() { return 1; }" }]);
       expect(adapter.contexts[1]).toContain("1\\texport function guard()");
@@ -6314,7 +6300,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("wrong-source"), tools: [tool],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 4_000 } });
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 4_000 } });
     expect(execute).toHaveBeenCalledExactlyOnceWith(corrected, expect.any(AbortSignal));
     expect(telemetry.toolCalls.map(call => call.errorCode)).toEqual(["invalid_args", undefined]);
     const results = JSON.parse(adapter.contexts[1]!).filter((message: { role: string }) => message.role === "toolResult");
@@ -6351,7 +6337,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: run.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
         hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
       await runner.runStructured({ ...submitReviewRequest("raw-invalid-args"), tools: [tool],
-        toolBudget: { maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 4_000 } });
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 4_000 } });
       await run.finalize({ status: "completed_full", exitCode: 0 });
       const lines = readFileSync(path.join(attached.runDir, "tool-calls.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(lines).toHaveLength(4);
@@ -6386,7 +6372,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("raw-parse-error"), tools: [tool],
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 2_000 } });
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 2_000 } });
     expect(telemetry.toolCalls[0]).toMatchObject({ errorCode: "invalid_args", rawArguments: raw,
       rawArgumentsSource: "parse_error", rawArgumentsTruncated: false });
   });
@@ -6404,7 +6390,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
     await runner.runStructured({ ...submitReviewRequest("symbol-raw"), tools: [tool], onToolResults: results => captured.push(...results),
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 20_000, maxSingleToolResultChars: 12_000 } });
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 20_000, maxSingleToolResultChars: 12_000 } });
     if (size <= 8_000) expect(captured[0]?.repositoryEvidence).toMatchObject([{ text: rawSource, lineRange: [1, 1] }]);
     else expect(captured[0]?.repositoryEvidence).toBeUndefined();
   });
@@ -6428,7 +6414,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({ ...submitReviewRequest("cg-12-range-sidecar"),
       tools: buildRepositoryToolDefinitions(tools).filter(tool => tool.name === "read_range"),
       onToolResults: results => captured.push(...results), toolBudget: {
-        maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 20_000, maxSingleToolResultChars
+        maxInvestigationRounds: 2, maxResultChars: 20_000, maxSingleToolResultChars
       } });
     if (maxSingleToolResultChars === 105) {
       expect(telemetry.toolCalls[0]).toMatchObject({ degraded: false, precision: "exact", deliveryStatus: "budget_rejected", errorCode: "budget_exhausted" });
@@ -6460,7 +6446,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
     await runner.runStructured({ ...submitReviewRequest("source-revision"), tools: [tool], onToolResults: results => captured.push(...results),
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 2000 } });
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 2000 } });
     if (expected) expect(captured[0]?.repositoryEvidence?.[0]?.source).toBe(expected);
     else expect(captured[0]?.repositoryEvidence).toBeUndefined();
   });
@@ -6474,7 +6460,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("refused-definition"), tools: [tool],
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 0 } });
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 0 } });
     expect(execute).not.toHaveBeenCalled();
     expect(telemetry.toolCalls[0]).toMatchObject({ tool: "find_definition", status: "rejected" });
     expect(telemetry.toolCalls[0]).not.toHaveProperty("unparsedCandidatePaths");
@@ -6507,7 +6493,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: run.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
         hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
       await runner.runStructured({ ...submitReviewRequest("budget-status"), tools,
-        toolBudget: { maxToolCalls: 8, maxInvestigationRounds: 2, maxResultChars: 4_000 } });
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 4_000 } });
       await run.finalize({ status: "completed_full", exitCode: 0 });
       const rows = readFileSync(path.join(attached.runDir, "tool-calls.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(rows.filter(row => row.errorCode === "budget_exhausted")).toHaveLength(2);
@@ -6523,7 +6509,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       expect(summary.byTool.broken_backend.errors).toBe(1);
       const events = readFileSync(path.join(attached.runDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
       const budget = events.find(event => event.message === "tool_budget_remaining");
-      expect(budget.data.hardRemaining.toolCalls).toBe(12); // All four executed calls still consume their slots.
+      expect(budget.data.hardRemaining.investigationRounds).toBe(3);
       expect(adapter.contexts[1]).toContain("No matching line fits the search allowance.");
       expect(adapter.contexts[1]).toContain("No change row fits the allowance.");
     } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -6543,7 +6529,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
     await runner.runStructured({ ...submitReviewRequest("refusal"), tools: [tool], onToolResults: results => captured.push(...results),
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: limit, maxSingleToolResultChars: limit } });
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: limit, maxSingleToolResultChars: limit } });
     expect(execute).toHaveBeenCalledTimes(limit ? 1 : 0);
     expect(captured[0]).toMatchObject({ status: "rejected", errorCode: "budget_exhausted",
       rejectionReason: "tool_result_budget_exhausted", deliveryStatus: "budget_rejected" });
@@ -6579,9 +6565,11 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("cg-12-budget"), tools: [tool],
-      toolBudget: { maxToolCalls: 6, maxInvestigationRounds: 4, maxResultChars: 12_000 } });
+      toolBudget: { maxInvestigationRounds: 4, maxResultChars: 24_000 } });
     expect(execute).toHaveBeenCalledTimes(3);
-    expect(adapter.contexts[1]).toContain("Hard limits remaining: 10 tool calls; 7 investigation rounds; 105 result characters.");
+    expect(telemetry.events.filter(event => event.message === "tool_budget_remaining")[0]?.data).toMatchObject({
+      hardRemaining: { investigationRounds: 7, resultChars: 105 }
+    });
     expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused.");
     expect(adapter.contexts[2]).toContain("next undelivered line: 405");
     expect(adapter.toolNames[2]).toEqual(["submit_review"]);
@@ -6614,7 +6602,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
         hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
       await runner.runStructured({ ...submitReviewRequest("go-06-budget"), tools: toolName === "read_range" ? [target] : [target, padding],
-        toolBudget: { maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 10_000 } });
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 20_000 } });
       expect(execute).toHaveBeenCalledTimes(2);
       expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused. Hard result characters remaining: 9.");
       expect(adapter.contexts[2]).toContain("No result was delivered; this is not a zero-match result.");
@@ -6644,7 +6632,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
         hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
       await runner.runStructured({ ...submitReviewRequest("go-06-hostmem"), tools: [definition, padding],
-        toolBudget: { maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 10_000 } });
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 20_000 } });
       expect(adapter.contexts[2]).toContain("Hard result characters remaining: 9.");
       expect(adapter.contexts[2]).toContain("No result was delivered; this is not a zero-match result.");
       expect(adapter.toolNames[2]).toEqual(["submit_review"]);
@@ -6665,7 +6653,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("withheld-source"), tools: [tool],
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 1_000, maxSingleToolResultChars: 500 } });
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 1_000, maxSingleToolResultChars: 500 } });
     expect(adapter.contexts[1]).toContain("No result was delivered");
     expect(adapter.contexts[1]).not.toContain("src/long.ts@head:41");
     expect(telemetry.toolCalls[0]).toMatchObject({ status: "rejected", errorCode: "budget_exhausted", deliveryStatus: "budget_rejected" });
@@ -6689,7 +6677,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("per-result-cap"), tools: [tool],
-      toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 2000, maxSingleToolResultChars: 200 } });
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2000, maxSingleToolResultChars: 200 } });
     expect(execute).toHaveBeenCalledTimes(2);
     expect(adapter.contexts[1]).toContain("Narrow the request");
     expect(adapter.contexts[1]).not.toContain("The result budget is used up");
@@ -6721,7 +6709,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
         telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter, toolResultCache: createToolResultCache(),
         hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-      const toolBudget = { maxToolCalls: 2, maxInvestigationRounds: 1, maxResultChars: 200 };
+      const toolBudget = { maxInvestigationRounds: 1, maxResultChars: 400 };
       await runner.runStructured({ ...submitReviewRequest("prioritize-changed-source"), tools: [tool], toolBudget });
       const [read] = telemetry.toolCalls;
       expect(read).toMatchObject({ status: "ok", deliveryStatus: "truncated", truncated: true, budgetState: { remainingResultChars: 400 } });
@@ -6773,7 +6761,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
 
     for (const limit of [text.length, 205, 10]) {
       await runner.runStructured({ ...submitReviewRequest("record-packing-" + limit), tools: [tool],
-        toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 1000, maxSingleToolResultChars: limit } });
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1000, maxSingleToolResultChars: limit } });
     }
 
     expect(execute).toHaveBeenCalledTimes(1);
@@ -6789,7 +6777,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     ]);
   });
 
-  it.each(["tool_call_budget_exhausted", "investigation_round_budget_exhausted"])(
+  it.each(["per_round_tool_call_limit", "tool_call_budget_exhausted", "investigation_round_budget_exhausted"])(
     "preserves required tool failures behind a completed packet's %s refusal", rejectionReason => {
       const refusal = { id: "refused", tool: "read_range", target: "a.ts", status: "rejected" as const,
         resultChars: 0, errorCode: "budget_exhausted" as const, rejectionReason };
@@ -6818,7 +6806,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter, toolResultCache: createToolResultCache(),
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     for (const limit of [1200, 6000]) await runner.runStructured({ ...submitReviewRequest(`search-${limit}`), tools: [tool],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: limit, maxSingleToolResultChars: limit } });
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: limit, maxSingleToolResultChars: limit } });
     const delivered = [adapter.contexts[1]!, adapter.contexts[3]!].map(context => {
       const messages = JSON.parse(context) as Array<{role: string; content: Array<{ text: string }>}>;
       const text = messages.find(message => message.role === "toolResult")!.content[0]!.text;
@@ -6869,7 +6857,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({
       ...submitReviewRequest("packet-budget"),
       tools: [tool],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 0 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 0 }
     });
 
     expect(execute).not.toHaveBeenCalled();
@@ -6878,7 +6866,6 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       degradationReason: "tool_result_budget_exhausted",
       budgetState: {
         toolCallsUsed: 0,
-        maxToolCalls: 4,
         investigationRoundsUsed: 1,
         maxInvestigationRounds: 4,
         resultCharsUsed: 0,
@@ -6946,8 +6933,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         { name: "read_range", description: "read", parameters: Type.Object({ path: Type.String() }), execute: read }
       ],
       toolBudget: {
-        maxToolCalls: 4, maxInvestigationRounds: 2,
-        maxResultChars: 6, reservedSourceResultChars: 10
+        maxInvestigationRounds: 2,
+        maxResultChars: 12
       }
     });
 
@@ -6981,45 +6968,67 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     }
   });
 
-  it.each([7, 9] as const)("permits continuation past each soft target and finalizes at each hard ceiling in stage %i", async stage => {
-    for (const dimension of ["maxToolCalls", "maxInvestigationRounds", "maxResultChars"] as const) {
-      const telemetry = fakeTelemetry();
-      const execute = vi.fn(async () => ({ text: "0123456789" }));
-      const read = (id: string): PiToolCall => ({ type: "toolCall", id, name: "read_range", arguments: { path: "policy.custom" } });
-      const adapter = scriptedAdapter([
-        assistant([read("first")]), assistant([read("continuation")]),
-        assistant([stage === 7 ? validSubmitReviewCall("done") : validSubmitVerdictCall("done")])
-      ]);
-      const soft = { maxToolCalls: 10, maxInvestigationRounds: 10, maxResultChars: 1000,
-        [dimension]: dimension === "maxResultChars" ? 10 : 1 };
-      const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
-        toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-      const common = { tools: [{ name: "read_range", description: "read", parameters: Type.Object({ path: Type.String() }), execute }],
-        toolBudget: { ...soft, sourceExtension: { maxToolCalls: 100, maxResultChars: 10000 } }, timeoutMs: 1000 };
-      if (stage === 7) await runner.runStructured({ ...submitReviewRequest("soft-hard"), ...common });
-      else await runner.runStructured({ stage: 9, prompt: "verify", schema: SubmitVerificationVerdictSchema, templateVersion: "test", ...common });
+  it.each([7, 9] as const)("permits continuation past the soft round target and finalizes at the hard round ceiling in stage %i", async stage => {
+    const telemetry = fakeTelemetry();
+    const execute = vi.fn(async () => ({ text: "0123456789" }));
+    const read = (id: string): PiToolCall => ({ type: "toolCall", id, name: "read_range", arguments: { path: "policy.custom" } });
+    const adapter = scriptedAdapter([
+      assistant([read("first")]), assistant([read("continuation")]),
+      assistant([stage === 7 ? validSubmitReviewCall("done") : validSubmitVerdictCall("done")])
+    ]);
+    const soft = { maxInvestigationRounds: 1, maxResultChars: 1000 };
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    const common = { tools: [{ name: "read_range", description: "read", parameters: Type.Object({ path: Type.String() }), execute }],
+      toolBudget: soft, timeoutMs: 1000 };
+    if (stage === 7) await runner.runStructured({ ...submitReviewRequest("soft-hard"), ...common });
+    else await runner.runStructured({ stage: 9, prompt: "verify", schema: SubmitVerificationVerdictSchema, templateVersion: "test", ...common });
 
-      expect(adapter.toolNames[1]).toContain("read_range");
-      expect(adapter.toolNames[2]).toEqual([submitToolNameForStage(stage)]);
-      expect(adapter.contexts[1]).toContain("target has been reached");
-      expect(adapter.contexts[2]).toContain(dimension === "maxResultChars"
-        ? "The result budget is used up; further calls will be refused."
-        : "No further repository tool calls are allowed");
-      expect(telemetry.toolCalls.map(call => call.status)).toEqual(["ok", "ok"]);
-      // A cache hit still spends one call and ten delivered characters.
-      expect(execute).toHaveBeenCalledTimes(1);
-      expect(telemetry.toolCalls[1]).toMatchObject({ cacheStatus: "hit" });
-      expect(telemetry.modelCalls[2]).toMatchObject({ kind: "finalize" });
-      const initial = telemetry.events.find(event => event.message === "tool_budget_initial")?.data;
-      expect(initial).toMatchObject({ softLimits: soft, hardLimits: {
-        maxToolCalls: soft.maxToolCalls * 2, maxInvestigationRounds: soft.maxInvestigationRounds * 2,
-        maxResultChars: soft.maxResultChars * 2 } });
-      expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(1);
-      expect(telemetry.events.some(event => event.message === "tool_budget_extension_granted")).toBe(false);
-      expect(adapter.contexts[0]).toContain(`${soft.maxToolCalls} tool calls; ${soft.maxInvestigationRounds} investigation rounds; ${soft.maxResultChars} result characters`);
-      expect(adapter.contexts[0]).not.toContain(`${soft.maxResultChars * 2} result characters`);
-    }
+    expect(adapter.toolNames[1]).toContain("read_range");
+    expect(adapter.toolNames[2]).toEqual([submitToolNameForStage(stage)]);
+    expect(adapter.contexts[1]).not.toContain("Investigation target reached");
+    expect(JSON.parse(adapter.contexts[1]!).at(-1)).toMatchObject({ role: "toolResult" });
+    expect(adapter.contexts[2]).toContain("No further repository tool calls are allowed");
+    expect(telemetry.toolCalls.map(call => call.status)).toEqual(["ok", "ok"]);
+    // A cache hit still spends one call and ten delivered characters.
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(telemetry.toolCalls[1]).toMatchObject({ cacheStatus: "hit" });
+    expect(telemetry.modelCalls[2]).toMatchObject({ kind: "finalize" });
+    const initial = telemetry.events.find(event => event.message === "tool_budget_initial")?.data;
+    expect(initial).toMatchObject({ softLimits: { maxInvestigationRounds: soft.maxInvestigationRounds }, hardLimits: {
+      maxInvestigationRounds: soft.maxInvestigationRounds * 2,
+      maxResultChars: soft.maxResultChars } });
+    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
+    expect(telemetry.events.some(event => event.message === "tool_budget_extension_granted")).toBe(false);
+    expect(JSON.parse(adapter.contexts[0]!)).toEqual([{ role: "user", content: stage === 7 ? "review soft-hard" : "verify", timestamp: 0 }]);
+  });
+
+  it("treats maxResultChars as a runtime-only hard backstop without emitting a soft wrap-up before soft rounds", async () => {
+    const telemetry = fakeTelemetry();
+    const adapter = scriptedAdapter([
+      assistant([{ type: "toolCall", id: "r1", name: "read_range", arguments: { size: 90 } }]),
+      assistant([{ type: "toolCall", id: "r2", name: "read_range", arguments: { size: 10 } }]),
+      assistant([validSubmitReviewCall("done")])
+    ]);
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    await runner.runStructured({ ...submitReviewRequest("char-backstop"), tools: [{
+      name: "read_range", description: "read", parameters: Type.Object({ size: Type.Number() }),
+      execute: async (args: Record<string, unknown>) => ({ text: "x".repeat(Number(args.size)) })
+    }], toolBudget: { maxInvestigationRounds: 3, maxResultChars: 100 } });
+
+    expect(adapter.contexts[1]).not.toContain("Investigation target reached");
+    expect(JSON.parse(adapter.contexts[1]!).at(-1)).toMatchObject({ role: "toolResult" });
+    expect(adapter.toolNames[1]).toContain("read_range");
+    expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused.");
+    expect(adapter.toolNames[2]).toEqual(["submit_review"]);
+    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
+    expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").map(event => event.data)).toEqual([
+      expect.objectContaining({ softTargetReached: false, hardRemaining: { investigationRounds: 5, resultChars: 10 } }),
+      expect.objectContaining({ softTargetReached: false, hardRemaining: { investigationRounds: 4, resultChars: 0 } })
+    ]);
   });
 
   it("delivers the full requested search after 11,996 characters without treating soft pressure as an evidence gap", async () => {
@@ -7039,9 +7048,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       onToolResults: results => summaries.push(...results), tools: [
         { name: "read_range", description: "read", parameters: Type.Object({ size: Type.Number() }), execute: async (args: Record<string, unknown>) => ({ text: "s".repeat(Number(args.size)) }) },
         { name: "search_files", description: "search", parameters: Type.Object({}), execute: async () => ({ text: JSON.stringify(matches), searchResults: matches }) }
-      ], toolBudget: { maxToolCalls: 6, maxInvestigationRounds: 2, maxResultChars: 12000,
-        reservedSourceResultChars: 4000, maxDiscoveryResultChars: 4000 } });
-    expect(telemetry.toolCalls[3]).toMatchObject({ status: "ok", budgetState: { resultCharsUsed: 11996, toolResultCharLimit: 4000 } });
+      ], toolBudget: { maxInvestigationRounds: 2, maxResultChars: 24000 } });
+    expect(telemetry.toolCalls[3]).toMatchObject({ status: "ok", budgetState: { resultCharsUsed: 11996, toolResultCharLimit: 12004 } });
     expect(adapter.contexts[2]).toContain("decisive evidence");
     expect(adapter.toolNames[2]).toContain("search_files");
     expect(unresolvedToolDiagnostic(7, summaries, "four-chars-left")).toBeUndefined();
@@ -7059,14 +7067,14 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => ++checkpoints === 1 ? "ok" : "exhausted", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("global-stop"), tools: [
       { name: "read_range", description: "read", parameters: Type.Object({}), execute: async () => ({ text: "source" }) }
-    ], toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 100 } });
+    ], toolBudget: { maxInvestigationRounds: 1, maxResultChars: 100 } });
     expect(checkpoints).toBe(2);
     expect(adapter.toolNames[1]).toEqual(["submit_review"]);
     expect(telemetry.toolCalls).toHaveLength(1);
     expect(telemetry.modelCalls[1]).toMatchObject({ kind: "finalize" });
   });
 
-  it.each(["maxToolCalls", "maxInvestigationRounds", "maxResultChars"] as const)("keeps zero %s disabled even with legacy extensions", async dimension => {
+  it.each(["maxInvestigationRounds", "maxResultChars"] as const)("keeps zero %s disabled", async dimension => {
     const telemetry = fakeTelemetry();
     const execute = vi.fn(async () => ({ text: "must not run" }));
     const adapter = scriptedAdapter([
@@ -7078,19 +7086,114 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("zero-disabled"), tools: [
       { name: "read_range", description: "read", parameters: Type.Object({}), execute }
-    ], toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 100, [dimension]: 0,
-      sourceExtension: { maxToolCalls: 100, maxResultChars: 10000 } } });
+    ], toolBudget: { maxInvestigationRounds: 1, maxResultChars: 100, [dimension]: 0 } });
     expect(execute).not.toHaveBeenCalled();
     expect(telemetry.toolCalls[0]).toMatchObject({ status: "rejected", errorCode: "budget_exhausted" });
+    expect(telemetry.events.some(event => event.message === "tool_budget_soft_target_reached")).toBe(false);
   });
 
-  it("derives ceilings after boost scaling without multiplying per-result caps or source targets again", () => {
-    const soft = scaleToolBudget({ maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 10000,
-      maxSingleToolResultChars: 2000, maxDiscoveryResultChars: 1000, reservedSourceResultChars: 3000,
-      sourceExtension: { maxToolCalls: 100, maxResultChars: 100000 } }, 1.5);
-    expect(hardToolBudget(soft)).toEqual({ maxToolCalls: 12, maxInvestigationRounds: 6, maxResultChars: 30000,
-      maxSingleToolResultChars: 3000, maxDiscoveryResultChars: 1500, reservedSourceResultChars: 4500 });
-    expect(soft.maxResultChars).toBe(15000);
+  it("doubles only investigation rounds after boost scaling and leaves character limits unchanged", () => {
+    const soft = scaleToolBudget({ maxInvestigationRounds: 2, maxResultChars: 96_000,
+      maxSingleToolResultChars: 6_000, maxDiscoveryResultChars: 4_000 }, 1.5);
+    expect(soft).toEqual({ maxInvestigationRounds: 3, maxResultChars: 144_000, maxSingleToolResultChars: 9_000, maxDiscoveryResultChars: 6_000 });
+    expect(hardToolBudget(soft)).toEqual({ maxInvestigationRounds: 6, maxResultChars: 144_000, maxSingleToolResultChars: 9_000, maxDiscoveryResultChars: 6_000 });
+  });
+
+  it("clips broad find_usages and search_files deliveries at the discovery cap with truncation/recovery metadata while source reads keep the shared pool", async () => {
+    const usagesFile = `export function sharedHelper(arg: string) { return arg; }\n${
+      Array.from({ length: 80 }, (_, i) => `export function caller${i}() { return sharedHelper("payload-${i}-${"x".repeat(80)}"); }`).join("\n")
+    }\n`;
+    const fixture = await textRepository({ "src/callers.ts": usagesFile });
+    try {
+      const findUsages = buildFindUsagesTool(fixture.tools);
+      const searchMatches = Array.from({ length: 80 }, (_, i) => ({
+        path: `src/match-${i}.ts`, line: i + 1, column: 1, matchText: `sharedHelper("search-payload-${i}-${"y".repeat(60)}")`
+      }));
+      const searchFiles: ToolDefinition = {
+        name: "search_files",
+        description: "search",
+        parameters: Type.Object({ query: Type.String() }),
+        execute: async () => ({
+          text: JSON.stringify(searchMatches),
+          searchResults: searchMatches,
+          meta: { backend: "text" as const, precision: "text" as const, degraded: false }
+        })
+      };
+      const largeSource = "export const decisiveLine = true;\n".repeat(250);
+      const readRange: ToolDefinition = {
+        name: "read_range",
+        description: "read",
+        parameters: Type.Object({ path: Type.String() }),
+        execute: async () => ({ text: largeSource, meta: { backend: "text" as const, precision: "exact" as const, degraded: false } })
+      };
+      const readChange: ToolDefinition = {
+        name: "read_change",
+        description: "change",
+        parameters: Type.Object({ hunkId: Type.Optional(Type.String()) }),
+        execute: async (args: Record<string, unknown>) => ({ text: args.hunkId ? "h".repeat(6_000) : "dir" })
+      };
+      const adapter = scriptedAdapter([
+        assistant([
+          { type: "toolCall", id: "broad-usages", name: "find_usages", arguments: { name: "sharedHelper", pathGlob: "src/callers.ts" } },
+          { type: "toolCall", id: "broad-search", name: "search_files", arguments: { query: "sharedHelper" } },
+          { type: "toolCall", id: "dir-change", name: "read_change", arguments: {} },
+          { type: "toolCall", id: "hunk-change", name: "read_change", arguments: { hunkId: "h1" } },
+          { type: "toolCall", id: "large-read", name: "read_range", arguments: { path: "src/callers.ts" } }
+        ]),
+        assistant([validSubmitReviewCall("done")])
+      ]);
+      const telemetry = fakeTelemetry();
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        toolResultCache: createToolResultCache(),
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+
+      await runner.runStructured({
+        ...submitReviewRequest("discovery-per-call-clip"),
+        tools: [findUsages, searchFiles, readChange, readRange],
+        toolBudget: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
+      });
+
+      // Broad find_usages is clipped to 4,000 chars with cursor recovery metadata.
+      expect(telemetry.toolCalls[0]).toMatchObject({
+        tool: "find_usages", status: "ok", truncated: true,
+        budgetState: expect.objectContaining({ maxDiscoveryResultChars: 4_000, toolResultCharLimit: 4_000 })
+      });
+      expect(telemetry.toolCalls[0]!.resultChars).toBeLessThanOrEqual(4_000);
+      expect(telemetry.toolCalls[0]!.usageDelivery?.discoveredRows).toBeGreaterThan(telemetry.toolCalls[0]!.usageDelivery?.deliveredRows ?? 0);
+      expect(adapter.contexts[1]).toContain("Continue with cursor");
+
+      // Broad search_files is clipped to 4,000 chars with truncation metadata.
+      expect(telemetry.toolCalls[1]).toMatchObject({
+        tool: "search_files", status: "ok", truncated: true,
+        budgetState: expect.objectContaining({ maxDiscoveryResultChars: 4_000, toolResultCharLimit: 4_000 })
+      });
+      expect(telemetry.toolCalls[1]!.resultChars).toBeLessThanOrEqual(4_000);
+      expect(telemetry.toolCalls[1]!.omittedCount).toBeGreaterThan(0);
+
+      // Directory read_change gets the discovery cap; selector read_change and read_range keep the shared pool.
+      expect(telemetry.toolCalls[2]).toMatchObject({
+        tool: "read_change", status: "ok",
+        budgetState: expect.objectContaining({ toolResultCharLimit: 4_000 })
+      });
+      expect(telemetry.toolCalls[3]).toMatchObject({
+        tool: "read_change", status: "ok", resultChars: 6_000
+      });
+      expect(telemetry.toolCalls[3]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
+      expect(telemetry.toolCalls[4]).toMatchObject({
+        tool: "read_range", status: "ok", resultChars: largeSource.length
+      });
+      expect(telemetry.toolCalls[4]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
+      // No model-facing budget text was injected on initial turn or after round 1.
+      const userMessages = (JSON.parse(adapter.contexts[1]!) as Array<{ role: string; content: string }>)
+        .filter(message => message.role === "user").map(message => message.content);
+      expect(userMessages).toEqual(["review discovery-per-call-clip"]);
+    } finally { fixture.dispose(); }
   });
 
   it("does not treat repository safety rejections as source budget extensions", async () => {
@@ -7131,10 +7234,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       ...submitReviewRequest("packet-path-outside-extension"),
       tools: [tool],
       toolBudget: {
-        maxToolCalls: 2,
         maxInvestigationRounds: 2,
-        maxResultChars: 1000,
-        sourceExtension: { maxToolCalls: 1, maxResultChars: 1000 }
+        maxResultChars: 1000
       }
     });
 
@@ -7142,35 +7243,17 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.toolCalls[0]).toMatchObject({
       status: "rejected",
       errorCode: "path_outside_repo",
-      degradationReason: "path_outside_repo",
-      budgetState: expect.not.objectContaining({ sourceExtensionActive: true })
+      degradationReason: "path_outside_repo"
     });
     expect(telemetry.events).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ message: "tool_budget_extension_granted" })
     ]));
   });
 
-  it("scales source budget extension with the tool budget multiplier", () => {
-    expect(scaleToolBudget({
-      maxToolCalls: 4,
-      maxInvestigationRounds: 2,
-      maxResultChars: 10_000,
-      sourceExtension: { maxToolCalls: 1, maxResultChars: 4_000 }
-    }, 1.5)).toMatchObject({
-      maxToolCalls: 6,
-      maxInvestigationRounds: 3,
-      maxResultChars: 15_000,
-      sourceExtension: {
-        maxToolCalls: 2,
-        maxResultChars: 6_000
-      }
-    });
-  });
-
-  it("records precise tool-call budget rejection reason metadata", async () => {
+  it("caps parallel calls per round at 8 without terminating later rounds or consuming the refusal limit", async () => {
     const telemetry = fakeTelemetry();
     const execute = vi.fn(async () => ({
-      text: "first result",
+      text: "ok",
       meta: { backend: "text" as const, precision: "exact" as const, degraded: false }
     }));
     const tool: ToolDefinition = {
@@ -7180,12 +7263,11 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       execute
     };
     const adapter = scriptedAdapter([
-      assistant([
-        { type: "toolCall", id: "tool-ok", name: "read_range", arguments: { path: "src/a.ts" } },
-        { type: "toolCall", id: "tool-headroom", name: "read_range", arguments: { path: "src/b.ts" } },
-        { type: "toolCall", id: "tool-call-budget", name: "read_range", arguments: { path: "src/b.ts" } }
-      ]),
-      assistant([validSubmitReviewCall("submit-after-tool-call-budget")])
+      assistant(Array.from({ length: 10 }, (_, i) => ({
+        type: "toolCall" as const, id: `call-${i}`, name: "read_range", arguments: { path: `src/f${i}.ts` }
+      }))),
+      assistant([{ type: "toolCall", id: "round-2-call", name: "read_range", arguments: { path: "src/f8.ts" } }]),
+      assistant([validSubmitReviewCall("submit-after-per-round-cap")])
     ]);
     const runner = createPiRunner({
       llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
@@ -7197,24 +7279,32 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     await runner.runStructured({
-      ...submitReviewRequest("packet-tool-call-budget"),
+      ...submitReviewRequest("packet-per-round-call-cap"),
       tools: [tool],
-      toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 2, maxResultChars: 1000 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1000 }
     });
 
-    expect(execute).toHaveBeenCalledTimes(2);
-    expect(telemetry.toolCalls[2]).toMatchObject({
+    expect(execute).toHaveBeenCalledTimes(9);
+    expect(telemetry.toolCalls[8]).toMatchObject({
       status: "rejected",
-      degradationReason: "tool_call_budget_exhausted",
+      errorCode: "budget_exhausted",
+      degradationReason: "per_round_tool_call_limit",
+      backendExecuted: false,
       budgetState: expect.objectContaining({
-        toolCallsUsed: 2,
-        maxToolCalls: 2,
-        resultCharsUsed: 2 * "first result".length,
-        maxResultChars: 2000,
-        remainingResultChars: 2000 - 2 * "first result".length
+        toolCallsUsed: 8,
+        resultCharsUsed: 16,
+        maxResultChars: 1000,
+        remainingResultChars: 984
       })
     });
-    expect(telemetry.toolCalls[2]?.degradationReason).not.toBe("budget_or_tool_rejected");
+    expect(adapter.contexts[1]).toContain("per-round tool call limit (8) reached");
+    expect(adapter.toolNames[1]).toContain("read_range");
+    expect(telemetry.toolCalls[10]).toMatchObject({ status: "ok", budgetState: expect.objectContaining({ toolCallsUsed: 8, investigationRoundsUsed: 2 }) });
+    expect(telemetry.events.filter(event => event.message === "tool_refusal_limit_reached")).toHaveLength(0);
+    expect(telemetry.events.filter(event => event.message === "tool_budget_remaining")[0]?.data).toMatchObject({
+      rejectedCalls: 0,
+      softTargetReached: false
+    });
   });
 
   it("records precise investigation-round budget rejection reason metadata", async () => {
@@ -7245,7 +7335,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({
       ...submitReviewRequest("packet-round-budget"),
       tools: [tool],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 0, maxResultChars: 1000 }
+      toolBudget: { maxInvestigationRounds: 0, maxResultChars: 1000 }
     });
 
     expect(execute).not.toHaveBeenCalled();
@@ -7255,7 +7345,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       budgetState: expect.objectContaining({
         investigationRoundsUsed: 1,
         maxInvestigationRounds: 0,
-        remainingResultChars: 2000
+        remainingResultChars: 1000
       })
     });
     expect(telemetry.toolCalls[0]?.degradationReason).not.toBe("budget_or_tool_rejected");
@@ -7279,7 +7369,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured({
       ...submitReviewRequest("packet-unknown-tool"),
       tools: [],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 1000 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1000 }
     });
 
     expect(telemetry.toolCalls[0]).toMatchObject({
@@ -7288,8 +7378,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       degradationReason: "unknown_tool",
       budgetState: expect.objectContaining({
         toolCallsUsed: 0,
-        maxToolCalls: 4,
-        remainingResultChars: 2000
+        maxInvestigationRounds: 4,
+        remainingResultChars: 1000
       })
     });
     expect(telemetry.toolCalls[0]?.degradationReason).not.toBe("budget_or_tool_rejected");
@@ -7338,11 +7428,9 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         templateVersion: "test-template",
         tools: [readSymbol],
         toolBudget: {
-          maxToolCalls: 3,
           maxInvestigationRounds: 3,
           maxResultChars: 700,
-          maxSingleToolResultChars: 300,
-          reservedSourceResultChars: 200
+          maxSingleToolResultChars: 300
         },
         timeoutMs: 1000
       })
@@ -7496,7 +7584,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       runner.runStructured({
         ...submitReviewRequest("packet-finalize-text"),
         tools: [tool],
-        toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 3 }
+        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 6 }
       })
     ).resolves.toMatchObject({
       findings: [],
@@ -7562,7 +7650,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       runner.runStructured({
         ...submitReviewRequest("packet-finalize-text"),
         tools: [tool],
-        toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 3 }
+        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 6 }
       })
     ).rejects.toMatchObject({
       code: "llm_schema_invalid",
@@ -7614,7 +7702,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       runner.runStructured({
         ...submitReviewRequest("packet-extra-tool"),
         tools: [tool],
-        toolBudget: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 1000 },
+        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 1000 },
         telemetryContext: { workerId: "worker-extra", packetId: "packet-extra" }
       })
     ).resolves.toEqual({
@@ -9271,7 +9359,7 @@ describe("Pi tool argument stream limits", () => {
       tools: ["read_range", "search_files"].map(name => ({
         name, description: "fixture", parameters: Type.Object({ path: Type.Optional(Type.String()) }), execute
       })),
-      toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 100 }
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 100 }
     })).resolves.toEqual(submit.arguments);
 
     expect(contexts[2]).toBe(contexts[1]);
@@ -9329,7 +9417,7 @@ describe("Pi tool argument stream limits", () => {
       stage: 9, schema: SubmitVerificationVerdictSchema, prompt: "verify candidate", templateVersion: "test",
       timeoutMs: 2_000, telemetryContext: { candidateId: "candidate-1", workerId: "verifier-1" },
       tools: [{ name: "read_range", description: "Read source", parameters: Type.Object({ path: Type.String() }), execute }],
-      toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 100 }
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 100 }
     })).resolves.toEqual(verdict.arguments);
 
     expect(signals.map(signal => signal.aborted)).toEqual([false, true, false]);
@@ -9467,7 +9555,7 @@ describe("Pi tool argument stream limits", () => {
     await expect(runner.runStructured({ stage: 9, schema: SubmitVerificationVerdictSchema, prompt: "verify",
       templateVersion: "test", timeoutMs: 2_000, telemetryContext: { candidateId: "candidate" },
       tools: [{ name: "read_range", description: "Read", parameters: Type.Object({ path: Type.String() }), execute }],
-      toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 100 }
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 100 }
     })).resolves.toEqual(verdict.arguments);
     expect(contexts[1]).toBe(contexts[2]);
     expect(contexts[2]).toBe(contexts[3]);
@@ -10164,7 +10252,7 @@ describe("plan 124 repair feedback and failed-request evidence", () => {
     await expect(runner.runStructured({ ...submitReviewRequest("evidence-failure"), signal: abort.signal, onToolResults: callback,
       tools: [{ name: "read_range", description: "read", parameters: Type.Object({ path: Type.String() }), execute: async () => ({
         text: "authorize reader", meta: { backend: "text", precision: "exact", degraded: false, lookupStatus: "found", deliveryStatus: "full", sourceUsed: "head" }
-      }) }], toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 2, maxResultChars: 2000 }
+      }) }], toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 }
     })).rejects.toBeDefined();
     expect(callback).toHaveBeenCalledTimes(1);
     expect(callback.mock.calls[0]![0]).toEqual([expect.objectContaining({ repositoryEvidence: [expect.objectContaining({ text: "authorize reader", source: "head" })] })]);
@@ -10220,7 +10308,7 @@ it.each(["full", "cached", "mixed-degraded", "truncated", "error", "unknown-revi
     toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
   const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
   await runner.runStructured({ ...submitReviewRequest("definitions"), tools: [tool], onToolResults: results => captured.push(...results),
-    toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 3, maxResultChars: 2000 } });
+    toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2000 } });
   expect(captured[0]!.lookupStatus).toBe("ambiguous");
   if (mode === "mixed-degraded") expect(telemetry.toolCalls[0]).toMatchObject({
     unparsedCandidatePaths: ["schema/access.ridl"], incompleteCandidatePaths: ["src/broken.ts"],
@@ -10273,7 +10361,7 @@ it("delivers positioned usage rows through the runner with a resumable caller-bu
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("usage-test"), tools: [tool],
-      toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 3, maxResultChars: 1_300, maxDiscoveryResultChars: 1_300 } });
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2_600, maxDiscoveryResultChars: 1_300 } });
     expect(adapter.contexts[1]).toContain("find_usages");
     expect(adapter.contexts[1]).toContain("Continue with cursor");
     expect(telemetry.toolCalls[0]).toMatchObject({ tool: "find_usages", args: { name: "run", pathGlob: "src/worker.ts" }, truncated: true });
@@ -10297,7 +10385,7 @@ it("records an empty usage scan frontier as a scan limit, not a result-character
     telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
     hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
   await runner.runStructured({ ...submitReviewRequest("usage-limit"), tools: [tool],
-    toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 3, maxResultChars: 4_000 } });
+    toolBudget: { maxInvestigationRounds: 3, maxResultChars: 4_000 } });
   expect(adapter.contexts[1]).toContain("file-scan limit");
   expect(adapter.contexts[1]).toContain("opaque-next");
   expect(adapter.contexts[1]).not.toContain("the result budget is used up");

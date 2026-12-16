@@ -48,7 +48,7 @@ async function capture(dist) {
       lines: [{ kind: "add", content: "export const retries = 0;", newLine: 1 }], changedNewLineNumbers: [1], changedOldLineNumbers: [1] }],
     symbolFacts: [], context: { path: "src/example.ts" }, contextText: "", relevantTests: [], surroundingContextHints: [], labels: [],
     attentionNotes: [], relatedChangedContext: [], lenses: ["core/code-review"],
-    toolBudget: { maxToolCalls: 3, maxInvestigationRounds: 3, maxResultChars: 4000 }
+    toolBudget: { maxInvestigationRounds: 3, maxResultChars: 4000 }
   };
   assert(hunk.id, "Expected a pinned fixture hunk.");
   const finding = {
@@ -128,7 +128,7 @@ async function capture(dist) {
     for (const shortened of [false, true]) {
       const selected = { ...packet, hunks: packet.hunks.map(item => ({ ...item, ...(shortened ? { truncated: true, omittedChangedLineCount: 1 } : {}) })) };
       const label = `packet/${toolSurface}/${shortened ? "shortened" : "ordinary"}`;
-      const budget = { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 3 };
+      const budget = { maxInvestigationRounds: 1, maxResultChars: 3 };
       await exercise(label, [read, invalidReview, review], ["initial", "tool-continuation", "repair"], packetRun(selected));
       await exercise(`${label}/bound`, [read, { ...read, id: "read-again" }, review], ["initial", "tool-continuation", "finalize"], packetRun({ ...selected, toolBudget: budget }));
     }

@@ -437,28 +437,16 @@ export type ToolResultMeta = {
 };
 
 export type ToolBudgetState = {
-  softLimits?: Pick<ToolBudget, "maxToolCalls" | "maxInvestigationRounds" | "maxResultChars">;
+  softLimits?: Pick<ToolBudget, "maxInvestigationRounds">;
   toolCallsUsed: number;
-  maxToolCalls: number;
   investigationRoundsUsed: number;
   maxInvestigationRounds: number;
   resultCharsUsed: number;
-  /** Delivered successful source content within the shared character allowance. */
-  sourceResultCharsUsed?: number;
-  /** Unfulfilled portion of the soft source target; decreases with successful source reads. */
-  remainingSourceReserveChars?: number;
   maxResultChars: number;
   remainingResultChars: number;
   maxSingleToolResultChars?: number;
   maxDiscoveryResultChars?: number;
-  reservedSourceResultChars?: number;
   toolResultCharLimit?: number;
-  sourceExtensionCallsUsed?: number;
-  sourceExtensionMaxCalls?: number;
-  sourceExtensionResultCharsUsed?: number;
-  sourceExtensionMaxResultChars?: number;
-  sourceExtensionRemainingResultChars?: number;
-  sourceExtensionActive?: boolean;
 };
 
 export type FileOutline = {
@@ -557,19 +545,15 @@ export type CoverageLevel = "deep" | "normal" | "light" | "skip";
 export type PacketKind = "hunk" | "coalesced-hunks" | "file-diff" | "whole-file";
 export type ReviewProfile = "simple" | "standard" | "investigate";
 
-/** Aggregate values are soft targets; the runner enforces a fixed 2x ceiling. */
+/**
+ * `maxInvestigationRounds` is a soft target; the runner enforces a fixed 2x ceiling.
+ * `maxResultChars` is a runtime-only aggregate backstop (not soft-targeted or doubled).
+ */
 export type ToolBudget = {
-  maxToolCalls: number;
   maxInvestigationRounds: number;
   maxResultChars: number;
   maxSingleToolResultChars?: number;
   maxDiscoveryResultChars?: number;
-  reservedSourceResultChars?: number;
-  /** Legacy allowance, subsumed by the 2x hard ceiling; never additive. */
-  sourceExtension?: {
-    maxToolCalls: number;
-    maxResultChars: number;
-  };
 };
 
 export type SurroundingContextHintKind =

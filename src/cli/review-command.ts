@@ -101,7 +101,7 @@ export function parseReviewCommand(
     .option("--base <ref>", "base ref or revision (e.g. HEAD~1) for branch/head/default or local review")
     .option("--context <file>", "Markdown with '# Description' and/or '# Review hints' sections; '-' reads stdin")
     .option("--budget-boost <factor>", "scale per-packet tool/result/call budgets by this factor (e.g. 2 doubles them)")
-    .option("--max-time <minutes>", "override review.maxTime in minutes for this run (default 30)")
+    .option("--max-time <minutes>", "override review.maxTime in minutes for this run (default 45)")
     .option("--lens <lens>", "review lens to enable for this run", collect, [])
     .option("--provider <provider>", "provider override")
     .option("--model <model>", "model as [provider/]model[:reasoning]. Exact IDs on the configured provider take precedence. Use --provider to choose explicitly.")

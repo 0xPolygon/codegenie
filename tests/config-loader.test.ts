@@ -195,7 +195,7 @@ describe("config loader", () => {
     const home = tempDir();
 
     const defaults = loadConfig({ repoRoot, homeOverride: home });
-    expect(defaults.config.review.maxTimeMs).toBe(30 * 60 * 1000);
+    expect(defaults.config.review.maxTimeMs).toBe(45 * 60 * 1000);
     expect(defaults.sources["review.maxTime"]).toBe("defaults");
 
     writeFileSync(path.join(home, "config.toml"), "[review]\nmaxTime = 45.5\n");
@@ -317,7 +317,7 @@ reason = "critical lib"
     expect(loaded.sources["review.maxFindings"]).toBe("repo-config");
     expect(loaded.config.review.budgetBoost).toBe(1.5);
     expect(loaded.sources["review.budgetBoost"]).toBe("repo-config");
-    expect(loaded.config.review.maxBudgetTokens).toBe(16_000_000);
+    expect(loaded.config.review.maxBudgetTokens).toBe(32_000_000);
     expect(loaded.sources["review.maxBudgetTokens"]).toBe("defaults");
     expect(loaded.config.llm.provider).toBe("env-provider");
     expect(loaded.config.llm.model).toBe("cli-model");

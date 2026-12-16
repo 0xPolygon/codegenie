@@ -1184,7 +1184,7 @@ user-scope keys are ignored with a warning.</p>
 number of minutes, capped at
 <code>Number.MAX_SAFE_INTEGER / 120_000</code> so both the resolved soft
 limit and its 2x hard deadline remain finite and safely representable in
-milliseconds. It is deliberately repo-settable, defaults to 30 when
+milliseconds. It is deliberately repo-settable, defaults to 45 when
 omitted, and is overridden by <code>--max-time &lt;minutes&gt;</code>.
 The loader tracks its source as <code>review.maxTime</code> and converts
 it once to the resolved internal <code>review.maxTimeMs</code>;
@@ -1278,15 +1278,15 @@ another user-scoped config source.</p>
 Anthropic finalize/repair/no-tool calls run with thinking disabled and
 genuinely forced submit tool choice; <code>false</code> restores the
 legacy silent downgrade to <code>auto</code>)</li>
-<li><code>review.maxTimeMs = 30 * 60 * 1000</code> (resolved from public
-<code>review.maxTime</code>, whose built-in default is 30 minutes)</li>
+<li><code>review.maxTimeMs = 45 * 60 * 1000</code> (resolved from public
+<code>review.maxTime</code>, whose built-in default is 45 minutes)</li>
 <li><code>review.perPassTimeoutMs = 8 * 60 * 1000</code> (per model
 task/worker, not per stage)</li>
 <li><code>review.minConfidence = &quot;medium&quot;</code></li>
 <li><code>review.minInlineConfidence = &quot;medium&quot;</code></li>
-<li><code>review.maxBudgetTokens = 16_000_000</code> bounds review
-coverage. The default stops admitting early-stage calls at 13.6M
-projected tokens and reserves 2.4M for verification and composition.
+<li><code>review.maxBudgetTokens = 32_000_000</code> bounds review
+coverage. The default stops admitting early-stage calls at 27.2M
+projected tokens and reserves 4.8M for verification and composition.
 <code>review.maxModelCalls</code> is unset.</li>
 <li><code>github.summaryWhenNoFindings = false</code></li>
 <li><code>git.baseBranch = undefined</code></li>

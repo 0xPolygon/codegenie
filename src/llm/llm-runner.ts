@@ -178,7 +178,6 @@ export type LlmStructuredRequest<T> = {
   };
   finalization?: {
     noResultInstruction?: string;
-    softTargetNotice?: string;
   };
 };
 

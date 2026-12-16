@@ -1403,7 +1403,7 @@ describe("run telemetry", () => {
     };
 
     const stale = await attach();
-    now += 90 * 60_000 - 3_000;
+    now += 135 * 60_000 - 3_000;
     const first = await attach();
     const second = await attach();
     const third = await attach();
@@ -1417,7 +1417,7 @@ describe("run telemetry", () => {
       run.recorder.event({ stage: 1, level: "info", message: "live run can still write" });
     }
 
-    now += 91 * 60_000;
+    now += 136 * 60_000;
     await attach();
     expect(live.map(({ runDir }) => existsSync(runDir))).toEqual([false, false, false, true]);
   });

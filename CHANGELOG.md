@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Raised the default review token ceiling from 16 million to 32 million; per-packet investigation limits still govern normal reviews.
+- Raised the default review soft time limit (`review.maxTime`) from 30 to 45 minutes (derived 2× hard limit is now 90 minutes).
+- Removed model-facing per-packet budget text and soft-target wrap-up notices; investigation rounds and runtime backstops govern Stage 7 and Stage 9 without prompt-side budget countdowns.
+
 ## 0.12.1
 
 ### Changed

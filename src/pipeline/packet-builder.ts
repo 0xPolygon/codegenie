@@ -3079,28 +3079,20 @@ function maxReviewPriority(priorities: ReviewPriority[]): ReviewPriority {
 
 export function toolBudget(coverage: Exclude<CoverageLevel, "skip">, profile: ReviewProfile): ToolBudget {
   if (profile === "simple") {
-    return { maxToolCalls: 0, maxInvestigationRounds: 0, maxResultChars: 0 };
+    return { maxInvestigationRounds: 0, maxResultChars: 0 };
   }
   const baseByProfile = profile === "investigate"
     ? {
-        light: { maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 4000 },
-        normal: { maxToolCalls: 6, maxInvestigationRounds: 2, maxResultChars: 12000 },
-        deep: { maxToolCalls: 20, maxInvestigationRounds: 6, maxResultChars: 48000 }
+        light: { maxInvestigationRounds: 2, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
+        normal: { maxInvestigationRounds: 2, maxResultChars: 96_000, maxDiscoveryResultChars: 4_000 },
+        deep: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
       }
     : {
-        light: { maxToolCalls: 1, maxInvestigationRounds: 1, maxResultChars: 3000 },
-        normal: { maxToolCalls: 4, maxInvestigationRounds: 2, maxResultChars: 10000 },
-        deep: { maxToolCalls: 10, maxInvestigationRounds: 3, maxResultChars: 20000 }
+        light: { maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
+        normal: { maxInvestigationRounds: 2, maxResultChars: 80_000, maxDiscoveryResultChars: 4_000 },
+        deep: { maxInvestigationRounds: 3, maxResultChars: 120_000, maxDiscoveryResultChars: 4_000 }
       };
-  const base = baseByProfile[coverage];
-  const maxResultChars = Math.max(4000, base.maxResultChars);
-  return {
-    maxToolCalls: base.maxToolCalls,
-    maxInvestigationRounds: base.maxInvestigationRounds,
-    maxResultChars,
-    maxDiscoveryResultChars: Math.min(4000, Math.floor(maxResultChars / 2)),
-    reservedSourceResultChars: Math.min(4000, Math.floor(maxResultChars / 2))
-  };
+  return baseByProfile[coverage];
 }
 
 function packetReviewProfile(input: {

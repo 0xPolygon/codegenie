@@ -244,10 +244,7 @@ async function runPacket(
       recoverInvalidSubmit: (input) => stage7RecoverInvalidSubmit(input, telemetry, { workerId, packetId: packet.id }, SubmitPacketReviewSchema)
     },
     finalization: {
-      noResultInstruction: STAGE7_NO_FINDINGS_SUBMIT_INSTRUCTION,
-      ...(toolSurface === "six"
-        ? { softTargetNotice: "The local investigation target has been reached. Continue only while a removed or added line in this packet's hunks is still unaccounted for; then submit." }
-        : {})
+      noResultInstruction: STAGE7_NO_FINDINGS_SUBMIT_INSTRUCTION
     }
   });
   const findings = submitted.findings.map((finding, index) => stampFinding(packet, finding, index, passSkillIds, workerId, telemetry, opts.diff));

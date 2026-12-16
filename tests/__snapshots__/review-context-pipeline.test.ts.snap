@@ -270,7 +270,7 @@ A finding may point to another changed file or hunk in this PR when that is wher
 
 Packet attentionNotes, relatedChangedContext and staticSignals are harness leads to inspect, not findings or proof.
 
-Use repository tools to read callers, definitions, tests and the base side of changed code when the packet is not enough; read_symbol and find_definition with source {kind:"auto"} search head and fall back to base. Tool budgets are targets; hard limits still apply.
+Use repository tools to read callers, definitions, tests and the base side of changed code when the packet is not enough; read_symbol and find_definition with source {kind:"auto"} search head and fall back to base.
 
 Skill guidance:
 ## Skill: lang/typescript - TypeScript correctness
@@ -460,7 +460,7 @@ Submit findings as an array of JSON objects, never JSON-encoded strings or comma
 Always include findings, followUpHints, and uncertainties as arrays; use [] for an empty array.
 Shape-only example (not evidence or a finding to copy; replace with your actual review, and add an anchor only from the reviewed diff):
 {"reviewStatus":"findings","findings":[{"title":"Empty input reaches an unchecked array access","severity":"medium","confidence":"high","path":"example.ts","category":"correctness","evidence":{"changedCode":"return items[0].id;"},"failureMode":"An empty items array causes a property access on undefined.","whyThisMatters":"Valid empty requests fail instead of returning an empty result.","verification":"Check whether the caller guarantees a nonempty array."}],"followUpHints":[],"uncertainties":[]}",
-    "sha256": "822599ca95204e1a0fe74f955e828b4d405d89de46a8f5e05f4272754ff359a7",
+    "sha256": "fedef11a586260c8b2c0399458e5347ff5dc13c77aab3e1a5ee64e370537e8ff",
     "stage": 7,
   },
   {
@@ -474,7 +474,7 @@ The diff-hunks block follows the candidate location; origin-context records the 
 
 For a confirmed promoted investigation (provenance.source=uncertainty_promotion), explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence via findingUpdates or complete finalFinding, even when retaining a provisional value. Turn the question into a concrete issue; reason is not a patch. Existing evidence need not be repeated. Add revisedAnchor only for proven placement; summary-only is valid. Calibrate confidence from proof, not tool pressure on secondary checks. If the decisive predicate remains unconfirmed, reject with unresolved proof rather than completing a speculative finding.
 
-Assess the defect independently from its remedy. Before endorsing advice, ask whether it removes the symptom by weakening the caller's original requirement. Internal consistency alone is insufficient: fixing a permission failure by granting access to everyone violates the authorization contract. Use supplied evidence or prioritize a focused caller/spec check over repeated local confirmation within the existing budget. Unresolved compatibility means unverified advice, not rejection of a proven defect.
+Assess the defect independently from its remedy. Before endorsing advice, ask whether it removes the symptom by weakening the caller's original requirement. Internal consistency alone is insufficient: fixing a permission failure by granting access to everyone violates the authorization contract. Use supplied evidence or prioritize a focused caller/spec check over repeated local confirmation. Unresolved compatibility means unverified advice, not rejection of a proven defect.
 
 As a final verification decision, assess each final suggestion when inspected evidence permits. Use suggestionAssessments.suggestedFix and/or suggestedTest with status, rationale, contractCheck and source evidence; each assessment refers to that named field in the final finding after findingUpdates. Omit suggestionText to bind it automatically to that exact final text; if supplied, copy it verbatim without punctuation or wording edits. Assessment text never revises a suggestion: use findingUpdates for changes. Assess fix and test independently. Missing assessments mean unverified advice, not a failed defect. If evidence is insufficient, mark unverified or omit the assessment; never invent support.
 
@@ -486,11 +486,11 @@ Provide proofAssessment with status established, refuted, or unresolved; cite co
 
 For a demonstrated test weakness, state the concrete behavior change that this named test would fail to detect. That claim does not require proving there are no other tests. Keep broader coverage claims bounded; do not infer absent middleware from a zero-hit search for one term.
 
-Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary because budget ran out; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
+Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
 
 After narrowing a finding, review the entire assembled result: title, failureMode, whyThisMatters, verification and suggestions must describe the same remaining claim. Include compact updates for every dependent field that became false or stale; independent fields need not be repeated. Saying in reason that a claim was removed does not remove it from the finding text.
 
-Establish the original caller requirement before selecting a remedy: name the observable behavior that must remain true in contractCheck {status: established|unresolved, requirement}, and cite the inspected caller/spec or authoritative same-file source in assessment evidence. Derive it from the original input and authoritative contract, not merely from mutually consistent implementation outputs. A revised promise is not proof that the original requirement permits less. Use supplied evidence or one focused check within the existing budget; recommendation work must not displace defect proof or prolong investigation after budget exhaustion.
+Establish the original caller requirement before selecting a remedy: name the observable behavior that must remain true in contractCheck {status: established|unresolved, requirement}, and cite the inspected caller/spec or authoritative same-file source in assessment evidence. Derive it from the original input and authoritative contract, not merely from mutually consistent implementation outputs. A revised promise is not proof that the original requirement permits less. Use supplied evidence or one focused check; recommendation work must not displace defect proof.
 
 Select one concrete supported remedy. If a compound proposal mixes a supported branch with an incompatible or unverified branch, return verdict=revise with findingUpdates.suggestedFix containing only the supported branch, then assess that final text. Do not withhold a supported remedy solely because another branch lacks support; do not endorse the whole compound. A caveat to confirm compatibility cannot authorize a weaker guarantee. If no branch is supported, retain the advice as unverified or incompatible while keeping a proven defect. Original proposals are retained by the harness as provenance.
 
@@ -498,7 +498,7 @@ Check test advice in either suggestedFix or suggestedTest, including testing fin
 
 The collected-source-evidence block contains bounded, complete tool deliveries from completed review packets, with revision and tool provenance. Reuse relevant source before searching again; a complete range is not necessarily a complete function or file. Check whether the excerpt actually contains the decisive branch. Search hits and function locations alone do not establish a function body or absent checks.
 
-Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range when budget remains. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
+Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
 
 Stop once the decisive failure predicate and its reachable impact are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
 
@@ -511,8 +511,6 @@ For promoted lossy-transform predicates, verify that caller-visible outputs or b
 Commit titles, PR text, and intent signals are context, not proof. Refactor-like or behavior-preserving intent can guide framing, but it is not evidence against a behavior-bearing correctness, security, design, or testing candidate. Source behavior and changed diff evidence control the verdict.
 
 For helper/callee-dependent claims, inspect the complete decisive helper branch before keeping the finding. When keeping such a finding, cite the exact helper/callee branch that proves the failure mode in the reason or final verification text. If a read_symbol/find_definition result says delivery is truncated, includes a recovery hint, or contains '[tool result truncated by codegenie tool budget]', use the recovery read_range when possible. If the decisive helper behavior remains unavailable, reject or mark requiredEvidencePresent=false instead of inferring from partial source.
-
-If local tool budget is tight, use exact source reads for decisive evidence. Aim to finish within the local targets; use bounded continuation only to resolve concrete remaining questions. Global limits and local ceilings still apply.
 
 Be especially skeptical of removed-guard findings where the replacement helper may enforce the same condition. Keep only when complete source proves the guard is no longer enforced on the reachable path.
 
@@ -672,7 +670,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Placement alone cannot complete a promoted investigation. Do not combine findingUpdates with finalFinding.",
-    "sha256": "adeea9054b7e895c8cba3fbbcabe4bfb53179301d821d7443b57f534788b46f1",
+    "sha256": "235159a5a7cd164553d072376e52a7e0702a93a266ea8a88b04fc41b39501cde",
     "stage": 9,
   },
   {
@@ -1075,7 +1073,7 @@ A finding may point to another changed file or hunk in this PR when that is wher
 
 Packet attentionNotes, relatedChangedContext and staticSignals are harness leads to inspect, not findings or proof.
 
-Use repository tools to read callers, definitions, tests and the base side of changed code when the packet is not enough; read_symbol and find_definition with source {kind:"auto"} search head and fall back to base. Tool budgets are targets; hard limits still apply.
+Use repository tools to read callers, definitions, tests and the base side of changed code when the packet is not enough; read_symbol and find_definition with source {kind:"auto"} search head and fall back to base.
 
 Skill guidance:
 ## Skill: lang/typescript - TypeScript correctness
@@ -1243,7 +1241,7 @@ Submit findings as an array of JSON objects, never JSON-encoded strings or comma
 Always include findings, followUpHints, and uncertainties as arrays; use [] for an empty array.
 Shape-only example (not evidence or a finding to copy; replace with your actual review, and add an anchor only from the reviewed diff):
 {"reviewStatus":"findings","findings":[{"title":"Empty input reaches an unchecked array access","severity":"medium","confidence":"high","path":"example.ts","category":"correctness","evidence":{"changedCode":"return items[0].id;"},"failureMode":"An empty items array causes a property access on undefined.","whyThisMatters":"Valid empty requests fail instead of returning an empty result.","verification":"Check whether the caller guarantees a nonempty array."}],"followUpHints":[],"uncertainties":[]}",
-    "sha256": "bb4bd1ef87694237c48b6a590c348d762f0c783ce36cc2cdedbb42959ab87faf",
+    "sha256": "da8c8c9caea6f46c722a3ad64e9ce1962b2ee33963e1395386b56757bd2f5dae",
     "stage": 7,
   },
   {
@@ -1257,7 +1255,7 @@ The diff-hunks block follows the candidate location; origin-context records the 
 
 For a confirmed promoted investigation (provenance.source=uncertainty_promotion), explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence via findingUpdates or complete finalFinding, even when retaining a provisional value. Turn the question into a concrete issue; reason is not a patch. Existing evidence need not be repeated. Add revisedAnchor only for proven placement; summary-only is valid. Calibrate confidence from proof, not tool pressure on secondary checks. If the decisive predicate remains unconfirmed, reject with unresolved proof rather than completing a speculative finding.
 
-Assess the defect independently from its remedy. Before endorsing advice, ask whether it removes the symptom by weakening the caller's original requirement. Internal consistency alone is insufficient: fixing a permission failure by granting access to everyone violates the authorization contract. Use supplied evidence or prioritize a focused caller/spec check over repeated local confirmation within the existing budget. Unresolved compatibility means unverified advice, not rejection of a proven defect.
+Assess the defect independently from its remedy. Before endorsing advice, ask whether it removes the symptom by weakening the caller's original requirement. Internal consistency alone is insufficient: fixing a permission failure by granting access to everyone violates the authorization contract. Use supplied evidence or prioritize a focused caller/spec check over repeated local confirmation. Unresolved compatibility means unverified advice, not rejection of a proven defect.
 
 As a final verification decision, assess each final suggestion when inspected evidence permits. Use suggestionAssessments.suggestedFix and/or suggestedTest with status, rationale, contractCheck and source evidence; each assessment refers to that named field in the final finding after findingUpdates. Omit suggestionText to bind it automatically to that exact final text; if supplied, copy it verbatim without punctuation or wording edits. Assessment text never revises a suggestion: use findingUpdates for changes. Assess fix and test independently. Missing assessments mean unverified advice, not a failed defect. If evidence is insufficient, mark unverified or omit the assessment; never invent support.
 
@@ -1269,11 +1267,11 @@ Provide proofAssessment with status established, refuted, or unresolved; cite co
 
 For a demonstrated test weakness, state the concrete behavior change that this named test would fail to detect. That claim does not require proving there are no other tests. Keep broader coverage claims bounded; do not infer absent middleware from a zero-hit search for one term.
 
-Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary because budget ran out; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
+Categorical absence claims (no tests, guards, validation, or callers) require a sufficiently complete search of the relevant scope. A zero-hit wording search, narrow excerpt, or truncated result alone is not proof. If unseen scope could refute the defect, the gap is essential: use a focused read or reject as unresolved. Narrowing to a selected subset does not establish a gap when uninspected scope could supply the required protection. Do not label decisive missing evidence secondary; no exhaustive repository search is required when bounded authoritative evidence settles the claim.
 
 After narrowing a finding, review the entire assembled result: title, failureMode, whyThisMatters, verification and suggestions must describe the same remaining claim. Include compact updates for every dependent field that became false or stale; independent fields need not be repeated. Saying in reason that a claim was removed does not remove it from the finding text.
 
-Establish the original caller requirement before selecting a remedy: name the observable behavior that must remain true in contractCheck {status: established|unresolved, requirement}, and cite the inspected caller/spec or authoritative same-file source in assessment evidence. Derive it from the original input and authoritative contract, not merely from mutually consistent implementation outputs. A revised promise is not proof that the original requirement permits less. Use supplied evidence or one focused check within the existing budget; recommendation work must not displace defect proof or prolong investigation after budget exhaustion.
+Establish the original caller requirement before selecting a remedy: name the observable behavior that must remain true in contractCheck {status: established|unresolved, requirement}, and cite the inspected caller/spec or authoritative same-file source in assessment evidence. Derive it from the original input and authoritative contract, not merely from mutually consistent implementation outputs. A revised promise is not proof that the original requirement permits less. Use supplied evidence or one focused check; recommendation work must not displace defect proof.
 
 Select one concrete supported remedy. If a compound proposal mixes a supported branch with an incompatible or unverified branch, return verdict=revise with findingUpdates.suggestedFix containing only the supported branch, then assess that final text. Do not withhold a supported remedy solely because another branch lacks support; do not endorse the whole compound. A caveat to confirm compatibility cannot authorize a weaker guarantee. If no branch is supported, retain the advice as unverified or incompatible while keeping a proven defect. Original proposals are retained by the harness as provenance.
 
@@ -1281,7 +1279,7 @@ Check test advice in either suggestedFix or suggestedTest, including testing fin
 
 The collected-source-evidence block contains bounded, complete tool deliveries from completed review packets, with revision and tool provenance. Reuse relevant source before searching again; a complete range is not necessarily a complete function or file. Check whether the excerpt actually contains the decisive branch. Search hits and function locations alone do not establish a function body or absent checks.
 
-Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range when budget remains. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
+Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
 
 Stop once the decisive failure predicate and its reachable impact are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
 
@@ -1294,8 +1292,6 @@ For promoted lossy-transform predicates, verify that caller-visible outputs or b
 Commit titles, PR text, and intent signals are context, not proof. Refactor-like or behavior-preserving intent can guide framing, but it is not evidence against a behavior-bearing correctness, security, design, or testing candidate. Source behavior and changed diff evidence control the verdict.
 
 For helper/callee-dependent claims, inspect the complete decisive helper branch before keeping the finding. When keeping such a finding, cite the exact helper/callee branch that proves the failure mode in the reason or final verification text. If a read_symbol/find_definition result says delivery is truncated, includes a recovery hint, or contains '[tool result truncated by codegenie tool budget]', use the recovery read_range when possible. If the decisive helper behavior remains unavailable, reject or mark requiredEvidencePresent=false instead of inferring from partial source.
-
-If local tool budget is tight, use exact source reads for decisive evidence. Aim to finish within the local targets; use bounded continuation only to resolve concrete remaining questions. Global limits and local ceilings still apply.
 
 Be especially skeptical of removed-guard findings where the replacement helper may enforce the same condition. Keep only when complete source proves the guard is no longer enforced on the reachable path.
 
@@ -1433,7 +1429,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Placement alone cannot complete a promoted investigation. Do not combine findingUpdates with finalFinding.",
-    "sha256": "b458ac162fd5142b81c50750cfdcb7626edce530b45ffdf64205fc1b7dad4b55",
+    "sha256": "f9855f9987fb2953d5db7f79cd161d2096fc23104b88dad9f4031d5927706228",
     "stage": 9,
   },
   {

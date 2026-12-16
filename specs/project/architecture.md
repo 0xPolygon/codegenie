@@ -791,7 +791,7 @@ Per-key config sources (normative; Trust Boundaries defers to this table):
 
 The loader enforces this via per-key source tracking; repo values for user-scope keys are ignored with a warning.
 
-The public TOML key `review.maxTime` is a positive finite number of minutes, capped at `Number.MAX_SAFE_INTEGER / 120_000` so both the resolved soft limit and its 2x hard deadline remain finite and safely representable in milliseconds. It is deliberately repo-settable, defaults to 30 when omitted, and is overridden by `--max-time <minutes>`. The loader tracks its source as `review.maxTime` and converts it once to the resolved internal `review.maxTimeMs`; `review.timeoutMs` is not a public config key.
+The public TOML key `review.maxTime` is a positive finite number of minutes, capped at `Number.MAX_SAFE_INTEGER / 120_000` so both the resolved soft limit and its 2x hard deadline remain finite and safely representable in milliseconds. It is deliberately repo-settable, defaults to 45 when omitted, and is overridden by `--max-time <minutes>`. The loader tracks its source as `review.maxTime` and converts it once to the resolved internal `review.maxTimeMs`; `review.timeoutMs` is not a public config key.
 
 All merging happens once, in the config loader, which tracks per-key sources to enforce the trust partition and produces the single resolved `CodegenieConfig`. Downstream components — including the LLM runner — consume the resolved config only and never read user state directly.
 
@@ -875,11 +875,11 @@ Chosen defaults:
 - `review.concurrency = 6`
 - `llm.maxConcurrentCalls = 6`
 - `llm.forceSubmitToolChoice = true` (plan 86 step 3: Anthropic finalize/repair/no-tool calls run with thinking disabled and genuinely forced submit tool choice; `false` restores the legacy silent downgrade to `auto`)
-- `review.maxTimeMs = 30 * 60 * 1000` (resolved from public `review.maxTime`, whose built-in default is 30 minutes)
+- `review.maxTimeMs = 45 * 60 * 1000` (resolved from public `review.maxTime`, whose built-in default is 45 minutes)
 - `review.perPassTimeoutMs = 8 * 60 * 1000` (per model task/worker, not per stage)
 - `review.minConfidence = "medium"`
 - `review.minInlineConfidence = "medium"`
-- `review.maxBudgetTokens = 16_000_000` bounds review coverage. The default stops admitting early-stage calls at 13.6M projected tokens and reserves 2.4M for verification and composition. `review.maxModelCalls` is unset.
+- `review.maxBudgetTokens = 32_000_000` bounds review coverage. The default stops admitting early-stage calls at 27.2M projected tokens and reserves 4.8M for verification and composition. `review.maxModelCalls` is unset.
 - `github.summaryWhenNoFindings = false`
 - `git.baseBranch = undefined`
 - `classification.pathRules = []`

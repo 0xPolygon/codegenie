@@ -133,7 +133,7 @@ function releasePacket(pathname: string, language: string, lensId: string): Revi
     labels: [],
     attentionNotes: [],
     relatedChangedContext: [],
-    toolBudget: { maxToolCalls: 0, maxInvestigationRounds: 0, maxResultChars: 0 }
+    toolBudget: { maxInvestigationRounds: 0, maxResultChars: 0 }
   };
 }
 

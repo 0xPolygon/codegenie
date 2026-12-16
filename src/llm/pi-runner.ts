@@ -149,7 +149,7 @@ type ToolRunOutcome = {
 type ToolRejectionReason =
   | "tool_result_budget_exhausted"
   | "usage_scan_limit"
-  | "tool_call_budget_exhausted"
+  | "per_round_tool_call_limit"
   | "investigation_round_budget_exhausted"
   | "unknown_tool";
 
@@ -188,11 +188,12 @@ type NormalizedUsage = {
   cacheWriteCostUSD?: number;
 };
 
-const NO_REPOSITORY_TOOL_BUDGET = {
-  maxToolCalls: 0,
+const NO_REPOSITORY_TOOL_BUDGET: ToolBudget = {
   maxInvestigationRounds: 0,
   maxResultChars: 0
 };
+const MAX_TOOL_CALLS_PER_ROUND = 8;
+const MAX_REJECTED_TOOL_CALLS = 8;
 
 const MAX_PROVIDER_ATTEMPTS = 4;
 const BASE_RETRY_DELAY_MS = 1000;
@@ -370,7 +371,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         toolName: "read_range"
       }));
       const messages: ConversationMessage[] = [
-        { role: "user", content: request.prompt + (repositoryTools.length ? `\n\n${initialBudget.text}` : ""), timestamp: 0 }
+        { role: "user", content: request.prompt, timestamp: 0 }
       ];
       if (repositoryTools.length) opts.telemetry.event({ stage: request.stage, level: "debug", message: "tool_budget_initial",
         data: { ...initialBudget.remaining, ...request.telemetryContext } });
@@ -430,11 +431,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         `A previous attempt left this complete but schema-invalid submission unresolved. Retain omitted items and fields; supplied valid updates may revise earlier values. It is advisory, not accepted evidence.\n${fenceUntrusted(stableJson(cleanupSubmitShape(request.schema, previousObligation.original).arguments), "unresolved-submission")}` });
       let toolCallsUsed = 0;
       let rejectedToolCalls = 0;
-      const maxRejectedToolCalls = Math.max(4, budget.maxToolCalls);
       let investigationRounds = 0;
       let resultCharsUsed = 0;
-      let sourceResultCharsUsed = 0;
-      let softTargetReported = false;
       let schemaRepairUsed = false;
       let schemaRepairAttempts = 0;
       let repairDeadlineAt: number | undefined;
@@ -892,6 +890,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             investigationRounds += 1;
             const toolResults: ConversationMessage[] = [];
             let resultPoolExhausted = false;
+            let roundCallsAttempted = 0;
             for (const toolCall of toolCalls) {
               const tool = repositoryTools.find((candidate) => candidate.name === toolCall.name);
               const sourceRead = isSourceReadTool(toolCall.name, toolCall.arguments);
@@ -899,7 +898,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 toolCallsUsed,
                 investigationRounds,
                 resultCharsUsed,
-                sourceResultCharsUsed,
                 budget, softBudget,
                 toolName: toolCall.name,
                 sourceRead
@@ -907,12 +905,13 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               const baseResultCharLimit = budgetState.toolResultCharLimit ?? budgetState.remainingResultChars;
               const localBudgetReason = resultPoolExhausted ? "tool_result_budget_exhausted" : localBudgetRejectionReason({
                 resultCharLimit: baseResultCharLimit,
-                toolCallsUsed,
+                roundCallsAttempted,
                 investigationRounds,
                 budget
               });
               const remainingResultChars = baseResultCharLimit;
               const budgetRejected = localBudgetReason !== undefined;
+              if (!budgetRejected) roundCallsAttempted += 1;
               const outcome: ToolRunOutcome =
                 budgetRejected
                   ? rejectedToolOutcome(toolCall, localBudgetReason, localBudgetReason === "tool_result_budget_exhausted" &&
@@ -927,10 +926,10 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               outcome.budgetState ??= budgetState;
 
               // Cache hits still deliver a tool result and consume a call. Local
-              // refusals and argument validation failures do not spend executed-call slots.
+              // refusals and argument validation failures do not count as executed calls.
               const consumedCall = outcome.status !== "rejected" && (outcome.backendExecuted !== false || outcome.status === "ok");
               if (consumedCall) toolCallsUsed += 1;
-              else rejectedToolCalls += 1;
+              else if (localBudgetReason !== "per_round_tool_call_limit") rejectedToolCalls += 1;
               // Fixed budget-status messages are control information, not source content.
               if (!budgetRejected && (outcome.result.definitionPage || outcome.result.usagePage || outcome.result.searchResults || outcome.result.filePaths || outcome.result.outline || outcome.result.packable)) {
                 const canonical = outcome.result;
@@ -984,13 +983,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               }
               if (consumedCall && !budgetRejected && !deliveryBudgetRejected) {
                 resultCharsUsed += resultText.length;
-                // Credit delivered source content toward the soft source target.
-                if (sourceRead
-                  && outcome.status === "ok" && !outcome.result.isError
-                  && outcome.result.meta?.deliveryStatus !== "empty"
-                  && !["not_found", "ambiguous", "incomplete", "file_missing", "unavailable"].includes(outcome.result.meta?.lookupStatus ?? "")) {
-                  sourceResultCharsUsed += resultText.length;
-                }
               }
               const deliveredRanges = deliveredToolRanges(toolCall, outcome);
               recordToolCall(opts, request, providerResult.callId, toolCall, outcome, deliveredRanges);
@@ -1009,10 +1001,10 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             }
             messages.push(...toolResults);
             const feedback = remainingToolBudgetFeedback(toolBudgetState({
-              toolCallsUsed, investigationRounds, resultCharsUsed, sourceResultCharsUsed, budget, softBudget,
+              toolCallsUsed, investigationRounds, resultCharsUsed, budget, softBudget,
               toolName: "read_range"
-            }), rejectedToolCalls, resultPoolExhausted, request.finalization?.softTargetNotice);
-            messages.push({ role: "user", content: feedback.text, timestamp: 0 });
+            }), rejectedToolCalls, resultPoolExhausted);
+            if (feedback.text) messages.push({ role: "user", content: feedback.text, timestamp: 0 });
             opts.telemetry.event(definedRecord({
               stage: request.stage, level: "debug", message: "tool_budget_remaining",
               packetId: request.telemetryContext?.packetId,
@@ -1021,15 +1013,11 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 candidateId: request.telemetryContext?.candidateId })
             }) as Parameters<CreateRunnerOptions["telemetry"]["event"]>[0]);
 
-            if (rejectedToolCalls >= maxRejectedToolCalls) opts.telemetry.event({ stage: request.stage, level: "warn",
-              message: "tool_refusal_limit_reached", data: { rejectedToolCalls, maxRejectedToolCalls, ...request.telemetryContext } });
-            if (feedback.remaining.softTargetReached && !softTargetReported) {
-              softTargetReported = true;
-              opts.telemetry.event({ stage: request.stage, level: "info", message: "tool_budget_soft_target_reached",
-                data: { ...feedback.remaining, ...request.telemetryContext } });
-            }
-            if (resultPoolExhausted || toolCallsUsed >= budget.maxToolCalls || investigationRounds >= budget.maxInvestigationRounds ||
-                resultCharsUsed >= budget.maxResultChars || rejectedToolCalls >= maxRejectedToolCalls) {
+            const localHardStop = resultPoolExhausted || investigationRounds >= budget.maxInvestigationRounds ||
+              resultCharsUsed >= budget.maxResultChars || rejectedToolCalls >= MAX_REJECTED_TOOL_CALLS;
+            if (rejectedToolCalls >= MAX_REJECTED_TOOL_CALLS) opts.telemetry.event({ stage: request.stage, level: "warn",
+              message: "tool_refusal_limit_reached", data: { rejectedToolCalls, maxRejectedToolCalls: MAX_REJECTED_TOOL_CALLS, ...request.telemetryContext } });
+            if (localHardStop) {
               forceFinalize = true;
               budgetForceFinalize = false;
               queueForcedFinalizePrompt({
@@ -2675,21 +2663,20 @@ function rejectedToolOutcome(
 
 function localBudgetRejectionReason(input: {
   resultCharLimit: number;
-  toolCallsUsed: number;
+  roundCallsAttempted: number;
   investigationRounds: number;
   budget: {
-    maxToolCalls: number;
     maxInvestigationRounds: number;
   };
 }): Exclude<ToolRejectionReason, "unknown_tool"> | undefined {
   if (input.resultCharLimit <= 0) {
     return "tool_result_budget_exhausted";
   }
-  if (input.toolCallsUsed >= input.budget.maxToolCalls) {
-    return "tool_call_budget_exhausted";
-  }
   if (input.investigationRounds > input.budget.maxInvestigationRounds) {
     return "investigation_round_budget_exhausted";
+  }
+  if (input.roundCallsAttempted >= MAX_TOOL_CALLS_PER_ROUND) {
+    return "per_round_tool_call_limit";
   }
   return undefined;
 }
@@ -2699,11 +2686,10 @@ function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool
   switch (reason) {
     case "usage_scan_limit":
       return "Usage search reached its scan limit; continue with the supplied cursor. This is not a zero-match result.";
+    case "per_round_tool_call_limit":
+      return `per-round tool call limit (${MAX_TOOL_CALLS_PER_ROUND}) reached. This tool call was not executed; no source data was retrieved. Call it in a later round if still needed.`;
     case "tool_result_budget_exhausted":
       message = "tool result character budget exhausted";
-      break;
-    case "tool_call_budget_exhausted":
-      message = "tool call budget exhausted";
       break;
     case "investigation_round_budget_exhausted":
       message = "investigation round budget exhausted";
@@ -2712,30 +2698,26 @@ function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool
   return `${message}. This tool call was not executed; no source data was retrieved. This is not a zero-match result and provides no evidence that the requested code or behavior is absent.`;
 }
 
-type LocalToolBudgetState = ToolBudgetState & { softLimits: ToolBudget };
+type LocalToolBudgetState = ToolBudgetState & { softLimits: Pick<ToolBudget, "maxInvestigationRounds"> };
 
 function spentResultBudgetNotice(remaining: number): string {
   return `The result budget is used up; further calls will be refused. Hard result characters remaining: ${remaining}.`;
 }
 
-function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false, softTargetNotice?: string) {
+function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false) {
   const target = state.softLimits;
-  const softTargetReached = state.toolCallsUsed >= target.maxToolCalls
-    || state.investigationRoundsUsed >= target.maxInvestigationRounds || state.resultCharsUsed >= target.maxResultChars;
+  const softTargetReached = target.maxInvestigationRounds > 0 && state.investigationRoundsUsed >= target.maxInvestigationRounds;
   const remaining = {
     rejectedCalls,
-    rejectionLimit: Math.max(4, state.maxToolCalls),
-    ordinaryCalls: Math.max(0, target.maxToolCalls - state.toolCallsUsed),
+    rejectionLimit: MAX_REJECTED_TOOL_CALLS,
     investigationRounds: Math.max(0, target.maxInvestigationRounds - state.investigationRoundsUsed),
-    resultChars: Math.max(0, target.maxResultChars - state.resultCharsUsed),
-    sourceResultCharsUsed: state.sourceResultCharsUsed ?? 0,
-    remainingSourceReserveChars: state.remainingSourceReserveChars ?? 0,
-    discoveryResultChars: Math.max(0, target.maxResultChars - state.resultCharsUsed - (state.remainingSourceReserveChars ?? 0)),
     softTargetReached,
     softLimits: target,
-    hardLimits: { maxToolCalls: state.maxToolCalls, maxInvestigationRounds: state.maxInvestigationRounds, maxResultChars: state.maxResultChars },
-    hardRemaining: { toolCalls: Math.max(0, state.maxToolCalls - state.toolCallsUsed),
-      investigationRounds: Math.max(0, state.maxInvestigationRounds - state.investigationRoundsUsed), resultChars: state.remainingResultChars },
+    hardLimits: { maxInvestigationRounds: state.maxInvestigationRounds, maxResultChars: state.maxResultChars },
+    hardRemaining: {
+      investigationRounds: Math.max(0, state.maxInvestigationRounds - state.investigationRoundsUsed),
+      resultChars: state.remainingResultChars
+    },
     ...(state.maxSingleToolResultChars !== undefined ? { maxSingleToolResultChars: state.maxSingleToolResultChars } : {}),
     ...(state.maxDiscoveryResultChars !== undefined ? { maxDiscoveryResultChars: state.maxDiscoveryResultChars } : {}),
     ...(resultPoolExhausted ? { resultPoolExhausted: true } : {})
@@ -2743,50 +2725,33 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
   if (resultPoolExhausted || remaining.hardRemaining.resultChars === 0) {
     return { text: spentResultBudgetNotice(remaining.hardRemaining.resultChars) + " Submit your result now.", remaining };
   }
-  const hard = remaining.hardRemaining;
-  const exhausted = hard.toolCalls === 0 || hard.investigationRounds === 0 || rejectedCalls >= remaining.rejectionLimit;
-  const text = [
-    `Local investigation target remaining: ${remaining.ordinaryCalls} tool calls; ${remaining.investigationRounds} investigation rounds; ${remaining.resultChars} result characters (${remaining.discoveryResultChars} within the discovery target).`,
-    ...(softTargetReached ? [`Hard limits remaining: ${hard.toolCalls} tool calls; ${hard.investigationRounds} investigation rounds; ${hard.resultChars} result characters.`] : []),
-    ...(softTargetReached && !exhausted ? [softTargetNotice
-      ?? "The local investigation target has been reached. Finish with the evidence collected where possible; use bounded continuation only for concrete unresolved questions, then submit."] : []),
-    ...(remaining.maxSingleToolResultChars !== undefined ? [`Per-result cap: ${remaining.maxSingleToolResultChars} characters.`] : []),
-    ...(remaining.maxDiscoveryResultChars !== undefined ? [`Discovery per-result cap: ${remaining.maxDiscoveryResultChars} characters. Prefer scoped searches and decisive source reads.`] : []),
-    "Each executed tool request or cached result consumes a call. Invalid or refused requests do not consume the executed-call allowance, but repeated invalid requests end investigation. Source reads satisfy the source target. Global limits may stop work sooner.",
-    ...(exhausted ? ["No further repository tool calls are allowed; submit your result now."] : [])
-  ].join("\n");
-  return { text, remaining };
+  const exhausted = remaining.hardRemaining.investigationRounds === 0 || rejectedCalls >= remaining.rejectionLimit;
+  if (exhausted) {
+    return { text: "No further repository tool calls are allowed; submit your result now.", remaining };
+  }
+  return { remaining };
 }
 
 function toolBudgetState(input: {
   toolCallsUsed: number;
   investigationRounds: number;
   resultCharsUsed: number;
-  sourceResultCharsUsed?: number;
   budget: ToolBudget;
   softBudget: ToolBudget;
   toolName: string;
   sourceRead?: boolean;
 }): LocalToolBudgetState {
   const remainingResultChars = Math.max(0, input.budget.maxResultChars - input.resultCharsUsed);
-  const remainingSourceReserveChars = Math.max(0, (input.softBudget.reservedSourceResultChars ?? 0) - (input.sourceResultCharsUsed ?? 0));
-  // Source reservation is a soft allocation target. Every tool may use the
-  // shared continuation allowance up to the aggregate hard ceiling.
   return {
     toolCallsUsed: input.toolCallsUsed,
-    maxToolCalls: input.budget.maxToolCalls,
     investigationRoundsUsed: input.investigationRounds,
     maxInvestigationRounds: input.budget.maxInvestigationRounds,
     resultCharsUsed: input.resultCharsUsed,
-    sourceResultCharsUsed: input.sourceResultCharsUsed ?? 0,
-    remainingSourceReserveChars,
     maxResultChars: input.budget.maxResultChars,
     remainingResultChars,
-    softLimits: { maxToolCalls: input.softBudget.maxToolCalls,
-      maxInvestigationRounds: input.softBudget.maxInvestigationRounds, maxResultChars: input.softBudget.maxResultChars },
+    softLimits: { maxInvestigationRounds: input.softBudget.maxInvestigationRounds },
     ...(input.budget.maxSingleToolResultChars !== undefined ? { maxSingleToolResultChars: input.budget.maxSingleToolResultChars } : {}),
     ...(input.budget.maxDiscoveryResultChars !== undefined ? { maxDiscoveryResultChars: input.budget.maxDiscoveryResultChars } : {}),
-    ...(input.softBudget.reservedSourceResultChars !== undefined ? { reservedSourceResultChars: input.softBudget.reservedSourceResultChars } : {}),
     toolResultCharLimit: toolResultCharLimit(input.sourceRead ?? isSourceReadTool(input.toolName), input.budget, remainingResultChars)
   };
 }
@@ -2794,6 +2759,11 @@ function toolBudgetState(input: {
 function toolResultCharLimit(sourceRead: boolean, budget: ToolBudget, remainingChars: number): number {
   const singleLimit = Math.min(remainingChars, budget.maxSingleToolResultChars ?? remainingChars);
   return sourceRead ? singleLimit : Math.min(singleLimit, budget.maxDiscoveryResultChars ?? singleLimit);
+}
+
+function isSourceReadTool(toolName: string, args?: Record<string, unknown>): boolean {
+  if (toolName === "read_change") return typeof args?.path === "string" || typeof args?.hunkId === "string";
+  return toolName === "read_symbol" || toolName === "read_range" || toolName === "find_definition" || toolName === "read_definition" || toolName === "read_diff_blocks";
 }
 
 function packRepositoryToolResult(result: ToolExecutionResult, allowance: number): ToolExecutionResult {
@@ -2808,11 +2778,6 @@ function packRepositoryToolResult(result: ToolExecutionResult, allowance: number
 function packedResultExhaustedPool(result: ToolExecutionResult, allowance: number, remaining: number, initialLimit: number): boolean {
   return !result.isError && allowance === remaining && initialLimit > remaining &&
     !packRepositoryToolResult(result, initialLimit).isError;
-}
-
-function isSourceReadTool(toolName: string, args?: Record<string, unknown>): boolean {
-  if (toolName === "read_change") return typeof args?.path === "string" || typeof args?.hunkId === "string";
-  return toolName === "read_symbol" || toolName === "read_range" || toolName === "find_definition" || toolName === "read_definition" || toolName === "read_diff_blocks";
 }
 
 function fitToolResultText(text: string, remainingChars: number): string | undefined {
