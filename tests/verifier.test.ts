@@ -2042,6 +2042,7 @@ describe("plan 107 related promotion signal handoff", () => {
       maxInvestigationRounds: 3,
       maxResultChars: 96_000,
       maxSingleToolResultChars: 6_000,
+      maxDiscoveryResultChars: 4_000,
     });
     expect(request?.prompt).toContain("RELATED_SIGNAL_SKILL_MARKER");
     expect(request?.prompt).toContain(`\"question\": \"${primaryQuestion}\"`);

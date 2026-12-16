@@ -3083,14 +3083,14 @@ export function toolBudget(coverage: Exclude<CoverageLevel, "skip">, profile: Re
   }
   const baseByProfile = profile === "investigate"
     ? {
-        light: { maxInvestigationRounds: 2, maxResultChars: 48_000 },
-        normal: { maxInvestigationRounds: 2, maxResultChars: 96_000 },
-        deep: { maxInvestigationRounds: 6, maxResultChars: 160_000 }
+        light: { maxInvestigationRounds: 2, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
+        normal: { maxInvestigationRounds: 2, maxResultChars: 96_000, maxDiscoveryResultChars: 4_000 },
+        deep: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
       }
     : {
-        light: { maxInvestigationRounds: 1, maxResultChars: 48_000 },
-        normal: { maxInvestigationRounds: 2, maxResultChars: 80_000 },
-        deep: { maxInvestigationRounds: 3, maxResultChars: 120_000 }
+        light: { maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
+        normal: { maxInvestigationRounds: 2, maxResultChars: 80_000, maxDiscoveryResultChars: 4_000 },
+        deep: { maxInvestigationRounds: 3, maxResultChars: 120_000, maxDiscoveryResultChars: 4_000 }
       };
   return baseByProfile[coverage];
 }

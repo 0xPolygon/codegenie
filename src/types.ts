@@ -445,6 +445,7 @@ export type ToolBudgetState = {
   maxResultChars: number;
   remainingResultChars: number;
   maxSingleToolResultChars?: number;
+  maxDiscoveryResultChars?: number;
   toolResultCharLimit?: number;
 };
 
@@ -552,6 +553,7 @@ export type ToolBudget = {
   maxInvestigationRounds: number;
   maxResultChars: number;
   maxSingleToolResultChars?: number;
+  maxDiscoveryResultChars?: number;
 };
 
 export type SurroundingContextHintKind =

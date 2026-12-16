@@ -29,6 +29,9 @@ export function scaleToolBudget(budget: ToolBudget, multiplier: number): ToolBud
   if (budget.maxSingleToolResultChars !== undefined) {
     scaled.maxSingleToolResultChars = scaleBudgetValue(budget.maxSingleToolResultChars, multiplier);
   }
+  if (budget.maxDiscoveryResultChars !== undefined) {
+    scaled.maxDiscoveryResultChars = scaleBudgetValue(budget.maxDiscoveryResultChars, multiplier);
+  }
   return scaled;
 }
 

@@ -7091,11 +7091,108 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.events.some(event => event.message === "tool_budget_soft_target_reached")).toBe(false);
   });
 
-  it("doubles only investigation rounds after boost scaling and leaves character backstops unchanged", () => {
+  it("doubles only investigation rounds after boost scaling and leaves character limits unchanged", () => {
     const soft = scaleToolBudget({ maxInvestigationRounds: 2, maxResultChars: 96_000,
-      maxSingleToolResultChars: 6_000 }, 1.5);
-    expect(soft).toEqual({ maxInvestigationRounds: 3, maxResultChars: 144_000, maxSingleToolResultChars: 9_000 });
-    expect(hardToolBudget(soft)).toEqual({ maxInvestigationRounds: 6, maxResultChars: 144_000, maxSingleToolResultChars: 9_000 });
+      maxSingleToolResultChars: 6_000, maxDiscoveryResultChars: 4_000 }, 1.5);
+    expect(soft).toEqual({ maxInvestigationRounds: 3, maxResultChars: 144_000, maxSingleToolResultChars: 9_000, maxDiscoveryResultChars: 6_000 });
+    expect(hardToolBudget(soft)).toEqual({ maxInvestigationRounds: 6, maxResultChars: 144_000, maxSingleToolResultChars: 9_000, maxDiscoveryResultChars: 6_000 });
+  });
+
+  it("clips broad find_usages and search_files deliveries at the discovery cap with truncation/recovery metadata while source reads keep the shared pool", async () => {
+    const usagesFile = `export function sharedHelper(arg: string) { return arg; }\n${
+      Array.from({ length: 80 }, (_, i) => `export function caller${i}() { return sharedHelper("payload-${i}-${"x".repeat(80)}"); }`).join("\n")
+    }\n`;
+    const fixture = await textRepository({ "src/callers.ts": usagesFile });
+    try {
+      const findUsages = buildFindUsagesTool(fixture.tools);
+      const searchMatches = Array.from({ length: 80 }, (_, i) => ({
+        path: `src/match-${i}.ts`, line: i + 1, column: 1, matchText: `sharedHelper("search-payload-${i}-${"y".repeat(60)}")`
+      }));
+      const searchFiles: ToolDefinition = {
+        name: "search_files",
+        description: "search",
+        parameters: Type.Object({ query: Type.String() }),
+        execute: async () => ({
+          text: JSON.stringify(searchMatches),
+          searchResults: searchMatches,
+          meta: { backend: "text" as const, precision: "text" as const, degraded: false }
+        })
+      };
+      const largeSource = "export const decisiveLine = true;\n".repeat(250);
+      const readRange: ToolDefinition = {
+        name: "read_range",
+        description: "read",
+        parameters: Type.Object({ path: Type.String() }),
+        execute: async () => ({ text: largeSource, meta: { backend: "text" as const, precision: "exact" as const, degraded: false } })
+      };
+      const readChange: ToolDefinition = {
+        name: "read_change",
+        description: "change",
+        parameters: Type.Object({ hunkId: Type.Optional(Type.String()) }),
+        execute: async (args: Record<string, unknown>) => ({ text: args.hunkId ? "h".repeat(6_000) : "dir" })
+      };
+      const adapter = scriptedAdapter([
+        assistant([
+          { type: "toolCall", id: "broad-usages", name: "find_usages", arguments: { name: "sharedHelper", pathGlob: "src/callers.ts" } },
+          { type: "toolCall", id: "broad-search", name: "search_files", arguments: { query: "sharedHelper" } },
+          { type: "toolCall", id: "dir-change", name: "read_change", arguments: {} },
+          { type: "toolCall", id: "hunk-change", name: "read_change", arguments: { hunkId: "h1" } },
+          { type: "toolCall", id: "large-read", name: "read_range", arguments: { path: "src/callers.ts" } }
+        ]),
+        assistant([validSubmitReviewCall("done")])
+      ]);
+      const telemetry = fakeTelemetry();
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        toolResultCache: createToolResultCache(),
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+
+      await runner.runStructured({
+        ...submitReviewRequest("discovery-per-call-clip"),
+        tools: [findUsages, searchFiles, readChange, readRange],
+        toolBudget: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
+      });
+
+      // Broad find_usages is clipped to 4,000 chars with cursor recovery metadata.
+      expect(telemetry.toolCalls[0]).toMatchObject({
+        tool: "find_usages", status: "ok", truncated: true,
+        budgetState: expect.objectContaining({ maxDiscoveryResultChars: 4_000, toolResultCharLimit: 4_000 })
+      });
+      expect(telemetry.toolCalls[0]!.resultChars).toBeLessThanOrEqual(4_000);
+      expect(telemetry.toolCalls[0]!.usageDelivery?.discoveredRows).toBeGreaterThan(telemetry.toolCalls[0]!.usageDelivery?.deliveredRows ?? 0);
+      expect(adapter.contexts[1]).toContain("Continue with cursor");
+
+      // Broad search_files is clipped to 4,000 chars with truncation metadata.
+      expect(telemetry.toolCalls[1]).toMatchObject({
+        tool: "search_files", status: "ok", truncated: true,
+        budgetState: expect.objectContaining({ maxDiscoveryResultChars: 4_000, toolResultCharLimit: 4_000 })
+      });
+      expect(telemetry.toolCalls[1]!.resultChars).toBeLessThanOrEqual(4_000);
+      expect(telemetry.toolCalls[1]!.omittedCount).toBeGreaterThan(0);
+
+      // Directory read_change gets the discovery cap; selector read_change and read_range keep the shared pool.
+      expect(telemetry.toolCalls[2]).toMatchObject({
+        tool: "read_change", status: "ok",
+        budgetState: expect.objectContaining({ toolResultCharLimit: 4_000 })
+      });
+      expect(telemetry.toolCalls[3]).toMatchObject({
+        tool: "read_change", status: "ok", resultChars: 6_000
+      });
+      expect(telemetry.toolCalls[3]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
+      expect(telemetry.toolCalls[4]).toMatchObject({
+        tool: "read_range", status: "ok", resultChars: largeSource.length
+      });
+      expect(telemetry.toolCalls[4]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
+      // No model-facing budget text was injected on initial turn or after round 1.
+      const userMessages = (JSON.parse(adapter.contexts[1]!) as Array<{ role: string; content: string }>)
+        .filter(message => message.role === "user").map(message => message.content);
+      expect(userMessages).toEqual(["review discovery-per-call-clip"]);
+    } finally { fixture.dispose(); }
   });
 
   it("does not treat repository safety rejections as source budget extensions", async () => {
@@ -10263,7 +10360,7 @@ it("delivers positioned usage rows through the runner with a resumable caller-bu
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
     await runner.runStructured({ ...submitReviewRequest("usage-test"), tools: [tool],
-      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2_600, maxSingleToolResultChars: 1_300 } });
+      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2_600, maxDiscoveryResultChars: 1_300 } });
     expect(adapter.contexts[1]).toContain("find_usages");
     expect(adapter.contexts[1]).toContain("Continue with cursor");
     expect(telemetry.toolCalls[0]).toMatchObject({ tool: "find_usages", args: { name: "run", pathGlob: "src/worker.ts" }, truncated: true });

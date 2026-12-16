@@ -2549,7 +2549,7 @@ describe("phase 5 pipeline regressions", () => {
     const helperPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-helper"));
     expect(helperPacket?.coverage).toBe("normal");
     expect(helperPacket?.reviewProfile).toBe("investigate");
-    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 2, maxResultChars: 96_000 });
+    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 2, maxResultChars: 96_000, maxDiscoveryResultChars: 4_000 });
     expect(helperPacket?.relatedChangedContext).toEqual([
       expect.objectContaining({
         hunkId: "h-caller",
@@ -2679,7 +2679,7 @@ describe("phase 5 pipeline regressions", () => {
     const helperPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-helper"));
     expect(helperPacket?.coverage).toBe("light");
     expect(helperPacket?.reviewProfile).toBe("standard");
-    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000 });
+    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 });
     expect(helperPacket?.relatedChangedContext).toEqual([
       expect.objectContaining({
         hunkId: "h-caller",
@@ -4737,17 +4737,17 @@ describe("phase 5 pipeline regressions", () => {
     expect(packets[0]).toMatchObject({
       reviewProfile: "standard",
       lenses: ["lang/typescript"],
-      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 80_000 }
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 80_000, maxDiscoveryResultChars: 4_000 }
     });
   });
 
   it("derives packet tool budgets from coverage and profile, scaled only by budget boost (#129)", async () => {
     expect(toolBudget("light", "investigate")).toEqual({
-      maxInvestigationRounds: 2, maxResultChars: 48_000
+      maxInvestigationRounds: 2, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000
     });
     // The single review mode keeps the budgets the plan 128 campaign measured
     // as "normal" depth; no depth scale or rounding remains.
-    expect(toolBudget("light", "standard")).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000 });
+    expect(toolBudget("light", "standard")).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 });
     const budgetFor = async (coverage: Exclude<CoverageLevel, "skip">, budgetBoost = 1) => {
       const plan = {
         ...fakePlan(),
@@ -4765,14 +4765,15 @@ describe("phase 5 pipeline regressions", () => {
     };
 
     await expect(budgetFor("deep")).resolves.toEqual({
-      maxInvestigationRounds: 6, maxResultChars: 160_000
+      maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000
     });
     await expect(budgetFor("deep", 1.5)).resolves.toEqual({
-      maxInvestigationRounds: 9, maxResultChars: 240_000
+      maxInvestigationRounds: 9, maxResultChars: 240_000, maxDiscoveryResultChars: 6_000
     });
     await expect(budgetFor("normal", 1.5)).resolves.toEqual({
       maxInvestigationRounds: 3,
-      maxResultChars: 120_000
+      maxResultChars: 120_000,
+      maxDiscoveryResultChars: 6_000
     });
   });
 
@@ -8943,6 +8944,7 @@ describe("phase 5 pipeline regressions", () => {
       maxInvestigationRounds: 3,
       maxResultChars: 96_000,
       maxSingleToolResultChars: 6_000,
+      maxDiscoveryResultChars: 4_000,
     });
   });
 

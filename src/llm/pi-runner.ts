@@ -367,7 +367,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         });
       }
       const initialBudget = remainingToolBudgetFeedback(toolBudgetState({
-        toolCallsUsed: 0, investigationRounds: 0, resultCharsUsed: 0, budget, softBudget
+        toolCallsUsed: 0, investigationRounds: 0, resultCharsUsed: 0, budget, softBudget,
+        toolName: "read_range"
       }));
       const messages: ConversationMessage[] = [
         { role: "user", content: request.prompt, timestamp: 0 }
@@ -893,11 +894,14 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             let roundCallsAttempted = 0;
             for (const toolCall of toolCalls) {
               const tool = repositoryTools.find((candidate) => candidate.name === toolCall.name);
+              const sourceRead = isSourceReadTool(toolCall.name, toolCall.arguments);
               const budgetState = toolBudgetState({
                 toolCallsUsed,
                 investigationRounds,
                 resultCharsUsed,
-                budget, softBudget
+                budget, softBudget,
+                toolName: toolCall.name,
+                sourceRead
               });
               const baseResultCharLimit = budgetState.toolResultCharLimit ?? budgetState.remainingResultChars;
               const localBudgetReason = resultPoolExhausted ? "tool_result_budget_exhausted" : localBudgetRejectionReason({
@@ -936,7 +940,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                   const usageScanLimited: boolean = Boolean(canonical.usagePage && canonical.usagePage.page.entries.length === 0
                     && canonical.usagePage.page.nextCursor);
                   outcome.rejectionReason = usageScanLimited ? "usage_scan_limit" : "tool_result_budget_exhausted";
-                  const initialLimit = toolResultCharLimit(budget, budget.maxResultChars);
+                  const initialLimit = toolResultCharLimit(sourceRead, budget, budget.maxResultChars);
                   // Scan limits are distinct from spending the result pool.
                   resultPoolExhausted = !usageScanLimited && packedResultExhaustedPool(canonical, remainingResultChars,
                     budgetState.remainingResultChars, initialLimit);
@@ -959,7 +963,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 const fitted = fitToolResultText(resultText, remainingResultChars);
                 if (fitted === undefined) {
                   const originalLength = resultText.length;
-                  const initialLimit = toolResultCharLimit(budget, budget.maxResultChars);
+                  const initialLimit = toolResultCharLimit(sourceRead, budget, budget.maxResultChars);
                   resultPoolExhausted ||= remainingResultChars === budgetState.remainingResultChars
                     && initialLimit > remainingResultChars && originalLength <= initialLimit;
                   const reason = resultPoolExhausted ? spentResultBudgetNotice(budgetState.remainingResultChars)
@@ -998,7 +1002,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             }
             messages.push(...toolResults);
             const feedback = remainingToolBudgetFeedback(toolBudgetState({
-              toolCallsUsed, investigationRounds, resultCharsUsed, budget, softBudget
+              toolCallsUsed, investigationRounds, resultCharsUsed, budget, softBudget,
+              toolName: "read_range"
             }), rejectedToolCalls, resultPoolExhausted, softTargetReported ? undefined
               : request.finalization?.softTargetNotice ?? "Submit unless a concrete question about the changed lines remains.");
             if (feedback.text) messages.push({ role: "user", content: feedback.text, timestamp: 0 });
@@ -2721,6 +2726,7 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
       resultChars: state.remainingResultChars
     },
     ...(state.maxSingleToolResultChars !== undefined ? { maxSingleToolResultChars: state.maxSingleToolResultChars } : {}),
+    ...(state.maxDiscoveryResultChars !== undefined ? { maxDiscoveryResultChars: state.maxDiscoveryResultChars } : {}),
     ...(resultPoolExhausted ? { resultPoolExhausted: true } : {})
   };
   if (resultPoolExhausted || remaining.hardRemaining.resultChars === 0) {
@@ -2742,6 +2748,8 @@ function toolBudgetState(input: {
   resultCharsUsed: number;
   budget: ToolBudget;
   softBudget: ToolBudget;
+  toolName: string;
+  sourceRead?: boolean;
 }): LocalToolBudgetState {
   const remainingResultChars = Math.max(0, input.budget.maxResultChars - input.resultCharsUsed);
   return {
@@ -2753,12 +2761,19 @@ function toolBudgetState(input: {
     remainingResultChars,
     softLimits: { maxInvestigationRounds: input.softBudget.maxInvestigationRounds },
     ...(input.budget.maxSingleToolResultChars !== undefined ? { maxSingleToolResultChars: input.budget.maxSingleToolResultChars } : {}),
-    toolResultCharLimit: toolResultCharLimit(input.budget, remainingResultChars)
+    ...(input.budget.maxDiscoveryResultChars !== undefined ? { maxDiscoveryResultChars: input.budget.maxDiscoveryResultChars } : {}),
+    toolResultCharLimit: toolResultCharLimit(input.sourceRead ?? isSourceReadTool(input.toolName), input.budget, remainingResultChars)
   };
 }
 
-function toolResultCharLimit(budget: ToolBudget, remainingChars: number): number {
-  return Math.min(remainingChars, budget.maxSingleToolResultChars ?? remainingChars);
+function toolResultCharLimit(sourceRead: boolean, budget: ToolBudget, remainingChars: number): number {
+  const singleLimit = Math.min(remainingChars, budget.maxSingleToolResultChars ?? remainingChars);
+  return sourceRead ? singleLimit : Math.min(singleLimit, budget.maxDiscoveryResultChars ?? singleLimit);
+}
+
+function isSourceReadTool(toolName: string, args?: Record<string, unknown>): boolean {
+  if (toolName === "read_change") return typeof args?.path === "string" || typeof args?.hunkId === "string";
+  return toolName === "read_symbol" || toolName === "read_range" || toolName === "find_definition" || toolName === "read_definition" || toolName === "read_diff_blocks";
 }
 
 function packRepositoryToolResult(result: ToolExecutionResult, allowance: number): ToolExecutionResult {
