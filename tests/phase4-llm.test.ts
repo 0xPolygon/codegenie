@@ -5950,7 +5950,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.events.some(event => event.message === "post_tool_close_nudge")).toBe(false);
   });
 
-  it.each([7, 9] as const)("sends one soft-target notice on the Stage %i wire before the hard stop", async stage => {
+  it.each([7, 9] as const)("sends no budget notice on the Stage %i wire before the hard stop", async stage => {
     const telemetry = fakeTelemetry();
     const requests: Array<Array<{ role: string; content: unknown }>> = [];
     const submit = stage === 7 ? validSubmitReviewCall("done") : validSubmitVerdictCall("done");
@@ -5982,20 +5982,20 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         toolBudget: { maxInvestigationRounds: 2, maxResultChars: 100 }
       });
       const userText = (i: number) => requests[i]?.filter(message => message.role === "user").map(message => message.content);
-      const notice = "Investigation target reached. Submit unless a concrete question about the changed lines remains.";
       expect(requests).toHaveLength(5);
       expect(userText(0)).toEqual([request.prompt]);
       expect(userText(1)).toEqual([request.prompt]);
       expect(requests[1]?.at(-1)?.role).toBe("tool");
-      expect(userText(2)).toEqual([request.prompt, notice]);
-      expect(userText(3)).toEqual([request.prompt, notice]);
+      expect(userText(2)).toEqual([request.prompt]);
+      expect(requests[2]?.at(-1)?.role).toBe("tool");
+      expect(userText(3)).toEqual([request.prompt]);
       expect(requests[3]?.at(-1)?.role).toBe("tool");
       expect(userText(4)).toContain("No further repository tool calls are allowed; submit your result now.");
-      expect(userText(4)?.filter(text => text === notice)).toHaveLength(1);
+      expect(JSON.stringify(requests)).not.toContain("Investigation target reached");
       expect(execute).toHaveBeenCalledTimes(4);
       expect(telemetry.events.filter(event => event.message === "tool_budget_initial")).toHaveLength(1);
       expect(telemetry.events.filter(event => event.message === "tool_budget_remaining")).toHaveLength(4);
-      expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(1);
+      expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
     } finally { vi.unstubAllEnvs(); }
   });
 
@@ -6017,7 +6017,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     ], toolBudget: { maxInvestigationRounds: 1, maxResultChars: 4000 } });
     expect(outline).toHaveBeenCalledTimes(3);
     expect(read).toHaveBeenCalledTimes(1);
-    expect(adapter.contexts[1]).toContain("Investigation target reached.");
+    expect(adapter.contexts[1]).not.toContain("Investigation target reached");
     expect(adapter.toolNames[1]).toContain("read_range");
     expect(telemetry.toolCalls[3]).toMatchObject({ status: "ok", budgetState: { toolCallsUsed: 3, investigationRoundsUsed: 2, maxInvestigationRounds: 2 } });
     expect(telemetry.events.filter(event => event.message === "tool_budget_extension_granted")).toHaveLength(0);
@@ -6026,7 +6026,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
   it.each([
     { profile: "standard", backstopChars: 80_000, batches: [[1934], [5875], [859, 6337, 979]], rounds: 1, chars: 64_016 },
     { profile: "investigate", backstopChars: 96_000, batches: [[1228], [2568, 6112, 3073, 1461, 340]], rounds: 2, chars: 81_218 }
-  ])("sends one numberless wrap-up line at the $profile soft round target and retains telemetry", async fixture => {
+  ])("emits no wrap-up line at the $profile soft round target and retains telemetry", async fixture => {
     const telemetry = fakeTelemetry();
     const lengths = new Map<string, number>();
     const assistantTurns = fixture.batches.map((batch, round) => assistant(batch.map((length, index): PiToolCall => {
@@ -6039,8 +6039,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-    const scopedNotice = "Continue only while a removed or added line in this packet's hunks is still unaccounted for; then submit.";
-    await runner.runStructured({ ...submitReviewRequest("soft-budget-fixture"), finalization: { softTargetNotice: scopedNotice }, tools: [{
+    await runner.runStructured({ ...submitReviewRequest("soft-budget-fixture"), tools: [{
       name: "read_change", description: "read", parameters: Type.Object({ hunkId: Type.Optional(Type.String()) }),
       execute: async args => {
         const { hunkId } = args as { hunkId?: string };
@@ -6053,7 +6052,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const expected = { investigationRounds: fixture.rounds, resultChars: fixture.chars };
     const notices = (JSON.parse(adapter.contexts.at(-1)!) as Array<{ role: string; content: string }>)
       .filter(message => message.role === "user").map(message => message.content);
-    expect(notices).toEqual(["review soft-budget-fixture", `Investigation target reached. ${scopedNotice}`]);
+    expect(notices).toEqual(["review soft-budget-fixture"]);
     expect(telemetry.events.some(event => event.message === "post_tool_close_nudge")).toBe(false);
     expect(adapter.toolNames.at(-1)).toContain("read_change");
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").at(-1)?.data).toMatchObject({
@@ -6154,7 +6153,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(captured[0]!.repositoryEvidence).toBeUndefined();
   });
 
-  it("reports round-based wrap-up without numbers once and retains hard remaining telemetry", async () => {
+  it("emits no model-facing wrap-up at the soft round target and retains hard remaining telemetry", async () => {
     const telemetry = fakeTelemetry();
     const call = (line: number): PiToolCall => ({ type: "toolCall", id: `read-${line}`, name: "read_range",
       arguments: { path: "src/a.ts", startLine: line, endLine: line } });
@@ -6172,7 +6171,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         parameters: Type.Object({ path: Type.String(), startLine: Type.Number(), endLine: Type.Number() }), execute }],
       toolBudget: { maxInvestigationRounds: 1, maxResultChars: 200, maxSingleToolResultChars: 40 }
     });
-    expect(JSON.parse(adapter.contexts[1]!).at(-1)?.content).toBe("Investigation target reached. Submit unless a concrete question about the changed lines remains.");
+    expect(JSON.parse(adapter.contexts[1]!).at(-1)).toMatchObject({ role: "toolResult" });
+    expect(adapter.contexts[1]).not.toContain("Investigation target reached");
     expect(adapter.contexts[2]).toContain("No further repository tool calls are allowed; submit your result now.");
     expect(execute).toHaveBeenCalledTimes(3);
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").map(event => event.data))
@@ -6182,7 +6182,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         expect.objectContaining({ investigationRounds: 0, softTargetReached: true,
           hardRemaining: { investigationRounds: 0, resultChars: 170 } })
       ]);
-    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(1);
+    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
   });
 
   it("registers the planner's line range as a portable fixed-length array", async () => {
@@ -6987,7 +6987,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
 
     expect(adapter.toolNames[1]).toContain("read_range");
     expect(adapter.toolNames[2]).toEqual([submitToolNameForStage(stage)]);
-    expect(adapter.contexts[1]).toContain("Investigation target reached. Submit unless a concrete question about the changed lines remains.");
+    expect(adapter.contexts[1]).not.toContain("Investigation target reached");
+    expect(JSON.parse(adapter.contexts[1]!).at(-1)).toMatchObject({ role: "toolResult" });
     expect(adapter.contexts[2]).toContain("No further repository tool calls are allowed");
     expect(telemetry.toolCalls.map(call => call.status)).toEqual(["ok", "ok"]);
     // A cache hit still spends one call and ten delivered characters.
@@ -6998,7 +6999,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(initial).toMatchObject({ softLimits: { maxInvestigationRounds: soft.maxInvestigationRounds }, hardLimits: {
       maxInvestigationRounds: soft.maxInvestigationRounds * 2,
       maxResultChars: soft.maxResultChars } });
-    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(1);
+    expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
     expect(telemetry.events.some(event => event.message === "tool_budget_extension_granted")).toBe(false);
     expect(JSON.parse(adapter.contexts[0]!)).toEqual([{ role: "user", content: stage === 7 ? "review soft-hard" : "verify", timestamp: 0 }]);
   });

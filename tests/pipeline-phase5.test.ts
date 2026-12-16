@@ -8186,10 +8186,8 @@ describe("phase 5 pipeline regressions", () => {
       expect(result?.followUpHints[0]?.question).toContain("sibling update");
       if (toolSurface === "six") {
         expect(directory).toHaveBeenCalledWith(["h1"], true);
-        expect(captured?.finalization?.softTargetNotice).toContain("a removed or added line in this packet's hunks");
       } else {
         expect(directory).not.toHaveBeenCalled();
-        expect(captured?.finalization?.softTargetNotice).toBeUndefined();
       }
     }
   });

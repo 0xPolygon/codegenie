@@ -433,7 +433,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
       let rejectedToolCalls = 0;
       let investigationRounds = 0;
       let resultCharsUsed = 0;
-      let softTargetReported = false;
       let schemaRepairUsed = false;
       let schemaRepairAttempts = 0;
       let repairDeadlineAt: number | undefined;
@@ -1004,8 +1003,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             const feedback = remainingToolBudgetFeedback(toolBudgetState({
               toolCallsUsed, investigationRounds, resultCharsUsed, budget, softBudget,
               toolName: "read_range"
-            }), rejectedToolCalls, resultPoolExhausted, softTargetReported ? undefined
-              : request.finalization?.softTargetNotice ?? "Submit unless a concrete question about the changed lines remains.");
+            }), rejectedToolCalls, resultPoolExhausted);
             if (feedback.text) messages.push({ role: "user", content: feedback.text, timestamp: 0 });
             opts.telemetry.event(definedRecord({
               stage: request.stage, level: "debug", message: "tool_budget_remaining",
@@ -1019,11 +1017,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               resultCharsUsed >= budget.maxResultChars || rejectedToolCalls >= MAX_REJECTED_TOOL_CALLS;
             if (rejectedToolCalls >= MAX_REJECTED_TOOL_CALLS) opts.telemetry.event({ stage: request.stage, level: "warn",
               message: "tool_refusal_limit_reached", data: { rejectedToolCalls, maxRejectedToolCalls: MAX_REJECTED_TOOL_CALLS, ...request.telemetryContext } });
-            if (feedback.remaining.softTargetReached && !softTargetReported && !localHardStop) {
-              softTargetReported = true;
-              opts.telemetry.event({ stage: request.stage, level: "info", message: "tool_budget_soft_target_reached",
-                data: { ...feedback.remaining, ...request.telemetryContext } });
-            }
             if (localHardStop) {
               forceFinalize = true;
               budgetForceFinalize = false;
@@ -2711,7 +2704,7 @@ function spentResultBudgetNotice(remaining: number): string {
   return `The result budget is used up; further calls will be refused. Hard result characters remaining: ${remaining}.`;
 }
 
-function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false, softTargetNotice?: string) {
+function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false) {
   const target = state.softLimits;
   const softTargetReached = target.maxInvestigationRounds > 0 && state.investigationRoundsUsed >= target.maxInvestigationRounds;
   const remaining = {
@@ -2735,9 +2728,6 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
   const exhausted = remaining.hardRemaining.investigationRounds === 0 || rejectedCalls >= remaining.rejectionLimit;
   if (exhausted) {
     return { text: "No further repository tool calls are allowed; submit your result now.", remaining };
-  }
-  if (softTargetReached && softTargetNotice) {
-    return { text: `Investigation target reached. ${softTargetNotice}`, remaining };
   }
   return { remaining };
 }
