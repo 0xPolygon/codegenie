@@ -208,34 +208,51 @@ export async function dedupeRankAndComposeReview(
       continue;
     }
     let mergedFindings = ids.map((id) => known.get(id)).filter((finding): finding is CandidateFinding => finding !== undefined);
-    let representative = canonicalMergedRepresentative(mergedFindings, opts.diff);
+    const representative = canonicalMergedRepresentative(mergedFindings, opts.diff);
     let mergeRejectedFromGroup = false;
     if (!fallbackUsed && mergedFindings.length > 1) {
+      const representativeClusterKey = stage8ClusterKey(representative);
       const accepted: CandidateFinding[] = [representative];
+      const foreignClusters = new Map<string, CandidateFinding[]>();
       for (const candidate of mergedFindings) {
         if (candidate.id === representative.id) continue;
-        const reason = mergeRejectionReason(candidate, representative, opts.diff);
-        if (reason === undefined) {
+        const clusterKey = stage8ClusterKey(candidate);
+        if (clusterKey === representativeClusterKey) {
           accepted.push(candidate);
+          continue;
+        }
+        const members = foreignClusters.get(clusterKey) ?? [];
+        members.push(candidate);
+        foreignClusters.set(clusterKey, members);
+      }
+      for (const members of foreignClusters.values()) {
+        const evaluations = members.map((member) => ({
+          member,
+          reason: mergeRejectionReason(member, representative, opts.diff)
+        }));
+        const firstRejection = evaluations.find((entry) => entry.reason !== undefined)?.reason;
+        if (firstRejection === undefined) {
+          accepted.push(...members);
         } else {
           mergeRejectedFromGroup = true;
-          rejectedStandaloneFindings.push(candidate);
-          telemetry.event({
-            stage: 10,
-            level: "info",
-            message: "composer_merge_rejected",
-            file: candidate.anchor?.path ?? candidate.path,
-            data: {
-              sourceFindingId: candidate.id,
-              destinationFindingId: representative.id,
-              reason
-            }
-          });
+          for (const { member, reason } of evaluations) {
+            rejectedStandaloneFindings.push(member);
+            telemetry.event({
+              stage: 10,
+              level: "info",
+              message: "composer_merge_rejected",
+              file: member.anchor?.path ?? member.path,
+              data: {
+                sourceFindingId: member.id,
+                destinationFindingId: representative.id,
+                reason: reason ?? firstRejection
+              }
+            });
+          }
         }
       }
       if (mergeRejectedFromGroup) {
         mergedFindings = accepted;
-        representative = canonicalMergedRepresentative(mergedFindings, opts.diff);
       }
     }
     const acceptedIds = mergedFindings.map((finding) => finding.id);
@@ -948,7 +965,7 @@ function resolvedInlineAnchor(finding: CandidateFinding, diff: UnifiedDiff | und
   if (finding.anchor === undefined || finding.anchorSource === "backfill_packet_representative") {
     return undefined;
   }
-  return diff === undefined ? finding.anchor : validateAnchorForDiff(finding.anchor, diff);
+  return validateAnchorForDiff(finding.anchor, diff);
 }
 
 function anchorLineRange(anchor: DiffAnchor): [number, number] {

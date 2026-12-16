@@ -17107,7 +17107,7 @@ describe("Stage 10 merge guard (#599)", () => {
     };
   }
 
-  async function runProposedMerge(verified: CandidateFinding[], diff: UnifiedDiff) {
+  async function runProposedMerge(verified: CandidateFinding[], diff?: UnifiedDiff) {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const result = await dedupeRankAndComposeReview(
       { verified, verdicts: [] },
@@ -17128,7 +17128,7 @@ describe("Stage 10 merge guard (#599)", () => {
           }) as T
         },
         promptBuilder: fakePromptBuilder(),
-        diff
+        ...(diff !== undefined ? { diff } : {})
       }
     );
     return { result, events };
@@ -17239,5 +17239,92 @@ describe("Stage 10 merge guard (#599)", () => {
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]!.mergedCandidateIds).toEqual(["range-dest", "range-source"]);
     expect(events.filter(e => e.message === "composer_merge_rejected")).toHaveLength(0);
+  });
+
+  it("keeps the original destination fixed when rejecting a promoted member from a mixed group", async () => {
+    const wide: CandidateFinding = {
+      ...fakeFinding(), id: "wide", path: "a.ts", severity: "medium", title: "Wide declarative defect",
+      failureMode: "Failure wide", anchor: { path: "a.ts", startLine: 10, line: 12, side: "RIGHT", startSide: "RIGHT", hunkId: "h-a" }
+    };
+    const left: CandidateFinding = {
+      ...fakeFinding(), id: "left", path: "a.ts", severity: "high", title: "Does the left check fail?",
+      failureMode: "Failure left", anchor: { path: "a.ts", line: 10, side: "RIGHT", hunkId: "h-a" }
+    };
+    const right: CandidateFinding = {
+      ...fakeFinding(), id: "right", path: "a.ts", severity: "low", title: "Defect right",
+      failureMode: "Failure right", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const promo: CandidateFinding = {
+      ...fakeFinding(), id: "prom", path: "b.ts", severity: "low", title: "Defect prom",
+      failureMode: "Failure prom", anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" },
+      provenance: { source: "uncertainty_promotion", sourceKind: "uncertainty", sourcePacketId: "p", reason: "why", question: "why", files: [], symbols: [] }
+    };
+    const diff = diffFor([
+      { path: "a.ts", hunkId: "h-a", lines: [10, 11, 12] },
+      { path: "b.ts", hunkId: "h-b", lines: [6] }
+    ]);
+
+    const { result, events } = await runProposedMerge([wide, left, right, promo], diff);
+
+    const group = result.findings.find(f => f.mergedCandidateIds.includes("right"))!;
+    expect(group.id).toBe("wide");
+    expect(group.mergedCandidateIds).toEqual(expect.arrayContaining(["wide", "left", "right"]));
+    expect(group.mergedCandidateIds).not.toContain("prom");
+    expect(result.findings.find(f => f.id === "prom")).toBeDefined();
+    expect(events).toContainEqual(expect.objectContaining({
+      stage: 10, message: "composer_merge_rejected",
+      data: { sourceFindingId: "prom", destinationFindingId: "wide", reason: "cross_file" }
+    }));
+  });
+
+  it("evaluates foreign Stage 8 clusters atomically so a confirmed duplicate cluster is never split", async () => {
+    const external: CandidateFinding = {
+      ...fakeFinding(), id: "external", path: "a.ts", severity: "high", title: "External defect",
+      failureMode: "Failure external", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const c1: CandidateFinding = {
+      ...fakeFinding(), id: "c1", clusterId: "c1", path: "a.ts", severity: "medium", title: "Cluster member 1",
+      failureMode: "Failure c1", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const c2: CandidateFinding = {
+      ...fakeFinding(), id: "c2", clusterId: "c1", duplicateOf: "c1", path: "b.ts", severity: "low", title: "Cluster member 2",
+      failureMode: "Failure c2", anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" }
+    };
+    const diff = diffFor([
+      { path: "a.ts", hunkId: "h-a", lines: [12] },
+      { path: "b.ts", hunkId: "h-b", lines: [6] }
+    ]);
+
+    const { result, events } = await runProposedMerge([external, c1, c2], diff);
+
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings.find(f => f.id === "external")!.mergedCandidateIds).toEqual(["external"]);
+    const clusterPub = result.findings.find(f => f.mergedCandidateIds.includes("c1"))!;
+    expect(clusterPub.id).toBe("c1");
+    expect(clusterPub.mergedCandidateIds).toEqual(expect.arrayContaining(["c1", "c2"]));
+    expect(events.filter(e => e.message === "composer_merge_rejected").map(e => e.data)).toEqual(expect.arrayContaining([
+      { sourceFindingId: "c1", destinationFindingId: "external", reason: "cross_file" },
+      { sourceFindingId: "c2", destinationFindingId: "external", reason: "cross_file" }
+    ]));
+  });
+
+  it("rejects inline-overlap merges when diff is absent because anchors have no publishable inline location", async () => {
+    const a: CandidateFinding = {
+      ...fakeFinding(), id: "a", path: "a.ts", severity: "high", title: "Defect a",
+      failureMode: "Failure a", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+    const b: CandidateFinding = {
+      ...fakeFinding(), id: "b", path: "a.ts", severity: "medium", title: "Defect b",
+      failureMode: "Failure b", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+    };
+
+    const { result, events } = await runProposedMerge([a, b], undefined);
+
+    expect(result.findings).toHaveLength(0);
+    expect(result.summaryOnlyFindings.map(f => f.id)).toEqual(["a", "b"]);
+    expect(events).toContainEqual(expect.objectContaining({
+      stage: 10, message: "composer_merge_rejected",
+      data: { sourceFindingId: "b", destinationFindingId: "a", reason: "missing_inline_location" }
+    }));
   });
 });
