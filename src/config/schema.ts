@@ -220,7 +220,7 @@ export const defaultConfig: CodegenieConfig = {
     minConfidence: "medium",
     minInlineConfidence: "medium",
     concurrency: 6,
-    maxTimeMs: 30 * 60 * 1000,
+    maxTimeMs: 45 * 60 * 1000,
     perPassTimeoutMs: 8 * 60 * 1000,
     budgetBoost: 1,
     // Primary coverage budget (plan 90), measured in tokens. Per-packet

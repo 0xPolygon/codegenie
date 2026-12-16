@@ -955,8 +955,8 @@ If no config exists, codegenie should run with sensible defaults:
 - Style/lint lenses disabled.
 - Low-confidence findings suppressed.
 - GitHub posting disabled.
-- Runtime budget of 30 minutes.
-- No token cap unless configured.
+- Runtime budget of 45 minutes.
+- Review token ceiling of 32 million (15% reserved for verification and composition).
 - Safe bounded concurrency.
 - Local review cache disabled unless explicitly enabled.
 - External telemetry disabled.

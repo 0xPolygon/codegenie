@@ -9,7 +9,7 @@ import { ReviewTargetUsageError, errorExitCode } from "../src/util/errors.js";
 import { commitAll, git, initRepo, writeRepoFile } from "./helpers/git.js";
 
 describe("review command pipeline", () => {
-  it.each([["0.01", 90], ["40", 120]])("seals the run for %s effective max-time minutes with a floor", async (maxTime, leaseMinutes) => {
+  it.each([["0.01", 135], ["60", 180]])("seals the run for %s effective max-time minutes with a floor", async (maxTime, leaseMinutes) => {
     const repo = initRepo();
     writeRepoFile(repo, "app.ts", "export const value = 1;\n");
     commitAll(repo, "base");

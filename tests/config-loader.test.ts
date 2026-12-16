@@ -195,7 +195,7 @@ describe("config loader", () => {
     const home = tempDir();
 
     const defaults = loadConfig({ repoRoot, homeOverride: home });
-    expect(defaults.config.review.maxTimeMs).toBe(30 * 60 * 1000);
+    expect(defaults.config.review.maxTimeMs).toBe(45 * 60 * 1000);
     expect(defaults.sources["review.maxTime"]).toBe("defaults");
 
     writeFileSync(path.join(home, "config.toml"), "[review]\nmaxTime = 45.5\n");
