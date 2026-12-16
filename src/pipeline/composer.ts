@@ -173,6 +173,8 @@ export async function dedupeRankAndComposeReview(
   });
 
   const known = new Map(pretrim.kept.map((finding) => [finding.id, finding]));
+  const dedupClusterKeys = buildDedupClusterKeys(pretrim.kept, groups);
+  const clusterKeyOf = (finding: CandidateFinding): string => dedupClusterKeys.get(finding.id) ?? stage8ClusterKey(finding);
   const anchorDowngradeReasons = new Map<string, string>();
   const publicationAnchorDecisions = new Map<string, PublicationAnchorDecision>();
   const confidenceSelections = new Map<string, ConfidenceSelection & { representativeConfidence: Confidence }>();
@@ -211,12 +213,12 @@ export async function dedupeRankAndComposeReview(
     const representative = canonicalMergedRepresentative(mergedFindings, opts.diff);
     let mergeRejectedFromGroup = false;
     if (!fallbackUsed && mergedFindings.length > 1) {
-      const representativeClusterKey = stage8ClusterKey(representative);
+      const representativeClusterKey = clusterKeyOf(representative);
       const accepted: CandidateFinding[] = [representative];
       const foreignClusters = new Map<string, CandidateFinding[]>();
       for (const candidate of mergedFindings) {
         if (candidate.id === representative.id) continue;
-        const clusterKey = stage8ClusterKey(candidate);
+        const clusterKey = clusterKeyOf(candidate);
         if (clusterKey === representativeClusterKey) {
           accepted.push(candidate);
           continue;
@@ -228,7 +230,7 @@ export async function dedupeRankAndComposeReview(
       for (const members of foreignClusters.values()) {
         const evaluations = members.map((member) => ({
           member,
-          reason: mergeRejectionReason(member, representative, opts.diff)
+          reason: mergeRejectionReason(member, representative, opts.diff, dedupClusterKeys)
         }));
         const firstRejection = evaluations.find((entry) => entry.reason !== undefined)?.reason;
         if (firstRejection === undefined) {
@@ -299,7 +301,7 @@ export async function dedupeRankAndComposeReview(
   const rejectedGroups = new Map<string, CandidateFinding[]>();
   for (const finding of rejectedStandaloneFindings) {
     if (used.has(finding.id)) continue;
-    const key = stage8ClusterKey(finding);
+    const key = clusterKeyOf(finding);
     const group = rejectedGroups.get(key) ?? [];
     group.push(finding);
     rejectedGroups.set(key, group);
@@ -962,6 +964,44 @@ function stage8ClusterKey(finding: CandidateFinding): string {
   return finding.duplicateOf ?? finding.clusterId ?? finding.id;
 }
 
+function buildDedupClusterKeys(findings: CandidateFinding[], groups: FindingGroup[]): Map<string, string> {
+  const parent = new Map<string, string>();
+  for (const finding of findings) parent.set(finding.id, finding.id);
+  const find = (id: string): string => {
+    let root = id;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    let current = id;
+    while (current !== root) {
+      const next = parent.get(current)!;
+      parent.set(current, root);
+      current = next;
+    }
+    return root;
+  };
+  const union = (left: string, right: string) => {
+    const leftRoot = find(left);
+    const rightRoot = find(right);
+    if (leftRoot !== rightRoot) parent.set(rightRoot, leftRoot);
+  };
+  const byClusterKey = new Map<string, string>();
+  for (const finding of findings) {
+    const key = stage8ClusterKey(finding);
+    const first = byClusterKey.get(key);
+    if (first === undefined) byClusterKey.set(key, finding.id);
+    else union(first, finding.id);
+  }
+  for (const group of groups) {
+    const first = group.findings[0];
+    if (!first) continue;
+    for (let index = 1; index < group.findings.length; index += 1) {
+      union(first.id, group.findings[index]!.id);
+    }
+  }
+  const resolved = new Map<string, string>();
+  for (const finding of findings) resolved.set(finding.id, find(finding.id));
+  return resolved;
+}
+
 function resolvedInlineAnchor(finding: CandidateFinding, diff: UnifiedDiff | undefined): DiffAnchor | undefined {
   if (finding.anchor === undefined || finding.anchorSource === "backfill_packet_representative") {
     return undefined;
@@ -977,9 +1017,12 @@ function anchorLineRange(anchor: DiffAnchor): [number, number] {
 function mergeRejectionReason(
   source: CandidateFinding,
   destination: CandidateFinding,
-  diff: UnifiedDiff | undefined
+  diff: UnifiedDiff | undefined,
+  dedupClusterKeys?: Map<string, string>
 ): MergeRejectionReason | undefined {
-  if (stage8ClusterKey(source) === stage8ClusterKey(destination)) {
+  const sourceCluster = dedupClusterKeys?.get(source.id) ?? stage8ClusterKey(source);
+  const destinationCluster = dedupClusterKeys?.get(destination.id) ?? stage8ClusterKey(destination);
+  if (sourceCluster === destinationCluster) {
     return undefined;
   }
   const sourceAnchor = resolvedInlineAnchor(source, diff);

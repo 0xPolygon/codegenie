@@ -16745,13 +16745,8 @@ describe("plan 124 conservative grouping", () => {
     const { result, groups } = await compose([handler, test, promoted], fallback);
     expect(groups).toHaveLength(1);
     const published = [...result.findings, ...result.summaryOnlyFindings];
-    if (fallback) {
-      expect(published).toHaveLength(1);
-      expect(published[0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["handler", "test", "promoted"]));
-    } else {
-      // Stage 10 LLM cross-file merges without a Stage 8 dedup cluster are rejected by the #599 merge guard.
-      expect(published.map(finding => finding.id)).toEqual(expect.arrayContaining(["handler", "test", "promoted"]));
-    }
+    expect(published).toHaveLength(1);
+    expect(published[0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["handler", "test", "promoted"]));
   });
   it("keeps distinct endpoints separate despite a common helper and identical validation patterns", async () => {
     const a = candidate("archive", "archive.custom", 20, "checkInput(batch)");
@@ -17244,19 +17239,31 @@ describe("Stage 10 merge guard (#599)", () => {
   it("keeps the original destination fixed when rejecting a promoted member from a mixed group", async () => {
     const wide: CandidateFinding = {
       ...fakeFinding(), id: "wide", path: "a.ts", severity: "medium", title: "Wide declarative defect",
-      failureMode: "Failure wide", anchor: { path: "a.ts", startLine: 10, line: 12, side: "RIGHT", startSide: "RIGHT", hunkId: "h-a" }
+      failureMode: "Token parser skips expiry check on cached headers.",
+      whyThisMatters: "Expired tokens remain accepted across cache refreshes.",
+      evidence: { changedCode: "parseCachedHeader(token)" },
+      anchor: { path: "a.ts", startLine: 10, line: 12, side: "RIGHT", startSide: "RIGHT", hunkId: "h-a" }
     };
     const left: CandidateFinding = {
       ...fakeFinding(), id: "left", path: "a.ts", severity: "high", title: "Does the left check fail?",
-      failureMode: "Failure left", anchor: { path: "a.ts", line: 10, side: "RIGHT", hunkId: "h-a" }
+      failureMode: "Retry loop ignores backoff jitter under load.",
+      whyThisMatters: "Workers synchronize retries during outages.",
+      evidence: { changedCode: "scheduleRetry(attempt)" },
+      anchor: { path: "a.ts", line: 10, side: "RIGHT", hunkId: "h-a" }
     };
     const right: CandidateFinding = {
       ...fakeFinding(), id: "right", path: "a.ts", severity: "low", title: "Defect right",
-      failureMode: "Failure right", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+      failureMode: "Metrics counter overflows unsigned 32-bit bucket.",
+      whyThisMatters: "Telemetry reports negative counts after rollover.",
+      evidence: { changedCode: "metrics.increment(bucket)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
     };
     const promo: CandidateFinding = {
       ...fakeFinding(), id: "prom", path: "b.ts", severity: "low", title: "Defect prom",
-      failureMode: "Failure prom", anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" },
+      failureMode: "Migration drops legacy index before backfill completes.",
+      whyThisMatters: "Queries table-scan during rolling deploy.",
+      evidence: { changedCode: "DROP INDEX old_idx" },
+      anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" },
       provenance: { source: "uncertainty_promotion", sourceKind: "uncertainty", sourcePacketId: "p", reason: "why", question: "why", files: [], symbols: [] }
     };
     const diff = diffFor([
@@ -17280,15 +17287,24 @@ describe("Stage 10 merge guard (#599)", () => {
   it("evaluates foreign Stage 8 clusters atomically so a confirmed duplicate cluster is never split", async () => {
     const external: CandidateFinding = {
       ...fakeFinding(), id: "external", path: "a.ts", severity: "high", title: "External defect",
-      failureMode: "Failure external", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+      failureMode: "Auth middleware skips signature verification on fallback route.",
+      whyThisMatters: "Forged cookies bypass authentication.",
+      evidence: { changedCode: "verifyFallbackRoute(req)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
     };
     const c1: CandidateFinding = {
       ...fakeFinding(), id: "c1", clusterId: "c1", path: "a.ts", severity: "medium", title: "Cluster member 1",
-      failureMode: "Failure c1", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+      failureMode: "Pagination cursor drops trailing records when page size equals limit.",
+      whyThisMatters: "Export silently omits rows at page boundaries.",
+      evidence: { changedCode: "nextCursor(rows, limit)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
     };
     const c2: CandidateFinding = {
       ...fakeFinding(), id: "c2", clusterId: "c1", duplicateOf: "c1", path: "b.ts", severity: "low", title: "Cluster member 2",
-      failureMode: "Failure c2", anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" }
+      failureMode: "Pagination cursor omits final page entries at exact boundary.",
+      whyThisMatters: "Downstream sync misses rows at the end of a page.",
+      evidence: { changedCode: "exportPage(cursor)" },
+      anchor: { path: "b.ts", line: 6, side: "RIGHT", hunkId: "h-b" }
     };
     const diff = diffFor([
       { path: "a.ts", hunkId: "h-a", lines: [12] },
@@ -17311,11 +17327,17 @@ describe("Stage 10 merge guard (#599)", () => {
   it("rejects inline-overlap merges when diff is absent because anchors have no publishable inline location", async () => {
     const a: CandidateFinding = {
       ...fakeFinding(), id: "a", path: "a.ts", severity: "high", title: "Defect a",
-      failureMode: "Failure a", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+      failureMode: "Webhook verifier accepts unsigned payloads when header is empty.",
+      whyThisMatters: "Unauthenticated callers can trigger webhook handlers.",
+      evidence: { changedCode: "verifyWebhookSignature(header)" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
     };
     const b: CandidateFinding = {
       ...fakeFinding(), id: "b", path: "a.ts", severity: "medium", title: "Defect b",
-      failureMode: "Failure b", anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
+      failureMode: "Rate limiter resets counter on every worker restart.",
+      whyThisMatters: "Restarting pods clears active abuse throttles.",
+      evidence: { changedCode: "resetRateLimiter()" },
+      anchor: { path: "a.ts", line: 12, side: "RIGHT", hunkId: "h-a" }
     };
 
     const { result, events } = await runProposedMerge([a, b], undefined);
@@ -17326,5 +17348,46 @@ describe("Stage 10 merge guard (#599)", () => {
       stage: 10, message: "composer_merge_rejected",
       data: { sourceFindingId: "b", destinationFindingId: "a", reason: "missing_inline_location" }
     }));
+  });
+
+  it("accepts a cross-file merge when deterministic groupFindings dedup grouped the findings", async () => {
+    const first: CandidateFinding = {
+      ...fakeFinding(),
+      id: "gf-a",
+      severity: "high",
+      path: "kernel/src/review-loop.ts",
+      title: "Changing requestHash to include comments invalidates stored rejection hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Existing parked tasks silently lift after deployment.",
+      evidence: {
+        changedCode: "const hash = requestHash(chain, comments);",
+        relatedCode: [{ path: "kernel/src/writes.ts", lines: "export function requestHash(chain, comments) { return sha256(chain, comments); }", whyRelevant: "Defines the changed requestHash digest." }]
+      },
+      anchor: { path: "kernel/src/review-loop.ts", line: 148, side: "RIGHT", hunkId: "h-loop" }
+    };
+    const second: CandidateFinding = {
+      ...fakeFinding(),
+      id: "gf-b",
+      severity: "medium",
+      path: "kernel/src/writes.ts",
+      title: "Re-keying stored rejection chain hashes with comments breaks pre-deploy hashes",
+      failureMode: "Stored rejection chain hashes generated before deploy no longer match requestHash after comments are included in the digest.",
+      whyThisMatters: "Pre-deploy parked tasks fail hash comparison on restart.",
+      evidence: {
+        changedCode: "export function requestHash(chain, comments) { return sha256(chain, comments); }",
+        relatedCode: [{ path: "kernel/src/review-loop.ts", lines: "const hash = requestHash(chain, comments);", whyRelevant: "Compares stored hashes against the updated requestHash output." }]
+      },
+      anchor: { path: "kernel/src/writes.ts", line: 606, side: "RIGHT", hunkId: "h-writes" }
+    };
+    const diff = diffFor([
+      { path: "kernel/src/review-loop.ts", hunkId: "h-loop", lines: [148] },
+      { path: "kernel/src/writes.ts", hunkId: "h-writes", lines: [606] }
+    ]);
+
+    const { result, events } = await runProposedMerge([first, second], diff);
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.mergedCandidateIds).toEqual(expect.arrayContaining(["gf-a", "gf-b"]));
+    expect(events.filter(e => e.message === "composer_merge_rejected")).toHaveLength(0);
   });
 });
