@@ -5982,7 +5982,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         toolBudget: { maxToolCalls: 2, maxInvestigationRounds: 10, maxResultChars: 100 }
       });
       const userText = (i: number) => requests[i]?.filter(message => message.role === "user").map(message => message.content);
-      const notice = "Investigation target reached; 2 tool calls left. Submit unless a concrete question about the changed lines remains.";
+      const notice = "Investigation target reached; 18 investigation rounds and 188 result characters left. Submit unless a concrete question about the changed lines remains.";
       expect(requests).toHaveLength(5);
       expect(userText(0)).toEqual([request.prompt]);
       expect(userText(1)).toEqual([request.prompt]);
@@ -6024,9 +6024,9 @@ describe("Phase 4 Pi runner and model-call cache", () => {
   });
 
   it.each([
-    { profile: "standard", softCalls: 4, softChars: 10_000, batches: [[1934], [5875], [859, 6337, 979]], calls: 3, rounds: 1, chars: 4016 },
-    { profile: "investigate", softCalls: 6, softChars: 12_000, batches: [[1228], [2568, 6112, 3073, 1461, 340]], calls: 6, rounds: 2, chars: 9218 }
-  ])("reports the hard call allowance once and retains telemetry after the $profile soft target", async fixture => {
+    { profile: "standard", softCalls: 4, softChars: 10_000, batches: [[1934], [5875], [859, 6337, 979]], noticeChars: 12191, calls: 3, rounds: 1, chars: 4016 },
+    { profile: "investigate", softCalls: 6, softChars: 12_000, batches: [[1228], [2568, 6112, 3073, 1461, 340]], noticeChars: 9218, calls: 6, rounds: 2, chars: 9218 }
+  ])("reports hard rounds and result capacity once and retains telemetry after the $profile soft target", async fixture => {
     const telemetry = fakeTelemetry();
     const lengths = new Map<string, number>();
     const assistantTurns = fixture.batches.map((batch, round) => assistant(batch.map((length, index): PiToolCall => {
@@ -6054,7 +6054,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const expected = { toolCalls: fixture.calls, investigationRounds: fixture.rounds, resultChars: fixture.chars };
     const notices = (JSON.parse(adapter.contexts.at(-1)!) as Array<{ role: string; content: string }>)
       .filter(message => message.role === "user").map(message => message.content);
-    expect(notices).toEqual(["review soft-budget-fixture", `Investigation target reached; 6 tool calls left. ${scopedNotice}`]);
+    expect(notices).toEqual(["review soft-budget-fixture", `Investigation target reached; 2 investigation rounds and ${fixture.noticeChars} result characters left. ${scopedNotice}`]);
     expect(telemetry.events.some(event => event.message === "post_tool_close_nudge")).toBe(false);
     expect(adapter.toolNames.at(-1)).toContain("read_change");
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").at(-1)?.data).toMatchObject({
@@ -6228,7 +6228,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         reservedSourceResultChars: 20, maxSingleToolResultChars: 40,
         sourceExtension: { maxToolCalls: 1, maxResultChars: 50 } }
     });
-    expect(JSON.parse(adapter.contexts[1]!).at(-1)?.content).toBe("Investigation target reached; 2 tool calls left. Submit unless a concrete question about the changed lines remains.");
+    expect(JSON.parse(adapter.contexts[1]!).at(-1)?.content).toBe("Investigation target reached; 7 investigation rounds and 180 result characters left. Submit unless a concrete question about the changed lines remains.");
     expect(JSON.parse(adapter.contexts[2]!).at(-1)).toMatchObject({ role: "toolResult" });
     expect(adapter.contexts[2]).not.toContain("No further repository tool calls are allowed");
     expect(execute).toHaveBeenCalledTimes(3);

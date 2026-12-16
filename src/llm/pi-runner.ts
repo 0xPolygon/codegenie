@@ -2750,7 +2750,7 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
     return { text: "No further repository tool calls are allowed; submit your result now.", remaining };
   }
   if (softTargetReached && softTargetNotice) {
-    return { text: `Investigation target reached; ${hard.toolCalls} tool calls left. ${softTargetNotice}`, remaining };
+    return { text: `Investigation target reached; ${hard.investigationRounds} investigation rounds and ${hard.resultChars} result characters left. ${softTargetNotice}`, remaining };
   }
   return { remaining };
 }
