@@ -119,7 +119,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}  # trusted base; PR head is fetched as review data
           fetch-depth: 0
-      - uses: 0xPolygon/codegenie@v0.13.0
+      - uses: 0xPolygon/codegenie@v0.13.1
         with:
           # Works with any model! DeepSeek V4.1 Flash 1214 at high is our recommended default.
           model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high"
@@ -140,7 +140,7 @@ The `model` input is one spec: `provider/model[:reasoning]` — any model in [mo
 List named models once. `model` stays the default for automatic reviews and a bare `codegenie review`. A collaborator can comment `codegenie review opus` to run that one review with the `opus` entry instead.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.13.0
+      - uses: 0xPolygon/codegenie@v0.13.1
         env:
           # one credential env var per provider in the list (see Credentials below)
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -194,7 +194,7 @@ Set the Action's `review-mode: approve` or put `reviewMode = "approve"` under `[
 **Setup.** Use a dedicated GitHub App installation token with Contents read and Pull requests write. Pass it to `github-token` and set `bot-login` to the App's exact login. Keep the credential in a trusted workflow or service and separate from PR-controlled code. For CLI runs with an installation token, provide its login in `CODEGENIE_GITHUB_LOGIN` so codegenie can read its own review history.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.13.0
+      - uses: 0xPolygon/codegenie@v0.13.1
         with:
           github-token: ${{ steps.review-app-token.outputs.token }}
           bot-login: my-review-app[bot]

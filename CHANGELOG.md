@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.1
+
+### Changed
+
+- Stage 9 and Stage 10 prompts send the promotion, collected-evidence and attention-reconciliation instructions only when they apply to the request; applicable text is unchanged. [PR #604](https://github.com/0xPolygon/codegenie/pull/604)
+- The Stage 10 merge instruction matches the merge guard: merge only the same defect, and only within a supplied group or between overlapping inline locations in the same file and side. [PR #607](https://github.com/0xPolygon/codegenie/pull/607)
+
+### Fixed
+
+- Findings that Stage 9 verified but rated below `minConfidence` publish summary-only instead of being suppressed. They use only report capacity left after the findings that would already publish, so they never displace one. [PR #605](https://github.com/0xPolygon/codegenie/pull/605)
+- Finding bodies no longer say "synthesis was unavailable" when composition succeeded; a real composition failure is still reported once at the top of the review. [PR #606](https://github.com/0xPolygon/codegenie/pull/606)
+
 ## 0.13.0
 
 0.12.1 was prepared but never published; its changes ship here.
