@@ -6769,6 +6769,43 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     } finally { fixture.dispose(); }
   });
 
+  it("isolates Stage 7 definition hints from the verifier in the shared tool cache", async () => {
+    const tools: RepositoryTools = {
+      ...fakeRepositoryTools(),
+      findDefinition: async () => ({ definitions: [], meta: {
+        backend: "text", precision: "text", degraded: true, lookupStatus: "unavailable", deliveryStatus: "empty",
+        lookupNote: "Text mentions occurred in unparsed files; use find_symbol_mentions."
+      } })
+    };
+    const stages = [7, 9, 7, 9] as const;
+    const adapter = scriptedAdapter(stages.flatMap((stage, index) => [
+      assistant([{ type: "toolCall", id: `lookup-${index}`, name: "find_definition", arguments: { symbolName: "demo" } }]),
+      assistant([stage === 7 ? validSubmitReviewCall(`submit-${index}`) : validSubmitVerdictCall(`submit-${index}`)])
+    ]));
+    const telemetry = fakeTelemetry();
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    const toolBudget = { maxInvestigationRounds: 2, maxResultChars: 4000 };
+
+    for (const [index, stage] of stages.entries()) {
+      if (stage === 7) await runner.runStructured({ ...submitReviewRequest(`definition-${index}`),
+        tools: buildRepositoryToolDefinitions(tools, { stage }), toolBudget });
+      else await runner.runStructured({ stage: 9, prompt: "Verify", templateVersion: "test", schema: SubmitVerificationVerdictSchema,
+        tools: buildRepositoryToolDefinitions(tools), toolBudget, timeoutMs: 1000 });
+    }
+
+    for (const [index, stage] of stages.entries()) {
+      const messages = JSON.parse(adapter.contexts[2 * index + 1]!);
+      const output = messages.find((message: { role: string }) => message.role === "toolResult").content[0].text;
+      expect(output).toContain(stage === 7 ? "use find_usages." : "use find_symbol_mentions.");
+      expect(output).not.toContain(stage === 7 ? "use find_symbol_mentions." : "use find_usages.");
+    }
+    expect(telemetry.toolCalls.map(({ cacheStatus, backendExecuted }) => [cacheStatus, backendExecuted])).toEqual([
+      ["write", true], ["write", true], ["hit", false], ["hit", false]
+    ]);
+  });
+
   it("keeps whole records through the runner and repacks cached results for a smaller budget", async () => {
     const telemetry = fakeTelemetry();
     const records = [

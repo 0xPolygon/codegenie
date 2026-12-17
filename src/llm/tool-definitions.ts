@@ -230,6 +230,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     {
       name: "find_definition",
       description: 'Find definition candidates for an exact symbol name, optionally constrained by pathGlob. Pass source as {"kind":"head"} (default), {"kind":"base"}, or {"kind":"auto"} (searches head then base for renamed or deleted symbols). Without syntax support, candidates are text matches, not proven definitions; inspect their source with read_range.',
+      ...(usesFindUsages ? { resultCacheScope: () => "find-usages-hints" } : {}),
       parameters: Type.Object(
         {
           symbolName: Type.String({ minLength: 1, maxLength: 200 }),
