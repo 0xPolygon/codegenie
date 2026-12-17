@@ -15,7 +15,7 @@ notes = "Designs non-trivial changes: pipeline stages, provider/model plumbing, 
 [members.architect-2]
 role = "architect"
 harness = "codex"
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 thinking = "high"
 notes = "Second architect from another model family: challenges designs and takes independent design tasks."
 
