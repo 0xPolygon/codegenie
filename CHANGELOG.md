@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 ### Changed
 
-- Stage 7 uses a checklist to review every diff hunk, check removed behavior, and trace callers and callees. Changed-file directories mark assigned hunks with `[assigned]`. [#613](https://github.com/0xPolygon/codegenie/issues/613)
+- Stage 7 uses a checklist to review every diff hunk, check removed behavior, and trace callers and callees. Changed-file directories mark assigned hunks with `[assigned]`. [PR #619](https://github.com/0xPolygon/codegenie/pull/619)
+- Prompts omit guidance that does not apply to the request and skill headings with no content. [PR #609](https://github.com/0xPolygon/codegenie/pull/609)
 
 ## 0.13.1
 
