@@ -68,8 +68,12 @@ describe("contract-aware concise composition", () => {
       sourceComponents: compositionSources([finding]) }], null, 2);
     const coverage = { totalHunks: 1, reviewedHunks: 1, skippedHunks: 0, failedHunks: 0, partial: false, reasons: [] } as unknown as RunCoverageStatus;
     const prompt = createPromptBuilder({} as LensRegistry).buildComposerPrompt({ groupedFindingsJson, intent: "Review", coverage });
-    expect(prompt.templateVersion).toBe("p10.26");
-    expect(createHash("sha256").update(prompt.prompt).digest("hex")).toBe("781887e3190bca5868d0f50c0f49d683f9645f3a9c39c9ce4e8e9e7a3addbde7");
+    expect(prompt.templateVersion).toBe("p10.27");
+    expect(prompt.prompt).toContain("only when the findings already share a supplied group or Stage 9 duplicate cluster, or have inline anchors in the same file on the same diff side with overlapping line ranges");
+    expect(prompt.prompt).toContain("Do not merge findings across different files, non-overlapping lines, different diff sides, or missing inline locations");
+    expect(prompt.prompt).toContain("Keep distinct triggers/contracts or independently actionable corrections separate");
+    expect(prompt.prompt).not.toContain("even at different helper/caller lines or inline/summary-only locations");
+    expect(createHash("sha256").update(prompt.prompt).digest("hex")).toBe("a76f72a83d1c29273e7e1c5b09e743909110e59b665c1f0efa7f29d876f16a37");
   });
 
   it("uses each source owner's category and path in a mixed finding group", () => {
