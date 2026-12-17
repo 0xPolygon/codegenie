@@ -90,7 +90,7 @@ describe("attributed composition", () => {
     expect(body.match(/\*\*Impact:/g)).toHaveLength(1);
     expect(body).toContain(first.verification);
     expect(body).toContain("**Recorded verification:**\n\n" + second.verification);
-    expect(body).toContain("synthesis was unavailable");
+    expect(body).not.toContain("synthesis was unavailable");
     expect(body).not.toContain("<details>");
   });
 

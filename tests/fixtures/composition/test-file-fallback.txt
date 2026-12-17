@@ -1,5 +1,3 @@
-Source-based presentation because synthesis was unavailable.
-
 **Open conditions:**
 
 - Secondary assumption: How long is a cached membership retained?
