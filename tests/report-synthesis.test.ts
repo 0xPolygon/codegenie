@@ -144,7 +144,7 @@ describe("report synthesis and requirement support", () => {
     second.id = "second";
     second.proofAssessment!.assumptions = [{ question: "Does the audit logger retain the revoked principal?", essential: false }];
     const body = renderRetainedComposition([...findings, second]);
-    expect(body).toContain("synthesis was unavailable");
+    expect(body).not.toContain("synthesis was unavailable");
     expect(body).toContain("How long is a cached membership retained?");
     expect(body).toContain("Does the audit logger retain the revoked principal?");
     expect(body).not.toContain("Original verification assessments differ");

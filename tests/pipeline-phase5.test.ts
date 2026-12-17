@@ -12396,7 +12396,8 @@ describe("phase 5 pipeline regressions", () => {
 
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]?.title).toBe(concrete ? "Stale state can be reused by the next request" : finding.title);
-    expect(result.findings[0]?.finalBody).toContain("Source-based presentation");
+    expect(result.findings[0]?.finalBody).not.toContain("The changed branch skips cleanup before returning to callers.");
+    expect(result.findings[0]?.finalBody).not.toContain("Source-based presentation");
   });
 
   it("drops overlapping composed groups before publishing duplicate final findings", async () => {

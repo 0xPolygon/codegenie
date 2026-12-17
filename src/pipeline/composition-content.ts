@@ -406,5 +406,5 @@ export function renderRetainedComposition(findings: CandidateFinding[], link?: (
     showChangedAnchorLines
   });
   onMetrics?.(rendered.metrics);
-  return "Source-based presentation because synthesis was unavailable.\n\n" + rendered.body;
+  return rendered.body;
 }

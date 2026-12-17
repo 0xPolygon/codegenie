@@ -144,7 +144,7 @@ describe("contract-aware concise composition", () => {
     expect(body).toContain(findings[0]!.failureMode);
     expect(body).not.toContain(findings[0]!.suggestedFix);
     expect(body).toContain(findings[1]!.suggestedFix);
-    expect(body).toContain("synthesis was unavailable");
+    expect(body).not.toContain("synthesis was unavailable");
   });
 
   it("contains model HTML and unclosed fences while preserving immutable originals", () => {
