@@ -1017,6 +1017,23 @@ describe("stage 9 eval diagnostics and prompts", () => {
       hunksText: packet.hunks[0]!.contentWithLineNumbers,
       skills: []
     }).prompt;
+    const promotedVerifierPrompt = promptBuilder.buildVerifierPrompt({
+      candidate: {
+        ...finding,
+        provenance: {
+          source: "uncertainty_promotion",
+          sourceKind: "uncertainty",
+          sourcePacketId: packet.id,
+          question: "Does conversion truncate caller-visible bounds?",
+          files: [packet.path],
+          symbols: ["changed"],
+          reason: "Promoted for verification."
+        }
+      },
+      originContext: "",
+      hunksText: packet.hunks[0]!.contentWithLineNumbers,
+      skills: []
+    }).prompt;
 
     expect(packetPrompt).toContain("Confidence is high when the failure follows from code you read");
     expect(packetPrompt).toContain("Documentation: report it when a reader who follows the changed text would get a wrong or unsafe result.");
@@ -1048,18 +1065,22 @@ describe("stage 9 eval diagnostics and prompts", () => {
     expect(verifierPrompt).toContain("For category:\"testing\" candidates, production code does not need to change");
     expect(verifierPrompt).toContain("old/base tests covered a named behavior boundary");
     expect(verifierPrompt).toContain("reject generic add-more-tests comments");
-    expect(verifierPrompt).toContain("verify the concrete predicate preserved in provenance");
+    expect(verifierPrompt).not.toContain("verify the concrete predicate preserved in provenance");
     expect(verifierPrompt).toContain("Commit titles, PR text, and intent signals are context, not proof");
     // Issue 73: caller-visible guarantee / deliverability nudges
     expect(packetPrompt).toContain("look for an input, state or ordering that now produces a wrong result");
-    expect(verifierPrompt).toContain("promoted lossy-transform");
-    expect(verifierPrompt).toContain("caller-visible");
-    expect(verifierPrompt).toContain("transformed value");
-    expect(verifierPrompt).toContain("original source value");
+    expect(verifierPrompt).not.toContain("promoted lossy-transform");
+    expect(verifierPrompt).not.toContain("Calibrate confidence from proof, not tool pressure on secondary checks");
+    expect(verifierPrompt).not.toContain("explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence");
+    expect(promotedVerifierPrompt).toContain("verify the concrete predicate preserved in provenance");
+    expect(promotedVerifierPrompt).toContain("promoted lossy-transform");
+    expect(promotedVerifierPrompt).toContain("caller-visible");
+    expect(promotedVerifierPrompt).toContain("transformed value");
+    expect(promotedVerifierPrompt).toContain("original source value");
+    expect(promotedVerifierPrompt).toContain("Calibrate confidence from proof, not tool pressure on secondary checks");
+    expect(promotedVerifierPrompt).toContain("explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence");
     expect(verifierPrompt).toContain("A bare keep means");
     expect(verifierPrompt).toContain("a revision must include findingUpdates or revisedAnchor");
-    expect(verifierPrompt).toContain("Calibrate confidence from proof, not tool pressure on secondary checks");
-    expect(verifierPrompt).toContain("explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence");
     expect(verifierPrompt).toContain("weakening the caller's original requirement");
     expect(verifierPrompt).toContain("plausible answer to an open question eliminates the defect");
     expect(verifierPrompt).toContain("low means bounded or localized impact");
