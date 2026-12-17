@@ -195,14 +195,29 @@ describe("read_change", () => {
       const second = await fixture.change({ cursor: next }, [assigned.id]);
       expect(second.packable?.records[0]).toBe(first.packable?.records[cut.packable!.records.length]);
       const prompt = fixture.tools.readChangePromptDirectory([assigned.id], true);
-      expect(prompt).toContain(`${assigned.id} base 1-1 head 1-1 [current packet]`);
+      expect(prompt).toContain(`${assigned.id} base 1-1 head 1-1 [assigned]`);
       expect(prompt.indexOf(assigned.id)).toBeLessThan(prompt.indexOf(sibling.id));
       expect(prompt.length).toBeLessThanOrEqual(2400);
       expect(prompt).toContain("use read_change without a selector");
-      const scope = "Entries marked [current packet] are this review's hunks; other entries are optional context from the same change.";
+      const scope = "Entries marked [assigned] are this review's hunks; other entries are optional context from the same change.";
       expect(prompt.split("\n")[1]).toBe(scope);
       expect(first.text).not.toContain(scope);
       expect(fixture.tools.readChangePromptDirectory([assigned.id], false)).not.toContain("use read_change");
+
+      const allHunks = fixture.diff.files.flatMap(entry => entry.hunks.map(hunk => hunk.id));
+      const fullDirectory = await fixture.change({}, allHunks);
+      const rows = fullDirectory.packable!.records;
+      const [heading, , ...visibleLines] = fixture.tools.readChangePromptDirectory(allHunks, true).split("\n");
+      const omitted = visibleLines.pop();
+      const allowance = 2400 - heading!.length - scope.length - 171;
+      const visibleChars = visibleLines.reduce((sum, row) => sum + row.length + 1, 0);
+      expect(visibleLines).toEqual(rows.slice(0, visibleLines.length));
+      expect(visibleChars).toBeLessThanOrEqual(allowance);
+      expect(visibleChars + rows[visibleLines.length]!.length + 1).toBeGreaterThan(allowance);
+      const previousLabelOverhead = "[current packet]".length - "[assigned]".length;
+      expect(visibleChars + (visibleLines.length + 1) * previousLabelOverhead).toBeGreaterThan(allowance);
+      expect(omitted).toContain(`Omitted ${allHunks.length - visibleLines.length} change entries`);
+
       const diff = await fixture.change({ hunkId: sibling.id });
       expect(diff.meta?.deliveryStatus).toBe("full");
       expect(diff.text).toContain(sibling.lines.map(packetDiffLine).map(renderNumberedDiffLine).join("\n"));
@@ -214,6 +229,27 @@ describe("read_change", () => {
       expect(mismatch.text).toContain(provider);
       expect(await fixture.change({ path: file, hunkId: "unknown" })).toMatchObject({ meta: { lookupStatus: "not_found" } });
       expect(await fixture.change({ hunkId: "unknown" })).toMatchObject({ meta: { lookupStatus: "not_found" } });
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("preserves Unicode line separators within paths when marking assigned hunks", async () => {
+    const paths = ["src/odd [current packet]\u2028sub.ts", "src/odd [current packet]\u2029sub.ts"];
+    const fixture = await diffFixture(Object.fromEntries(paths.map(path => [path, "export const n = 1;\n"])), repo => {
+      for (const path of paths) writeRepoFile(repo, path, "export const n = 2;\n");
+    });
+    try {
+      expect(fixture.diff.files.map(file => file.path)).toEqual(paths);
+      const assigned = fixture.diff.files.map(file => file.hunks[0]!.id);
+      const prompt = fixture.tools.readChangePromptDirectory(assigned, true);
+      const directory = await fixture.change({}, assigned);
+      for (const [index, path] of paths.entries()) {
+        const row = `${JSON.stringify(path)} (modified, +1/-1) | ${assigned[index]} base 1-1 head 1-1 [assigned]`;
+        expect(prompt.split("\n")).toContain(row);
+        expect(directory.packable?.records).toContain(row);
+        expect(directory.text).toContain(row);
+      }
     } finally {
       fixture.dispose();
     }

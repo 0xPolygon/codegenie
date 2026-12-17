@@ -73,7 +73,7 @@ function fakePlan(prompt: string): unknown {
 }
 
 function fakePacketReview(prompt: string): unknown {
-  const packet = extractJsonBlock<ReviewPacket>(prompt, "review-packet");
+  const packet = extractJsonBlock<ReviewPacket>(prompt, "review-hunks");
   if (!packet) {
     return { findings: [], followUpHints: [], uncertainties: [] };
   }

@@ -15,6 +15,7 @@ const MAX_PROMPT_DIRECTORY_CHARS = 2_400;
 const MAX_SOURCE_CHARS = 15_000;
 const MAX_BLOCKS = 20;
 const EXACT = { backend: "text", precision: "exact", degraded: false } as const;
+const ASSIGNED_HUNK_LABEL = "[assigned]";
 
 export type ReadChangeInput = { path?: string; hunkId?: string; context?: "function"; cursor?: string };
 export type ReadChangeResult = { meta: ToolResultMeta; packable?: ToolResultRecords; text?: string };
@@ -40,7 +41,7 @@ export class ReadChangeService {
     const inPacket = (row: DirectoryRow) => row.hunkId !== undefined && current.has(row.hunkId);
     const prioritized = [...directory.filter(inPacket).map(markCurrent), ...directory.filter(row => !inPacket(row))];
     const heading = this.directoryHeading();
-    const scope = "Entries marked [current packet] are this review's hunks; other entries are optional context from the same change.";
+    const scope = `Entries marked ${ASSIGNED_HUNK_LABEL} are this review's hunks; other entries are optional context from the same change.`;
     const retained = fitDirectoryRows(prioritized, MAX_PROMPT_DIRECTORY_CHARS - heading.length - scope.length - 171);
     const omitted = prioritized.length - retained.length;
     return [heading, scope, ...retained.map(row => row.text),
@@ -286,7 +287,7 @@ function fitDirectoryRows(rows: DirectoryRow[], allowance: number): DirectoryRow
 }
 
 function markCurrent(row: DirectoryRow): DirectoryRow {
-  return { ...row, text: row.text + " [current packet]" };
+  return { ...row, text: `${row.text} ${ASSIGNED_HUNK_LABEL}` };
 }
 
 function fileLengths(file: DiffFile, sides: Sides): string {

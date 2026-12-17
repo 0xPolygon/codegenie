@@ -67,10 +67,10 @@ describe('campaign driver', () => {
       bindAudit(audit);
       const caseFile = path.join(dir, 'case.json'), caseBytes = Buffer.from(JSON.stringify({ caseDir: suiteDir, caseName: 'fixture-core-lens', outputDir: path.join(dir, 'output') })); writeFileSync(caseFile, caseBytes);
       const bounds = await workerBounds(caseFile, caseBytes, 'one/attempt-01');
-      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.22' });
+      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.26' });
       const build = buildDigest(), worker = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign', boundaryId: 'one',
         evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 2_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000, caseConfig: caseFile, caseConfigSHA256: sha(caseBytes), expectedCalls,
-        packetTemplates: [{ packetId: 'packet', templates: Object.fromEntries(['initial', 'tool-continuation', 'repair', 'finalize'].map((kind) => [kind, 'p7.22'])) }], integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
+        packetTemplates: [{ packetId: 'packet', templates: Object.fromEntries(['initial', 'tool-continuation', 'repair', 'finalize'].map((kind) => [kind, 'p7.26'])) }], integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
       const slot = { id: 'one', caseId: 'fixture', boundaryId: 'one', provider: 'openrouter', expectedPacketIds: ['packet'], blind: { arm: 'control', draw: 1 }, workerConfig: worker };
       const schedulePath = path.join(dir, 'schedule.json'), configPath = path.join(dir, 'campaign.json');
       const writeConfig = () => {
@@ -156,7 +156,7 @@ describe('campaign driver', () => {
       const caseFile = path.join(dir, 'case.json'), caseBytes = Buffer.from(JSON.stringify({ caseDir: suiteDir, caseName: 'fixture-core-lens', outputDir: path.join(dir, 'output') }));
       writeFileSync(caseFile, caseBytes);
       const bounds = await workerBounds(caseFile, caseBytes, 'one/attempt-01');
-      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.22' });
+      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.26' });
       expectedCalls[0].modelId = 'openai/gpt-6-luna';
       const build = buildDigest(), worker = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign',
         boundaryId: 'one', evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 2_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000,
@@ -356,7 +356,7 @@ describe('campaign driver', () => {
         let findings = [];
         if (name === 'submit_review' && ${scenario === 'checkpoint' || scenario === 'arms'}) {
           const prompt = body.messages.map(x => typeof x.content === 'string' ? x.content : (x.content || []).map(y => y.text || '').join('')).join('\\n');
-          const marker = prompt.indexOf('untrusted-data label=review-packet'), start = prompt.indexOf('\\n', marker) + 1, end = prompt.indexOf('\\n'+String.fromCharCode(96).repeat(4), start);
+          const marker = prompt.indexOf('untrusted-data label=review-hunks'), start = prompt.indexOf('\\n', marker) + 1, end = prompt.indexOf('\\n'+String.fromCharCode(96).repeat(4), start);
           const packet = JSON.parse(prompt.slice(start, end));
           const hunk = packet.hunks.find(x => x.lines.some(y => y.kind === 'add' && y.newLine));
           const line = hunk.lines.find(x => x.kind === 'add' && x.newLine);
@@ -382,7 +382,7 @@ describe('campaign driver', () => {
         blind = { locatorManifestPath, locatorManifestSHA256: sha(readFileSync(locatorManifestPath)), oracleManifestPath, oracleManifestSHA256: sha(readFileSync(oracleManifestPath)), mappingFile: path.join(dir, 'sealed', 'mapping.json') };
       }
       const build = buildDigest(), expected = { api: 'openai-completions', destination: 'https://openrouter.ai/api/v1/chat/completions', provider: 'openrouter', modelId: 'openai/gpt-6-luna', reasoningSelected: 'high', wireEffort: 'high' };
-      const stage7Template = 'p7.22';
+      const stage7Template = 'p7.26';
       const calls = [[5, 'p5.10'], [7, stage7Template], [9, 'p9.33'], [10, 'p10.27']].map(([stage, templateVersion]) => ({ ...expected, stage, kind: 'initial', templateVersion }));
       if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' } as typeof calls[number]);
       const base = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign', boundaryId: 'case1', evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 15_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000, caseConfig: caseFile, caseConfigSHA256: sha(caseBytes), expectedCalls: calls, ...(plannerReplayBinding ? { plannerReplayBinding } : {}), integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
