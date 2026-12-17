@@ -6769,7 +6769,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     } finally { fixture.dispose(); }
   });
 
-  it("isolates Stage 7 definition hints from the verifier in the shared tool cache", async () => {
+  it.each([[7, 9], [9, 7]] as const)("isolates definition hints in the shared cache for Stage %i then Stage %i", async (first, second) => {
     const tools: RepositoryTools = {
       ...fakeRepositoryTools(),
       findDefinition: async () => ({ definitions: [], meta: {
@@ -6777,7 +6777,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         lookupNote: "Text mentions occurred in unparsed files; use find_symbol_mentions."
       } })
     };
-    const stages = [7, 9, 7, 9] as const;
+    const stages = [first, second, first, second];
     const adapter = scriptedAdapter(stages.flatMap((stage, index) => [
       assistant([{ type: "toolCall", id: `lookup-${index}`, name: "find_definition", arguments: { symbolName: "demo" } }]),
       assistant([stage === 7 ? validSubmitReviewCall(`submit-${index}`) : validSubmitVerdictCall(`submit-${index}`)])
