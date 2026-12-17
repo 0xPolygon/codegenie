@@ -6,6 +6,7 @@
 
 - Stage 7 uses a checklist to review every diff hunk, check removed behavior, and trace callers and callees. Changed-file directories mark assigned hunks with `[assigned]`. [PR #619](https://github.com/0xPolygon/codegenie/pull/619)
 - Prompts omit guidance that does not apply to the request and skill headings with no content. [PR #609](https://github.com/0xPolygon/codegenie/pull/609)
+- Dependencies updated to their latest versions: typebox 1.4.9, web-tree-sitter 0.27.3, and (dev) @types/node 26.6.12, tsx 4.23.16, vitest 5.1.2.
 
 ## 0.13.1
 
