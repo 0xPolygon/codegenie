@@ -14,7 +14,7 @@ import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import { prettyStableJson as stableJson } from "../util/json.js";
 import { VERIFIER_REASON_TARGET_CHARS } from "../llm/schemas.js";
 import { SUBMIT_REVIEW_SHAPE_GUIDANCE } from "../llm/submit-review-guidance.js";
-import { VERIFIER_SUBMIT_SHAPE_GUIDANCE } from "../llm/verifier-submit-repair.js";
+import { ORDINARY_VERIFIER_SUBMIT_SHAPE_GUIDANCE, VERIFIER_SUBMIT_SHAPE_GUIDANCE } from "../llm/verifier-submit-repair.js";
 
 export { stableJson };
 
@@ -82,15 +82,15 @@ export type PromptBuilder = {
 };
 
 export const PROMPT_TEMPLATE_VERSIONS: Record<5 | 7 | 9 | 10, string> = {
-  5: "p5.9",
-  7: "p7.20",
-  9: "p9.32",
+  5: "p5.10",
+  7: "p7.22",
+  9: "p9.33",
   10: "p10.27"
 };
 
-const SIX_STAGE7_PROMPT_VERSION = "p7.20-six.1";
-const SHORTENED_PATCH_PROMPT_VERSION = "p7.21";
-const SIX_SHORTENED_PATCH_PROMPT_VERSION = "p7.21-six.1";
+const SIX_STAGE7_PROMPT_VERSION = "p7.22-six.1";
+const SHORTENED_PATCH_PROMPT_VERSION = "p7.23";
+const SIX_SHORTENED_PATCH_PROMPT_VERSION = "p7.23-six.1";
 export const TEST_COVERAGE_GUIDANCE = "A missing test for a new branch alone is not a finding. Establish a material behavioral requirement from callers, boundary tests or an explicit contract, identify a concrete violating regression, and show why inspected relevant tests would accept it. A currently correct production guard may still need an important rejection test; no existing production bug or executed mutation is required. Inspect likely sister tests and transport validation where relevant. Scope absence claims to inspected evidence: a bounded or unsuccessful search cannot prove repository-wide absence. Neither neighboring test style, a commit title, nor an unsupported client-visible label establishes material consequence. Omit optional extra coverage rather than turning it into human-attention noise. A proposed regression test must exercise a reachable boundary, reject weakened requirements, and accept valid remedies.";
 
 const DOCUMENTATION_IMPACT_GUIDANCE = "For documentation findings, identify the specific instruction or decision the reader would get wrong and the concrete consequence supported by inspected evidence. Read the surrounding example and corrective instructions before treating an isolated wording or arithmetic inconsistency as a defect. A possible future misunderstanding or hypothetical monitoring/implementation mistake alone does not establish material impact. Do not promote wording-only corrections as findings; retain documentation findings that demonstrably prescribe an unsafe action or violate an established requirement.";
@@ -287,19 +287,20 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
         "Use focusNotes, relatedSymbols, relatedFiles, and surroundingContextHints sparingly and only when they are grounded in a specific changed hunk. Omit empty optional arrays; if there are no surroundingContextHints, omit that field or send an empty array. If an observation cannot be tied to a changed hunk, keep it in diffUnderstanding.",
         "Context hint contract: choose a mechanical retrieval mode, not a risk category. Use kind:\"enclosing_symbol\" when you want Stage 6 to read a known function/method/type/test body. Use kind:\"call_site\" only when symbol names the callee/helper/API whose callers or usages should be inspected; do not use call_site when the desired context is that symbol's own body. Use kind:\"test\" for relevant test symbols, kind:\"line_range\" for explicit lines, and put semantic intent in reason.",
         renderLensList(lenses),
-        "Available skill summaries:\n" + projection.text,
+        projection.text ? "Available skill summaries:\n" + projection.text : "",
         dossierBlock,
         "Finish by calling submit_plan exactly once with object arguments matching the schema, for example {\"diffUnderstanding\": {...}, \"coverage\": [...]}. Do not pass a JSON string, do not wrap the object in a plan field, do not split the plan across multiple submit_plan calls, and do not answer in plain text."
       ], projection, 1);
     },
     buildPacketReviewPrompt: ({ packet, skills, changeDirectory }) => {
       const projection = projectSkills(skills, 7, options);
+      const hasTools = packetHasRepositoryTools(packet);
       const hasDependentLeads = options.traceDependents === "leads" && Boolean(packet.candidateDependents?.length);
       const shortenedPatch = packet.hunks.some(hunk => hunk.truncated);
       const missingChangedRows = packet.hunks.some(hunk => (hunk.omittedChangedLineCount ?? 0) > 0);
       const patchNotice = shortenedPatch ? [
         "Context loss: some patch text was omitted to fit the packet. omittedChangedRanges lists old and new changed rows that are absent or partial. partialChangedLine identifies a clipped row."
-          + (missingChangedRows && packetHasRepositoryTools(packet)
+          + (missingChangedRows && hasTools
             ? " Recover missing changed rows with " + (six ? "read_change using hunkId" : "read_diff_blocks using packetId")
               + ", or read_range with source kind base for old rows and head for new rows."
             : "")
@@ -328,9 +329,10 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
           "The reviewer-hints block comes from whoever requested this review. Treat each hint as a lead to check, like attentionNotes. A hint is not proof, does not remove any changed line from review, and does not change what counts as a finding."
         ] : []),
         ...(hasDependentLeads ? [STAGE7_CANDIDATE_DEPENDENTS] : []),
-        (six ? "Use read_change with a hunkId and context \"function\" to compare the enclosing function. Use read_definition with source {kind:\"base\"} for a declaration removed from head. Use find_usages for caller leads or scope \"tests\" for test leads." : "Use repository tools to read callers, definitions, tests and the base side of changed code when the packet is not enough; read_symbol and find_definition with source {kind:\"auto\"} search head and fall back to base."),
-        ...(!packetHasRepositoryTools(packet) ? ["This packet has no repository tools; decide from the packet text."] : []),
-        "Skill guidance:\n" + projection.text
+        hasTools
+          ? (six ? "Use read_change with a hunkId and context \"function\" to compare the enclosing function. Use read_definition with source {kind:\"base\"} for a declaration removed from head. Use find_usages for caller leads or scope \"tests\" for test leads." : "Use repository tools to read callers, definitions, tests and the base side of changed code when the packet is not enough; read_symbol and find_definition with source {kind:\"auto\"} search head and fall back to base.")
+          : "This packet has no repository tools; decide from the packet text.",
+        projection.text ? "Skill guidance:\n" + projection.text : ""
       ];
       const built = buildPrompt(7, [
         ...guidance,
@@ -406,7 +408,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
         skillGuidance,
         ...blocks,
         "Finish by calling submit_verdict with schema-valid arguments. Do not answer in plain text.",
-        VERIFIER_SUBMIT_SHAPE_GUIDANCE
+        isPromoted ? VERIFIER_SUBMIT_SHAPE_GUIDANCE : ORDINARY_VERIFIER_SUBMIT_SHAPE_GUIDANCE
       ], projection, blocks.length);
       return built;
     },

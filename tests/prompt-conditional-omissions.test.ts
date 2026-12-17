@@ -37,6 +37,9 @@ const PROMOTED_PREDICATE_PARAGRAPH =
 const PROMOTED_LOSSY_TRANSFORM_PARAGRAPH =
   "For promoted lossy-transform predicates, verify that caller-visible outputs or bounds remain deliverable/satisfiable; before rejecting as immaterial precision loss, trace whether the visible output is derived from the transformed value or from the original source value. Documented or deliberate transformation intent can explain why the conversion exists, but it is not evidence that an overstated caller-visible guarantee is safe.";
 
+const PROMOTED_SHAPE_FIELDS = ", except promoted investigations require explicit final title, failureMode, whyThisMatters, verification, category, severity and confidence";
+const PROMOTED_SHAPE_PLACEMENT = " Placement alone cannot complete a promoted investigation.";
+
 const ATTENTION_RECONCILIATION_PARAGRAPH =
   "If an attention-reconciliation block is supplied, compare each concern with independent supplied evidence before carrying the question into the report. Packet concerns use stable packet/ hint IDs; each original free-text question is indivisible unless explicitly narrowed with all remaining conditions retained. Return attentionResolutions for answered questions or answered parts, using exact concern IDs and evidence IDs actually supplied in the inventory or the published findings’ evidence/proof/assessment source components. Never cite an omitted observation unless it is fully present in those finding components. Shared verdict, proofStatus and assumptions are in evidenceContexts, keyed by candidateId; apply those qualifications to every corresponding evidence entry. Entries with sourceRef reuse that source component in the findings input instead of repeating its text; sourceField=suggestionAssessment selects its assessment, including evidence and qualifications. Other entries carry their observation inline. Assessment evidence may answer a question even when the proposal is unverified or incompatible, but a proposal or assessment label alone is not proof: use the inspected observations and preserve their scope, contradictions and uncertainty. This inventory is for human-attention presentation, not finding source accounting or new findings. Rejected candidates can contain useful observations; their verdict alone answers nothing. Match the exact question, revision, configuration and scope: test existence is not deployment, and same-change intent is not an external contract. reviewRevision is review context, not proof of the revision observed in an excerpt; preserve uncertainty when source scope is unspecified. Resolve only when evidence answers the entire question. For narrowed, provide remainingQuestion preserving every unanswered condition and explain which part was answered in rationale. The remaining question must be a subset of the original: never introduce a new check, reintroduce an answered condition, or expand into hypothetical future changes. Check the cited source body as well as its header before claiming an implementation was not inspected. Do not use the concern's own candidate as supporting evidence, shared vocabulary as proof, or chronology/majority to resolve contradictions. Incomplete evidence for the whole question can still justify narrowing: remove only the independently answered part and keep all unanswered deployment, configuration, caller-contract or other conditions in remainingQuestion. Assess EVERY concern in the supplied inventory exactly once in attentionResolutions. If no part can be answered without ambiguity or conflict, use disposition=unresolved with a brief rationale and supportingRefs=[]; the original question is retained. Do not omit the decision list. A published finding may already answer a packet question: reconcile it using independent supplied evidence rather than repeat it as a question. Unlisted concerns remain unchanged. Resolutions never change finding verdicts, essential assumptions or execution completeness; they can change whether unresolved questions remain.";
 
@@ -278,6 +281,8 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(pTrueTrue.prompt).toContain(COLLECTED_EVIDENCE_FULL_PARAGRAPH);
     expect(pTrueTrue.prompt).toContain(PROMOTED_PREDICATE_PARAGRAPH);
     expect(pTrueTrue.prompt).toContain(PROMOTED_LOSSY_TRANSFORM_PARAGRAPH);
+    expect(pTrueTrue.prompt).toContain(PROMOTED_SHAPE_FIELDS);
+    expect(pTrueTrue.prompt).toContain(PROMOTED_SHAPE_PLACEMENT);
     expect(pTrueTrue.prompt).toContain("label=collected-source-evidence");
     expect(pTrueTrue.prompt).toContain(evidence[0]!.text);
     const iCompletion = pTrueTrue.prompt.indexOf(PROMOTED_COMPLETION_PARAGRAPH);
@@ -314,7 +319,9 @@ describe("prompt batch 1 conditional omissions", () => {
     const derivedFalseTrue = normalizeCandidateBlock(pTrueTrue.prompt)
       .replace(`\n\n${PROMOTED_COMPLETION_PARAGRAPH}`, "")
       .replace(`\n\n${PROMOTED_PREDICATE_PARAGRAPH}`, "")
-      .replace(`\n\n${PROMOTED_LOSSY_TRANSFORM_PARAGRAPH}`, "");
+      .replace(`\n\n${PROMOTED_LOSSY_TRANSFORM_PARAGRAPH}`, "")
+      .replace(PROMOTED_SHAPE_FIELDS, "")
+      .replace(PROMOTED_SHAPE_PLACEMENT, "");
     expect(normalizeCandidateBlock(pFalseTrue.prompt)).toBe(derivedFalseTrue);
 
     // (promoted=false, evidence=absent): omits all 3 promotion paragraphs and collected-evidence intro + block, nothing else.

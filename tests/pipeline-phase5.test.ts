@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"cbcfae4623bc3ae8cc26dcfedd3e5cad817ee83047351fdb891d98754571588a"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"0bed9c0d72c3c66fba680d140d29242d4a9cadeb0abc0363214db411aec816d0"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -157,7 +157,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"28b2496f329da4d952bedc2f5d5bdff5d4960b02ee635b57aebbd87ff44fbf9a"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"77963703d9ece18158aaf1ff61db4568a6a130e1b8b08ba75344592b18b912f6"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {
@@ -4841,7 +4841,7 @@ describe("phase 5 pipeline regressions", () => {
     }));
     for (const toolSurface of ["current", "six"] as const) {
       const built = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet, skills: [] });
-      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.21-six.1" : "p7.21");
+      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.23-six.1" : "p7.23");
       expect(built.prompt).toContain("Context loss: some patch text was omitted");
       expect(built.prompt).toContain(toolSurface === "six" ? "read_change using hunkId" : "read_diff_blocks using packetId");
       expect(extractPromptJson<ReviewPacket>(built.prompt, "review-packet")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
@@ -8151,14 +8151,38 @@ describe("phase 5 pipeline regressions", () => {
     }
   });
 
-  it("uses lean guidance for six-tool and no-tool packets", () => {
+  it("omits empty skill headings without changing projected skill text", () => {
+    const builder = createPromptBuilder(fakeLensRegistry());
+    const skill = fakeTestsSkill();
+    const plannerInput = { dossier: fakeDossier(["app.ts"]), lenses: [] };
+    const packetInput = { packet: fakePacket() };
+
+    const plannerWithSkill = builder.buildPlannerPrompt({ ...plannerInput, skills: [skill] });
+    const plannerWithoutSkills = builder.buildPlannerPrompt({ ...plannerInput, skills: [] });
+    expect(plannerWithSkill.projection!.text).not.toBe("");
+    expect(plannerWithoutSkills.prompt).toBe(plannerWithSkill.prompt.replace(
+      `\n\nAvailable skill summaries:\n${plannerWithSkill.projection!.text}`, ""
+    ));
+
+    const packetWithSkill = builder.buildPacketReviewPrompt({ ...packetInput, skills: [skill] });
+    const packetWithoutSkills = builder.buildPacketReviewPrompt({ ...packetInput, skills: [] });
+    expect(packetWithSkill.projection!.text).not.toBe("");
+    expect(packetWithoutSkills.prompt).toBe(packetWithSkill.prompt.replace(
+      `\n\nSkill guidance:\n${packetWithSkill.projection!.text}`, ""
+    ));
+  });
+
+  it.each(["current", "six"] as const)("omits %s navigation for submit-only packets", (toolSurface) => {
     const packet = fakePacket();
     const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
-      const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface: "six" }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
-      expect(templateVersion).toBe("p7.20-six.1");
+      const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
+      expect(templateVersion).toBe(toolSurface === "six" ? "p7.22-six.1" : "p7.22");
       expect(prompt).toContain("Finding one defect does not end the review");
-      expect(prompt).toContain('read_change with a hunkId and context "function"');
+      const navigation = toolSurface === "six"
+        ? 'read_change with a hunkId and context "function"'
+        : "Use repository tools to read callers";
+      expect(prompt.includes(navigation)).toBe(input === packet);
       expect(prompt).not.toContain("### False Positives");
       expect(prompt).toContain("untrusted-data label=review-packet");
       expect(prompt.includes("This packet has no repository tools; decide from the packet text.")).toBe(input === simple);

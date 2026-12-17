@@ -659,12 +659,12 @@ End of diff-hunks data block.
 
 Finish by calling submit_verdict with schema-valid arguments. Do not answer in plain text.
 
-Prefer findingUpdates: a small JSON object with only changed fields, except promoted investigations require explicit final title, failureMode, whyThisMatters, verification, category, severity and confidence. Other omitted fields are preserved from the candidate. Never JSON-encode the object. Replace evidence only when it changed, supplying changedCode and any relatedCode to retain. Keep evidence concise.
+Prefer findingUpdates: a small JSON object with only changed fields. Other omitted fields are preserved from the candidate. Never JSON-encode the object. Replace evidence only when it changed, supplying changedCode and any relatedCode to retain. Keep evidence concise.
 Set behaviorChange and intentEvidence only at the verdict top level, never inside findingUpdates. The harness applies them automatically to kept or revised findings; metadata-only updates may use keep.
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
-For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Placement alone cannot complete a promoted investigation. Do not combine findingUpdates with finalFinding.",
-    "sha256": "1f9a28b8109239af7e98fd59375b2d68d50eeca83061c122fd8394278c2d4364",
+For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Do not combine findingUpdates with finalFinding.",
+    "sha256": "35e3a7f22e68dabd2905992a5c455570aa2d8ab4fd32f713bbd1d1df0d4fe63f",
     "stage": 9,
   },
   {
@@ -1410,12 +1410,12 @@ End of diff-hunks data block.
 
 Finish by calling submit_verdict with schema-valid arguments. Do not answer in plain text.
 
-Prefer findingUpdates: a small JSON object with only changed fields, except promoted investigations require explicit final title, failureMode, whyThisMatters, verification, category, severity and confidence. Other omitted fields are preserved from the candidate. Never JSON-encode the object. Replace evidence only when it changed, supplying changedCode and any relatedCode to retain. Keep evidence concise.
+Prefer findingUpdates: a small JSON object with only changed fields. Other omitted fields are preserved from the candidate. Never JSON-encode the object. Replace evidence only when it changed, supplying changedCode and any relatedCode to retain. Keep evidence concise.
 Set behaviorChange and intentEvidence only at the verdict top level, never inside findingUpdates. The harness applies them automatically to kept or revised findings; metadata-only updates may use keep.
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
-For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Placement alone cannot complete a promoted investigation. Do not combine findingUpdates with finalFinding.",
-    "sha256": "c8eaf38043a458a4602643e1a1dbac127a7b6a9d7f7a43375df2a7c29ffb6709",
+For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Do not combine findingUpdates with finalFinding.",
+    "sha256": "a01313f12ebe0354d580d8f0b9de96bc4c250a02f39ecbccc7f85ade09ead4d7",
     "stage": 9,
   },
   {
