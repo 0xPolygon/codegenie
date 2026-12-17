@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"cd327b100cd562f70f051be4c2c1c1ebe1bca678b39b55f01ea1bf489c605509"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"cbcfae4623bc3ae8cc26dcfedd3e5cad817ee83047351fdb891d98754571588a"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -14348,7 +14348,55 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
       ]);
     }
 
-    // Suppressed side (P2 does not fire): missing/ineligible Stage 9 verdict, non-low confidence below minConfidence,
+    // Monotonicity under minConfidence="high": Stage 9-verified medium and low findings both
+    // publish summary-only (never leaving a verified medium finding suppressed while publishing low),
+    // while unverified medium and low findings stay suppressed.
+    for (const confidence of ["medium", "low"] as const) {
+      const artifacts = new Map<string, unknown>();
+      const finding: CandidateFinding = { ...baseFinding, id: `confirmed-high-min-${confidence}`, confidence };
+      const result = await dedupeRankAndComposeReview(
+        {
+          verified: [finding],
+          verdicts: [{
+            candidateId: finding.id,
+            verdict: "keep",
+            reason: "Confirmed by Stage 9 verifier.",
+            requiredEvidencePresent: true,
+            falsePositiveRisk: "low"
+          }]
+        },
+        fakePlan(),
+        { mode: "branch", repoRoot: "/tmp/repo", commits: [], rawDiff: "" },
+        fakeCoverage(),
+        { ...config(), review: { ...config().review, minConfidence: "high" } },
+        {
+          ...nullTelemetry(),
+          writeArtifact: async (name: string, data: unknown) => {
+            artifacts.set(name, data);
+          }
+        },
+        {
+          runner: {
+            runStructured: async () => {
+              throw composerTransientError();
+            }
+          },
+          promptBuilder: fakePromptBuilder(),
+          diff: fakeDiff()
+        }
+      );
+      const selection = artifacts.get("final-selection.json") as { records: Array<{ findingId: string; decision: string; reason: string }> };
+      expect(result.noFindings, `minConfidence=high confirmed ${confidence}`).toBe(false);
+      expect(result.findings, `minConfidence=high confirmed ${confidence}`).toEqual([]);
+      expect(result.summaryOnlyFindings, `minConfidence=high confirmed ${confidence}`).toEqual([
+        expect.objectContaining({ id: finding.id, publication: "summary-only" })
+      ]);
+      expect(selection.records, `minConfidence=high confirmed ${confidence}`).toEqual([
+        expect.objectContaining({ findingId: finding.id, decision: "published", reason: "low-confidence-verified" })
+      ]);
+    }
+
+    // Suppressed side (P2 does not fire): missing/ineligible Stage 9 verdict
     // or severity below minSeverity remain suppressed with their existing reasons.
     const suppressedCases: Array<{
       name: string;
@@ -14401,15 +14449,16 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
         expectedReason: "confidence-threshold"
       },
       {
-        name: "medium-below-high-min-confidence",
-        finding: { ...baseFinding, id: "suppressed-medium-below-high", confidence: "medium" },
-        verdicts: [{
-          candidateId: "suppressed-medium-below-high",
-          verdict: "keep",
-          reason: "Confirmed medium finding under high minConfidence.",
-          requiredEvidencePresent: true,
-          falsePositiveRisk: "low"
-        }],
+        name: "unverified-medium-below-high-min-confidence",
+        finding: { ...baseFinding, id: "suppressed-unverified-medium", confidence: "medium" },
+        verdicts: [],
+        reviewOverrides: { minConfidence: "high" },
+        expectedReason: "confidence-threshold"
+      },
+      {
+        name: "unverified-low-below-high-min-confidence",
+        finding: { ...baseFinding, id: "suppressed-unverified-low-high-min", confidence: "low" },
+        verdicts: [],
         reviewOverrides: { minConfidence: "high" },
         expectedReason: "confidence-threshold"
       },
@@ -14465,6 +14514,112 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
         expect.objectContaining({ findingId: tc.finding.id, decision: "suppressed", reason: tc.expectedReason })
       ]);
     }
+  });
+
+  it("allocates report capacity to stock findings before P2 summaries so higher-severity P2 summaries cannot displace stock publications", async () => {
+    const diff = fakeChangedLineDiff([
+      { path: "stock.ts", hunkId: "h1", line: 1, content: "return computeStock(input)" },
+      { path: "p2.ts", hunkId: "h2", line: 1, content: "return computeP2(input)" }
+    ]);
+    const stockInline: CandidateFinding = {
+      ...fakeFinding(),
+      id: "stock-low-sev-high-conf",
+      title: "Stock low-severity high-confidence inline finding",
+      severity: "low",
+      confidence: "high",
+      path: "stock.ts",
+      anchor: { path: "stock.ts", line: 1, side: "RIGHT", hunkId: "h1" },
+      evidence: { changedCode: "+ return computeStock(input)" }
+    };
+    const p2Medium: CandidateFinding = {
+      ...fakeFinding(),
+      id: "p2-med-sev-low-conf",
+      title: "Stage 9-confirmed medium-severity low-confidence P2 summary",
+      severity: "medium",
+      confidence: "low",
+      path: "p2.ts",
+      anchor: { path: "p2.ts", line: 1, side: "RIGHT", hunkId: "h2" },
+      evidence: { changedCode: "+ return computeP2(input)" },
+      failureMode: "The behavior might change in some unclear cases.",
+      whyThisMatters: "This could matter if the unclear cases are reachable.",
+      verification: "Confirmed by Stage 9 without relatedCode."
+    };
+    const p2High: CandidateFinding = {
+      ...p2Medium,
+      id: "p2-high-sev-low-conf",
+      title: "Stage 9-confirmed high-severity low-confidence P2 summary",
+      severity: "high"
+    };
+    const runCase = async (findings: CandidateFinding[], maxFindings: number) => {
+      const artifacts = new Map<string, unknown>();
+      const baseCfg = config();
+      const result = await dedupeRankAndComposeReview(
+        {
+          verified: findings,
+          verdicts: findings.map((finding) => ({
+            candidateId: finding.id,
+            verdict: "keep" as const,
+            reason: "Confirmed by Stage 9 verifier.",
+            requiredEvidencePresent: true,
+            falsePositiveRisk: "low" as const
+          }))
+        },
+        fakePlan(),
+        { mode: "branch", repoRoot: "/tmp/repo", commits: [], rawDiff: "" },
+        fakeCoverage(),
+        { ...baseCfg, review: { ...baseCfg.review, minSeverity: "low", minConfidence: "medium", maxFindings } },
+        {
+          ...nullTelemetry(),
+          writeArtifact: async (name: string, data: unknown) => {
+            artifacts.set(name, data);
+          }
+        },
+        {
+          runner: {
+            runStructured: async () => {
+              throw composerTransientError();
+            }
+          },
+          promptBuilder: fakePromptBuilder(),
+          diff
+        }
+      );
+      const selection = artifacts.get("final-selection.json") as { records: Array<{ findingId: string; decision: string; reason: string }> };
+      return { result, records: selection.records };
+    };
+
+    // Full report (maxFindings=1): stock low-severity high-confidence inline finding keeps the slot;
+    // medium-severity low-confidence P2 summary does NOT displace it and is suppressed by report-cap.
+    const full = await runCase([stockInline, p2Medium], 1);
+    expect(full.result.findings.map((f) => f.id)).toEqual([stockInline.id]);
+    expect(full.result.summaryOnlyFindings).toEqual([]);
+    expect(full.records).toEqual(expect.arrayContaining([
+      expect.objectContaining({ findingId: stockInline.id, decision: "published" }),
+      expect.objectContaining({ findingId: p2Medium.id, decision: "suppressed", reason: "report-cap" })
+    ]));
+
+    // Spare capacity (maxFindings=2): stock inline publishes AND P2 summary publishes in the remaining slot.
+    const spare = await runCase([stockInline, p2Medium], 2);
+    expect(spare.result.findings.map((f) => f.id)).toEqual([stockInline.id]);
+    expect(spare.result.summaryOnlyFindings).toEqual([
+      expect.objectContaining({ id: p2Medium.id, publication: "summary-only" })
+    ]);
+    expect(spare.records).toEqual(expect.arrayContaining([
+      expect.objectContaining({ findingId: stockInline.id, decision: "published" }),
+      expect.objectContaining({ findingId: p2Medium.id, decision: "published", reason: "low-confidence-verified" })
+    ]));
+
+    // Critical/high guarantee on P2 summary at maxFindings=1: stock inline is still NOT displaced,
+    // and the high-severity P2 summary is admitted under the existing critical/high guarantee.
+    const guaranteed = await runCase([stockInline, p2High], 1);
+    expect(guaranteed.result.findings.map((f) => f.id)).toEqual([stockInline.id]);
+    expect(guaranteed.result.summaryOnlyFindings).toEqual([
+      expect.objectContaining({ id: p2High.id, publication: "summary-only" })
+    ]);
+    expect(guaranteed.records).toEqual(expect.arrayContaining([
+      expect.objectContaining({ findingId: stockInline.id, decision: "published" }),
+      expect.objectContaining({ findingId: p2High.id, decision: "published", reason: "low-confidence-verified" })
+    ]));
   });
 
   it("normalizes composer summary counts to reported findings after suppression", async () => {

@@ -2008,6 +2008,7 @@ function applyCaps(
 ): { findings: FinalFinding[]; suppressedReasons: Map<string, string>; downgradeReasons: Map<string, string> } {
   const suppressedReasons = new Map<string, string>();
   const downgradeReasons = new Map<string, string>();
+  const p2SummaryIds = new Set<string>();
   const ranked = [...findings].sort(compareFindings);
   const thresholded = ranked.map((finding) => {
     if (belowSeverity(finding.severity, config.review.minSeverity)) {
@@ -2018,9 +2019,8 @@ function applyCaps(
       ? lowConfidenceBehaviorDeltaOutcome(finding, opts.lowConfidencePublishableIds)
       : undefined;
     if (exception === "suppress") {
-      if (finding.confidence === "low" && opts.lowConfidencePublishableIds.has(finding.id)
-        && finding.publication !== "suppressed") {
-        downgradeReasons.set(finding.id, "low-confidence-verified");
+      if (opts.lowConfidencePublishableIds.has(finding.id) && finding.publication !== "suppressed") {
+        p2SummaryIds.add(finding.id);
         return { ...finding, publication: "summary-only" as const };
       }
       suppressedReasons.set(finding.id, "confidence-threshold");
@@ -2067,9 +2067,12 @@ function applyCaps(
     return finding;
   });
 
+  // Allocate report capacity to stock selections first so P2 summaries never
+  // displace findings base would publish; admit P2 summaries into leftover
+  // capacity under the existing critical/high guarantee.
   let reportedCount = 0;
   const capped = softCapped.map((finding) => {
-    if (finding.publication === "suppressed") {
+    if (finding.publication === "suppressed" || p2SummaryIds.has(finding.id)) {
       return finding;
     }
     reportedCount += 1;
@@ -2079,6 +2082,19 @@ function applyCaps(
     }
     return finding;
   });
+  for (let index = 0; index < capped.length; index += 1) {
+    const finding = capped[index]!;
+    if (!p2SummaryIds.has(finding.id)) {
+      continue;
+    }
+    reportedCount += 1;
+    if (reportedCount > config.review.maxFindings && !hasCriticalOrHighGuarantee(finding)) {
+      suppressedReasons.set(finding.id, "report-cap");
+      capped[index] = { ...finding, publication: "suppressed" as const };
+      continue;
+    }
+    downgradeReasons.set(finding.id, "low-confidence-verified");
+  }
   return { findings: capped, suppressedReasons, downgradeReasons };
 }
 
