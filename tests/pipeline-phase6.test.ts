@@ -250,7 +250,7 @@ describe("phase 6 live review path", () => {
           }))
         })]);
       }
-      const packet = extractPromptJson<ReviewPacket>(prompt, "review-packet");
+      const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks");
       if (packet) reviewed.push(packet);
       return complete(model, context, options);
     };
@@ -423,8 +423,8 @@ describe("phase 6 live review path", () => {
     const fallback = adapter.complete;
     adapter.complete = async (model, context, options) => {
       const prompt = firstPrompt(context);
-      if (prompt.includes("reviewing one packet of a pull request")) {
-        const packet = extractPromptJson<ReviewPacket>(prompt, "review-packet")!;
+      if (prompt.includes("untrusted-data label=review-hunks")) {
+        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks")!;
         const review = packetReviewFromPacket(packet);
         const [finding] = review.findings as Record<string, unknown>[];
         return assistant([toolCall("submit-review", "submit_review", { ...review, followUpHints: [], findings: [finding, {
@@ -490,7 +490,7 @@ describe("phase 6 live review path", () => {
     adapter.complete = async (model, context, options) => {
       const prompt = firstPrompt(context);
       if (options.submitToolName === "submit_review") {
-        const packet = extractPromptJson<ReviewPacket>(prompt, "review-packet")!;
+        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks")!;
         const review = packetReviewFromPacket(packet);
         const [finding] = review.findings as Record<string, unknown>[];
         return assistant([toolCall("submit-review", "submit_review", { ...review, followUpHints: [], findings: [finding, {
@@ -628,12 +628,12 @@ function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boo
         }
         return assistant([toolCall("submit-plan-live", "submit_plan", planFromDossier(dossier))]);
       }
-      if (prompt.includes("reviewing one packet of a pull request")) {
+      if (prompt.includes("untrusted-data label=review-hunks")) {
         callsByPrompt.packetReview += 1;
         if (exerciseRecovery && callsByPrompt.packetReview === 1) {
           return assistant([toolCall("submit-review-invalid", "submit_review", {})]);
         }
-        const packet = extractPromptJson<ReviewPacket>(prompt, "review-packet");
+        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks");
         if (!packet) {
           throw new Error("packet review prompt did not include packet");
         }
@@ -712,14 +712,14 @@ function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"planner"
         }
         return assistant([toolCall("submit-plan-partial", "submit_plan", planFromDossier(dossier))]);
       }
-      if (prompt.includes("reviewing one packet of a pull request")) {
+      if (prompt.includes("untrusted-data label=review-hunks")) {
         callsByPrompt.packetReview += 1;
         return assistant([toolCall("submit-review-empty", "submit_review", {
           reviewStatus: "no_findings",
           findings: [],
           followUpHints: [],
           uncertainties: [],
-          noFindingReason: "Reviewed the packet and found no concrete failure mode."
+          noFindingReason: "Reviewed the diff hunks and found no concrete failure mode."
         })]);
       }
       if (prompt.includes("composition")) {

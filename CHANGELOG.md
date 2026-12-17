@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Stage 7 uses a checklist to review every diff hunk, check removed behavior, and trace callers and callees. Changed-file directories mark assigned hunks with `[assigned]`. [#613](https://github.com/0xPolygon/codegenie/issues/613)
+
 ## 0.13.1
 
 ### Changed

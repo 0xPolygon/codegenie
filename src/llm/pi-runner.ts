@@ -3335,7 +3335,7 @@ function defaultSchemaRepairPrompt(
 ): string {
   if (request.stage === 7) {
     return [
-      "Repair the Stage 7 packet-review response for codegenie.",
+      "Repair the Stage 7 diff hunk review response for codegenie.",
       "",
       `Validation problem: ${error}`,
       "",

@@ -53,7 +53,7 @@ import {
 import { createToolResultCache } from "../src/llm/tool-result-cache.js";
 import { buildReadDefinitionTool } from "../src/llm/definition-tool.js";
 import { buildFindUsagesTool } from "../src/llm/usage-tool.js";
-import { createPackableToolResult } from "../src/llm/search-result-packing.js";
+import { createPackableToolResult, packTextToolResult } from "../src/llm/search-result-packing.js";
 import {
   SCHEMA_VERSIONS,
   SubmitCompositionSchema,
@@ -5067,7 +5067,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         name: "submit_review",
         arguments: {
           reviewStatus: "no_findings",
-          noFindingReason: "Reviewed the packet and found no concrete failure mode.</noFindingReason>\n<parameter name=\"findings\">[]"
+          noFindingReason: "Reviewed the diff hunks and found no concrete failure mode.</noFindingReason>\n<parameter name=\"findings\">[]"
         }
       }]),
       assistant([validSubmitReviewCall("destructive-repair")])
@@ -5082,7 +5082,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     await expect(runner.runStructured(submitReviewRequest("packet-xml-no-findings", telemetry.recorder)))
-      .resolves.toMatchObject({ findings: [], reviewStatus: "no_findings", noFindingReason: expect.stringContaining("Reviewed the packet") });
+      .resolves.toMatchObject({ findings: [], reviewStatus: "no_findings", noFindingReason: expect.stringContaining("Reviewed the diff hunks") });
     expect(adapter.contexts).toHaveLength(2);
     expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "field_repair_accepted" }));
     expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "recovery_obligation_resolved" }));
@@ -7029,6 +7029,38 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       expect.objectContaining({ softTargetReached: false, hardRemaining: { investigationRounds: 5, resultChars: 10 } }),
       expect.objectContaining({ softTargetReached: false, hardRemaining: { investigationRounds: 4, resultChars: 0 } })
     ]);
+  });
+
+  it("charges the packed Stage 7 directory length with assigned markers", async () => {
+    const telemetry = fakeTelemetry();
+    const assigned = "file-a | h1 base 1-2 head 1-2 [assigned]";
+    const next = `${"other".repeat(90)} | h2 base 1-3 head 1-3`;
+    const directory = createPackableToolResult({ open: "Changed files:\n", close: "", separator: "\n",
+      records: [assigned, next], labels: ["file-a h1", "file-b h2"], cursors: ["first", "second"]
+    }, { backend: "text", precision: "exact", degraded: false });
+    const limit = 400;
+    const packed = packTextToolResult(directory, limit);
+    expect(packed.text).toContain(assigned);
+    expect(packed.text).toContain("cursor=second");
+    expect(packed.text).not.toContain(next);
+    const adapter = scriptedAdapter([
+      assistant([{ type: "toolCall", id: "dir", name: "read_change", arguments: {} }]),
+      assistant([validSubmitReviewCall("done")])
+    ]);
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    await runner.runStructured({ ...submitReviewRequest("directory-wire"), tools: [{ name: "read_change",
+      description: "Read change directory", parameters: Type.Object({}), execute: async () => directory
+    }], toolBudget: { maxInvestigationRounds: 2, maxResultChars: limit } });
+
+    expect(adapter.contexts[1]).toContain(assigned);
+    expect(adapter.contexts[1]).toContain("cursor=second");
+    expect(adapter.contexts[1]).not.toContain("[current packet]");
+    expect(adapter.contexts[1]).not.toContain(next);
+    expect(telemetry.events.find(event => event.message === "tool_budget_remaining")?.data).toMatchObject({
+      hardRemaining: { resultChars: limit - packed.text.length }
+    });
   });
 
   it("delivers the full requested search after 11,996 characters without treating soft pressure as an evidence gap", async () => {

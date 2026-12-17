@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"0bed9c0d72c3c66fba680d140d29242d4a9cadeb0abc0363214db411aec816d0"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"57a3dbbd013f2fc427ab62e026a7f171929119b3d139c54104e8ffa226862426"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -141,7 +141,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
       const lead = builder.buildPacketReviewPrompt({ packet: input, skills: [] });
       expect(lead.templateVersion).toBe(baseline.templateVersion + "-dep.1");
       expect(lead.prompt).toContain("candidateDependents are unverified leads");
-      const packetBlock = lead.prompt.match(/````untrusted-data label=review-packet\n([\s\S]+?)\n````/u)![1]!;
+      const packetBlock = lead.prompt.match(/````untrusted-data label=review-hunks\n([\s\S]+?)\n````/u)![1]!;
       expect(JSON.parse(packetBlock).candidateDependents).toEqual([{
         path: "guard.ts", lineRange: [3, 5], contract: "ReviewStage",
         text: packet.candidateDependents![0]!.text
@@ -157,7 +157,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"77963703d9ece18158aaf1ff61db4568a6a130e1b8b08ba75344592b18b912f6"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"3c2c6e4c8596f13c1aa2554d460453bb2bd325e6bcf080c2ea63d20129e1287b"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {
@@ -197,7 +197,7 @@ it("preserves the submit example in full-payload compact repair", async () => {
   const repair = requests[1]!;
   const initialPrompt = (initial.messages[0] as { content: string }).content;
   const repairPrompt = (repair.messages[0] as { content: string }).content;
-  expect(repairPrompt).toContain("Repair only the structured Stage 7 packet-review submit payload");
+  expect(repairPrompt).toContain("Repair only the structured Stage 7 diff hunk review submit payload");
   expect(repairPrompt).not.toContain("retained-submission");
   const example = repairPrompt.split("\n").find(line => line.startsWith('{"reviewStatus":"findings"'))!;
   expect(initialPrompt).toContain(example);
@@ -4841,10 +4841,10 @@ describe("phase 5 pipeline regressions", () => {
     }));
     for (const toolSurface of ["current", "six"] as const) {
       const built = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet, skills: [] });
-      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.23-six.1" : "p7.23");
+      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.27-six.1" : "p7.27");
       expect(built.prompt).toContain("Context loss: some patch text was omitted");
       expect(built.prompt).toContain(toolSurface === "six" ? "read_change using hunkId" : "read_diff_blocks using packetId");
-      expect(extractPromptJson<ReviewPacket>(built.prompt, "review-packet")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
+      expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
       if (toolSurface === "six") expect(built.prompt).not.toContain("read_diff_blocks");
     }
   });
@@ -7917,7 +7917,7 @@ describe("phase 5 pipeline regressions", () => {
 
     const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewPrompt({ packet: packets[0] as ReviewPacket, skills: [] });
     expect(prompt.prompt).toContain("correctness/lossy-conversion-before-validation");
-    expect(prompt.prompt).toContain("staticSignals are harness leads to inspect");
+    expect(prompt.prompt).toContain("static signals are leads. Verify them in code.");
   });
 
   it("keeps Stage 7 packet prompts recall-oriented while leaving verification as the precision gate", () => {
@@ -7939,9 +7939,9 @@ describe("phase 5 pipeline regressions", () => {
     expect(prompt).not.toContain("followUpHints: [], uncertainties: []");
     expect(prompt).not.toContain("At most two followUpHints");
     expect(prompt).not.toContain("instead of continuing broad exploration");
-    expect(prompt).toContain("A later stage verifies every finding before anything is published.");
-    expect(prompt).toContain("do not move a concrete defect into followUpHints or uncertainties");
-    expect(prompt).toContain("Finding one defect does not end the review");
+    expect(prompt).toContain("A later stage verifies findings.");
+    expect(prompt).toContain("Only use followUpHints or uncertainties if you cannot name a concrete wrong outcome.");
+    expect(prompt).toContain("Keep looking after each defect.");
     expect(prompt).not.toContain("When returning no_findings with related context attached");
   });
 
@@ -8112,9 +8112,9 @@ describe("phase 5 pipeline regressions", () => {
     expect(packets[0]?.intentSignals).toEqual(dossier.intentSignals);
     const builder = createPromptBuilder(fakeLensRegistry());
     const packetPrompt = builder.buildPacketReviewPrompt({ packet: packets[0] as ReviewPacket, skills: [] });
-    const packetBlock = extractPromptJson<ReviewPacket>(packetPrompt.prompt, "review-packet");
+    const packetBlock = extractPromptJson<ReviewPacket>(packetPrompt.prompt, "review-hunks");
     expect(packetBlock?.intentSignals).toMatchObject({ refactorLike: true, behaviorChangeLike: true });
-    expect(packetPrompt.prompt).toContain("set behaviorChange and give short intentEvidence");
+    expect(packetPrompt.prompt).toContain("set behaviorChange and give brief intentEvidence");
 
     const verifierPrompt = builder.buildVerifierPrompt({
       candidate: { ...fakeFinding(), behaviorChange: "intentional_needs_confirmation" },
@@ -8139,9 +8139,9 @@ describe("phase 5 pipeline regressions", () => {
     const six = createPromptBuilder(registry, { toolSurface: "six" });
     const { prompt: discovery } = six.buildPacketReviewPrompt({ ...packet, changeDirectory: "Pinned hunk h1" });
     const { prompt: verification } = six.buildVerifierPrompt(candidate);
-    expect(discovery).toContain('read_change with a hunkId and context "function"');
-    expect(discovery).toContain('read_definition with source {kind:"base"}');
-    expect(discovery).toContain('find_usages for caller leads or scope "tests"');
+    expect(discovery).toContain("Use read_change for hunks and read_range for base or head.");
+    expect(discovery).toContain("Inspect definitions with read_definition.");
+    expect(discovery).toContain("Trace callers with find_usages or search_files.");
     expect(discovery).toContain("untrusted-data label=change-directory");
     expect(discovery).toContain("Pinned hunk h1");
     expect(verification).toContain("Follow read_definition body locations with read_range");
@@ -8177,15 +8177,14 @@ describe("phase 5 pipeline regressions", () => {
     const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
       const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
-      expect(templateVersion).toBe(toolSurface === "six" ? "p7.22-six.1" : "p7.22");
-      expect(prompt).toContain("Finding one defect does not end the review");
-      const navigation = toolSurface === "six"
-        ? 'read_change with a hunkId and context "function"'
-        : "Use repository tools to read callers";
-      expect(prompt.includes(navigation)).toBe(input === packet);
+      expect(templateVersion).toBe(toolSurface === "six" ? "p7.26-six.1" : "p7.26");
+      expect(prompt).toContain("Keep looking after each defect.");
+      expect(prompt.includes("Use read_change for hunks and read_range for base or head.")).toBe(input === packet);
+      const callerTool = toolSurface === "six" ? "find_usages" : "find_symbol_mentions";
+      expect(prompt.includes(`Trace callers with ${callerTool} or search_files.`)).toBe(input === packet);
       expect(prompt).not.toContain("### False Positives");
-      expect(prompt).toContain("untrusted-data label=review-packet");
-      expect(prompt.includes("This packet has no repository tools; decide from the packet text.")).toBe(input === simple);
+      expect(prompt).toContain("untrusted-data label=review-hunks");
+      expect(prompt.includes("No repository tools are available. Use the supplied evidence and flag what you cannot confirm.")).toBe(input === simple);
     }
   });
 
@@ -8199,7 +8198,7 @@ describe("phase 5 pipeline regressions", () => {
             followUpHints: [{ question: "Does the sibling update preserve the caller's fail-closed contract?", files: ["sibling.ts"], symbols: [], suggestedLenses: [], reason: "The sibling implements the caller contract.", confidence: "medium" }] } as T;
         }
       };
-      const directory = vi.fn(() => "app.ts h1 [current packet]\nsibling.ts h2");
+      const directory = vi.fn(() => "app.ts h1 [assigned]\nsibling.ts h2");
       const packet = fakePacket();
       const cfg = config();
       const [result] = await runLensPackets([packet], { ...fakeTools(), readChangePromptDirectory: directory },

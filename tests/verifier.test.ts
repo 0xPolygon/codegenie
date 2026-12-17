@@ -1035,8 +1035,8 @@ describe("stage 9 eval diagnostics and prompts", () => {
       skills: []
     }).prompt;
 
-    expect(packetPrompt).toContain("Confidence is high when the failure follows from code you read");
-    expect(packetPrompt).toContain("Documentation: report it when a reader who follows the changed text would get a wrong or unsafe result.");
+    expect(packetPrompt).toContain("Use high confidence for proven failures, medium for one unchecked fact and low for unclear intent or reachability.");
+    expect(packetPrompt).toContain("For docs, show how following the changed text gives a wrong or unsafe result.");
     expect(verifierPrompt).toContain("As a final verification decision, assess each final suggestion");
     expect(verifierPrompt).toContain("Select one concrete supported remedy");
     expect(verifierPrompt).toContain("findingUpdates.suggestedFix containing only the supported branch");
@@ -1068,7 +1068,7 @@ describe("stage 9 eval diagnostics and prompts", () => {
     expect(verifierPrompt).not.toContain("verify the concrete predicate preserved in provenance");
     expect(verifierPrompt).toContain("Commit titles, PR text, and intent signals are context, not proof");
     // Issue 73: caller-visible guarantee / deliverability nudges
-    expect(packetPrompt).toContain("look for an input, state or ordering that now produces a wrong result");
+    expect(packetPrompt).toContain("identify the trigger and reachable wrong outcome from code you read");
     expect(verifierPrompt).not.toContain("promoted lossy-transform");
     expect(verifierPrompt).not.toContain("Calibrate confidence from proof, not tool pressure on secondary checks");
     expect(verifierPrompt).not.toContain("explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence");

@@ -221,7 +221,7 @@ export function stage7CompactSchemaRepairPrompt(
     arguments: call.arguments
   }));
   return [
-    "Repair only the structured Stage 7 packet-review submit payload for codegenie.",
+    "Repair only the structured Stage 7 diff hunk review submit payload for codegenie.",
     "",
     `Validation problem: ${error}`,
     `Classification: ${classification}`,
@@ -467,9 +467,9 @@ function stage7PayloadLooksCandidateLike(args: Record<string, unknown>): boolean
 }
 
 function cleanStage7NoFindingReason(value: unknown): { value: string; changed: boolean; truncated: boolean } {
-  const raw = typeof value === "string" ? value : "Reviewed the packet and found no concrete failure mode.";
+  const fallback = "Reviewed the diff hunks and found no concrete failure mode.";
+  const raw = typeof value === "string" ? value : fallback;
   const reason = cleanBoundedString(raw, STAGE7_NO_FINDING_REASON_MAX_CHARS, true);
-  const fallback = "Reviewed the packet and found no concrete failure mode.";
   return { value: reason.value || fallback, changed: reason.changed || reason.value.length === 0, truncated: reason.truncated };
 }
 
