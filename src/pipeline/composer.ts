@@ -2018,6 +2018,11 @@ function applyCaps(
       ? lowConfidenceBehaviorDeltaOutcome(finding, opts.lowConfidencePublishableIds)
       : undefined;
     if (exception === "suppress") {
+      if (finding.confidence === "low" && opts.lowConfidencePublishableIds.has(finding.id)
+        && finding.publication !== "suppressed") {
+        downgradeReasons.set(finding.id, "low-confidence-verified");
+        return { ...finding, publication: "summary-only" as const };
+      }
       suppressedReasons.set(finding.id, "confidence-threshold");
       return { ...finding, publication: "suppressed" as const };
     }
