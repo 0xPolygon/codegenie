@@ -1,7 +1,6 @@
 # Verifies version tags (v*): checks the tag's SSH signature against
 # .github/release-allowed-signers, checks the tag matches package.json,
-# then typechecks and builds from a clean checkout. It does not publish:
-# a maintainer publishes to npm from their own machine (see RELEASING.md).
+# then typechecks and builds from a clean checkout.
 name: Release
 
 on:

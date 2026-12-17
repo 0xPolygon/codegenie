@@ -1,11 +1,9 @@
 # Releasing
 
-`@0xsequence/codegenie` is published to npm from a maintainer's machine. Pushing a
-version tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
-which only verifies the release: it checks the tag's SSH signature against
-`.github/release-allowed-signers`, checks that the tag matches `package.json`,
-then typechecks and builds from a clean checkout. CI does not publish or stage
-anything on npm.
+Pushing a version tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
+which checks the tag's SSH signature against `.github/release-allowed-signers`,
+checks that the tag matches `package.json`, then typechecks and builds from a
+clean checkout.
 
 ## Cutting a release
 
@@ -21,7 +19,7 @@ anything on npm.
 
    The tag must be `v<version>` and match `package.json` exactly (e.g.
    `v0.13.0` for version `0.13.0`); the `Release` workflow fails otherwise.
-3. Publish from a clean checkout of the tagged commit:
+3. Publish the tagged commit to npm:
 
    ```bash
    pnpm install --frozen-lockfile

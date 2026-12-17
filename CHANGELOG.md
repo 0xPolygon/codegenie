@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Changed
-
-- The tag workflow only verifies releases (tag signature, version match, typecheck, build). The npm staging job is removed; maintainers publish from their own machine as described in [RELEASING.md](RELEASING.md).
-
 ## 0.13.0
 
 0.12.1 was prepared but never published; its changes ship here.
