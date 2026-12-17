@@ -67,10 +67,10 @@ describe('campaign driver', () => {
       bindAudit(audit);
       const caseFile = path.join(dir, 'case.json'), caseBytes = Buffer.from(JSON.stringify({ caseDir: suiteDir, caseName: 'fixture-core-lens', outputDir: path.join(dir, 'output') })); writeFileSync(caseFile, caseBytes);
       const bounds = await workerBounds(caseFile, caseBytes, 'one/attempt-01');
-      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.20' });
+      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.22' });
       const build = buildDigest(), worker = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign', boundaryId: 'one',
         evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 2_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000, caseConfig: caseFile, caseConfigSHA256: sha(caseBytes), expectedCalls,
-        packetTemplates: [{ packetId: 'packet', templates: Object.fromEntries(['initial', 'tool-continuation', 'repair', 'finalize'].map((kind) => [kind, 'p7.20'])) }], integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
+        packetTemplates: [{ packetId: 'packet', templates: Object.fromEntries(['initial', 'tool-continuation', 'repair', 'finalize'].map((kind) => [kind, 'p7.22'])) }], integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
       const slot = { id: 'one', caseId: 'fixture', boundaryId: 'one', provider: 'openrouter', expectedPacketIds: ['packet'], blind: { arm: 'control', draw: 1 }, workerConfig: worker };
       const schedulePath = path.join(dir, 'schedule.json'), configPath = path.join(dir, 'campaign.json');
       const writeConfig = () => {
@@ -156,7 +156,7 @@ describe('campaign driver', () => {
       const caseFile = path.join(dir, 'case.json'), caseBytes = Buffer.from(JSON.stringify({ caseDir: suiteDir, caseName: 'fixture-core-lens', outputDir: path.join(dir, 'output') }));
       writeFileSync(caseFile, caseBytes);
       const bounds = await workerBounds(caseFile, caseBytes, 'one/attempt-01');
-      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.20' });
+      const expectedCalls = deriveExpectedCalls(bounds.effectiveConfig, { 7: 'p7.22' });
       expectedCalls[0].modelId = 'openai/gpt-6-luna';
       const build = buildDigest(), worker = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign',
         boundaryId: 'one', evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 2_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000,
@@ -382,8 +382,8 @@ describe('campaign driver', () => {
         blind = { locatorManifestPath, locatorManifestSHA256: sha(readFileSync(locatorManifestPath)), oracleManifestPath, oracleManifestSHA256: sha(readFileSync(oracleManifestPath)), mappingFile: path.join(dir, 'sealed', 'mapping.json') };
       }
       const build = buildDigest(), expected = { api: 'openai-completions', destination: 'https://openrouter.ai/api/v1/chat/completions', provider: 'openrouter', modelId: 'openai/gpt-6-luna', reasoningSelected: 'high', wireEffort: 'high' };
-      const stage7Template = 'p7.20';
-      const calls = [[5, 'p5.9'], [7, stage7Template], [9, 'p9.32'], [10, 'p10.27']].map(([stage, templateVersion]) => ({ ...expected, stage, kind: 'initial', templateVersion }));
+      const stage7Template = 'p7.22';
+      const calls = [[5, 'p5.10'], [7, stage7Template], [9, 'p9.33'], [10, 'p10.27']].map(([stage, templateVersion]) => ({ ...expected, stage, kind: 'initial', templateVersion }));
       if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' } as typeof calls[number]);
       const base = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign', boundaryId: 'case1', evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 15_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000, caseConfig: caseFile, caseConfigSHA256: sha(caseBytes), expectedCalls: calls, ...(plannerReplayBinding ? { plannerReplayBinding } : {}), integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
       const slots = Array.from({ length: scenario === 'checkpoint' ? 9 : scenario === 'arms' ? 4 : ['stopped', 'worker-stop'].includes(scenario) ? 2 : 1 }, (_, index) => {
