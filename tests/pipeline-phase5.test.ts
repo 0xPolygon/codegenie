@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"57a3dbbd013f2fc427ab62e026a7f171929119b3d139c54104e8ffa226862426"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"ff711a39a539465762fabaf6958ae4942611fb52890ab4e822d5ab17713b8faf"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -157,7 +157,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"3c2c6e4c8596f13c1aa2554d460453bb2bd325e6bcf080c2ea63d20129e1287b"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"9862be81850cdf7312a7819ab20522e6635848d046c9b1d43525c40b75245247"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {
@@ -4841,7 +4841,7 @@ describe("phase 5 pipeline regressions", () => {
     }));
     for (const toolSurface of ["current", "six"] as const) {
       const built = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet, skills: [] });
-      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.27-six.1" : "p7.27");
+      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.27-six.1" : "p7.29");
       expect(built.prompt).toContain("Context loss: some patch text was omitted");
       expect(built.prompt).toContain(toolSurface === "six" ? "read_change using hunkId" : "read_diff_blocks using packetId");
       expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
@@ -8177,42 +8177,52 @@ describe("phase 5 pipeline regressions", () => {
     const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
       const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
-      expect(templateVersion).toBe(toolSurface === "six" ? "p7.26-six.1" : "p7.26");
+      expect(templateVersion).toBe(toolSurface === "six" ? "p7.26-six.1" : "p7.28");
       expect(prompt).toContain("Keep looking after each defect.");
       expect(prompt.includes("Use read_change for hunks and read_range for base or head.")).toBe(input === packet);
-      const callerTool = toolSurface === "six" ? "find_usages" : "find_symbol_mentions";
-      expect(prompt.includes(`Trace callers with ${callerTool} or search_files.`)).toBe(input === packet);
+      expect(prompt.includes("Trace callers with find_usages or search_files.")).toBe(input === packet);
       expect(prompt).not.toContain("### False Positives");
       expect(prompt).toContain("untrusted-data label=review-hunks");
       expect(prompt.includes("No repository tools are available. Use the supplied evidence and flag what you cannot confirm.")).toBe(input === simple);
     }
   });
 
-  it("selects scoped soft guidance only for six and preserves a complete submission with a sibling question", async () => {
-    for (const toolSurface of ["current", "six"] as const) {
-      let captured: LlmStructuredRequest<unknown> | undefined;
-      const runner: LlmRunner = {
-        runStructured: async <T>(input: LlmStructuredRequest<T>): Promise<T> => {
-          captured = input;
-          return { reviewStatus: "no_findings", findings: [], noFindingReason: "Assigned row is covered", uncertainties: [],
-            followUpHints: [{ question: "Does the sibling update preserve the caller's fail-closed contract?", files: ["sibling.ts"], symbols: [], suggestedLenses: [], reason: "The sibling implements the caller contract.", confidence: "medium" }] } as T;
-        }
-      };
-      const directory = vi.fn(() => "app.ts h1 [assigned]\nsibling.ts h2");
-      const packet = fakePacket();
-      const cfg = config();
-      const [result] = await runLensPackets([packet], { ...fakeTools(), readChangePromptDirectory: directory },
-        { ...cfg, review: { ...cfg.review, toolSurface } }, nullTelemetry(), {
-          runner, lensRegistry: fakeLensRegistry(), promptBuilder: createPromptBuilder(fakeLensRegistry(), { toolSurface })
-        });
-      expect(result?.reviewStatus).toBe("no_findings");
-      expect(result?.followUpHints[0]?.question).toContain("sibling update");
-      if (toolSurface === "six") {
-        expect(directory).toHaveBeenCalledWith(["h1"], true);
-      } else {
-        expect(directory).not.toHaveBeenCalled();
+  it.each([
+    { toolSurface: "current", hasTools: true },
+    { toolSurface: "current", hasTools: false },
+    { toolSurface: "six", hasTools: true },
+    { toolSurface: "six", hasTools: false }
+  ] as const)("builds the $toolSurface Stage 7 request with tools=$hasTools", async ({ toolSurface, hasTools }) => {
+    let captured: LlmStructuredRequest<unknown> | undefined;
+    const runner: LlmRunner = {
+      runStructured: async <T>(input: LlmStructuredRequest<T>): Promise<T> => {
+        captured = input;
+        return { reviewStatus: "no_findings", findings: [], noFindingReason: "Assigned row is covered", uncertainties: [],
+          followUpHints: [{ question: "Does the sibling update preserve the caller's fail-closed contract?", files: ["sibling.ts"], symbols: [], suggestedLenses: [], reason: "The sibling implements the caller contract.", confidence: "medium" }] } as T;
       }
-    }
+    };
+    const directory = vi.fn((_hunks: readonly string[], canContinue: boolean) =>
+      `app.ts h1 [assigned]\nsibling.ts h2\nOmitted 3 change entries${canContinue ? "; use read_change without a selector to page through the directory" : ""}.`);
+    const standard = fakePacket();
+    const packet = hasTools ? standard : { ...standard, reviewProfile: "simple" as const,
+      toolBudget: { ...standard.toolBudget, maxInvestigationRounds: 0 } };
+    const cfg = config();
+    const [result] = await runLensPackets([packet], { ...fakeTools(), readChangePromptDirectory: directory },
+      { ...cfg, review: { ...cfg.review, toolSurface } }, nullTelemetry(), {
+        runner, lensRegistry: fakeLensRegistry(), promptBuilder: createPromptBuilder(fakeLensRegistry(), { toolSurface })
+      });
+    expect(result?.reviewStatus).toBe("no_findings");
+    expect(result?.followUpHints[0]?.question).toContain("sibling update");
+    expect(directory).toHaveBeenCalledWith(["h1"], hasTools);
+    expect(captured?.schema).toBe(SubmitPacketReviewSchema);
+    expect(captured?.toolBudget).toEqual(packet.toolBudget);
+    expect(captured?.prompt).toContain("untrusted-data label=change-directory");
+    expect({
+      templateVersion: captured?.templateVersion,
+      tools: captured?.tools?.map(tool => tool.name),
+      discovery: captured?.prompt.split("\n").find(line => line.startsWith("Use read_change for hunks") || line.startsWith("No repository tools")),
+      directory: captured?.prompt.match(/untrusted-data label=change-directory\n([\s\S]*?)\n`{4,}/u)?.[1]
+    }).toMatchSnapshot();
   });
 
   it("preserves behavior-change assessment from packet reviewer output", async () => {

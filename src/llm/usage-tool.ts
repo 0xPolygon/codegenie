@@ -5,7 +5,6 @@ import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import type { ToolDefinition, ToolExecutionResult } from "./llm-runner.js";
 import { packUsagePage } from "./usage-result-packing.js";
 
-/** Descriptor is installed only by the six-tool surface selector. */
 export function buildFindUsagesTool(tools: RepositoryTools): ToolDefinition {
   return {
     name: "find_usages",

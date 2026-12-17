@@ -430,6 +430,42 @@ describe("Phase 4 schemas and repository tool definitions", () => {
     ]);
   });
 
+  it("points only current Stage 7 definition fallback notes at the installed usage tool", async () => {
+    const lookupNotes = [
+      "Could not verify declarations in src/a.custom; use read_range or find_symbol_mentions.",
+      "Text mentions occurred in unparsed files; use find_symbol_mentions."
+    ];
+    const results = [];
+    for (const lookupNote of lookupNotes) {
+      const tools: RepositoryTools = {
+        ...fakeRepositoryTools(),
+        findDefinition: async () => ({ definitions: [], meta: {
+          backend: "text", precision: "text", degraded: true, lookupStatus: "unavailable", deliveryStatus: "empty", lookupNote
+        } })
+      };
+      const lookup = (stage: 7 | 9) => buildRepositoryToolDefinitions(tools, { stage })
+        .find(tool => tool.name === "find_definition")!.execute({ symbolName: "run" }, new AbortController().signal);
+      const review = await lookup(7);
+      const verifier = await lookup(9);
+      expect(verifier.meta?.lookupNote).toBe(lookupNote);
+      const expected = lookupNote.replace("find_symbol_mentions", "find_usages");
+      expect(review.meta?.lookupNote).toBe(expected);
+      expect(review).toEqual({ ...verifier, text: verifier.text.replace(lookupNote, expected),
+        meta: { ...verifier.meta, lookupNote: expected } });
+      results.push(review.text);
+    }
+    expect(results).toMatchInlineSnapshot(`
+      [
+        "[]
+
+      [tool meta: lookup: unavailable; Could not verify declarations in src/a.custom; use read_range or find_usages.; delivery: empty; degraded]",
+        "[]
+
+      [tool meta: lookup: unavailable; Text mentions occurred in unparsed files; use find_usages.; delivery: empty; degraded]",
+      ]
+    `);
+  });
+
   it("allows auto source for model-facing symbol lookups and renders fallback metadata", async () => {
     const tools: RepositoryTools = {
       ...fakeRepositoryTools(),

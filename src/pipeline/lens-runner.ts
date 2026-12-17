@@ -213,13 +213,13 @@ async function runPacket(
   const toolSurface = config.review.toolSurface ?? "current";
   const hasTools = packetHasRepositoryTools(packet);
   const currentHunks = packet.hunks.map(hunk => hunk.hunkId);
-  const changeDirectory = toolSurface === "six" ? tools.readChangePromptDirectory?.(currentHunks, hasTools) : undefined;
+  const changeDirectory = tools.readChangePromptDirectory?.(currentHunks, hasTools);
   const prompt = opts.promptBuilder.buildPacketReviewPrompt({ packet, skills, ...(changeDirectory ? { changeDirectory } : {}) });
   const projectedIds = projectedSkillIds(prompt.projection);
   const passSkillIds = projectedIds;
   const repositoryTools = !hasTools
     ? []
-    : buildRepositoryToolDefinitions(tools, { toolSurface, includeLikelyTests: shouldExposeLikelyTestsForPacket(packet),
+    : buildRepositoryToolDefinitions(tools, { stage: 7, toolSurface, includeLikelyTests: shouldExposeLikelyTestsForPacket(packet),
       ...(opts.diff ? { changedDiff: opts.diff } : {}),
       ...(currentHunks ? { currentHunks } : {}) });
   let toolResults: LlmToolResultSummary[] = [];

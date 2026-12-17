@@ -28,8 +28,9 @@ export function validatePacketTemplates(bindings, packetIds, { toolSurface = 'cu
   const suffix = toolSurface === 'six' ? '-six.1' : '';
   if (traceDependents !== undefined && !['off', 'leads'].includes(traceDependents)) throw new Error('packet template binding mismatch');
   const traces = traceDependents === 'off' ? [''] : ['', '-dep.1'];
-  const allowed = ['p7.20', 'p7.21', 'p7.22', 'p7.23', 'p7.26', 'p7.27']
-    .flatMap((value) => traces.map((trace) => value + suffix + trace));
+  const versions = ['p7.20', 'p7.21', 'p7.22', 'p7.23', 'p7.26', 'p7.27'];
+  if (toolSurface === 'current') versions.push('p7.28', 'p7.29');
+  const allowed = versions.flatMap((value) => traces.map((trace) => value + suffix + trace));
   if (!Array.isArray(bindings) || !Array.isArray(packetIds) || !packetIds.length || new Set(packetIds).size !== packetIds.length || bindings.length !== packetIds.length) throw new Error('packet template binding mismatch');
   const ids = new Set();
   for (const binding of bindings) {

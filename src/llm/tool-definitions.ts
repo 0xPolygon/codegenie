@@ -10,6 +10,7 @@ import { hasSearchContext, MAX_QUERY_CHARS, SearchBudgetError, searchContextPosi
 import { buildFindUsagesTool } from "./usage-tool.js";
 import { MAX_SMALL_SOURCE_CHARS } from "../repo/source-file-map.js";
 import { buildReadDefinitionTool } from "./definition-tool.js";
+import { findUsagesLookupNote } from "../repo/definition-page.js";
 import type { ReadChangeInput } from "../repo/read-change.js";
 import { LineRangeSchema } from "./line-range-schema.js";
 import { stripCredentialsAtSink } from "../telemetry/redaction.js";
@@ -37,6 +38,7 @@ const PATH_DISCOVERY_GUIDANCE = "Use known file paths; package/import directorie
 const LIST_FILES_GUIDANCE = "List tracked files at the head revision using a repo-relative glob: ** crosses directories; * and ? match within a segment; [ab] character classes and {api,data}/** alternatives are supported, including dotfiles. Use **/*.txt to include nested files. This is a glob, not a regular expression or gitignore file; use braces for path alternatives. Untracked files are excluded.";
 
 export type RepositoryToolDefinitionOptions = {
+  stage?: 7 | 9;
   includeLikelyTests?: boolean;
   toolSurface?: ReviewToolSurface;
   currentHunks?: readonly string[];
@@ -145,6 +147,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
   if (options.toolSurface === "six") {
     return SIX_TOOL_NAMES.map(name => sixToolFactories[name]!(tools, options));
   }
+  const usesFindUsages = options.stage === 7;
   const searchParameters = Type.Object({
     query: Type.String({ minLength: 1, maxLength: MAX_QUERY_CHARS }),
     pathGlob: Type.Optional(Type.String({ minLength: 1 })),
@@ -238,8 +241,11 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
       execute: (args, signal) => wrapTool(signal, async () => {
         const input = args as { symbolName: string; pathGlob?: string; source?: SymbolLookupSourceSelector };
         const result = await runWithoutFacadeRecording(tools, () => tools.findDefinition(input.symbolName, optionalOptions({ pathGlob: input.pathGlob, source: input.source })));
-        if (result.definitions.length === 0) return { text: withMeta(JSON.stringify(result.definitions, null, 2), result.meta), definitions: result.definitions, meta: result.meta };
-        const revision = result.meta.sourceUsed ?? (input.source?.kind === "base" ? "base" : "head");
+        const lookupMeta = usesFindUsages && result.meta.lookupNote !== undefined
+          ? { ...result.meta, lookupNote: findUsagesLookupNote(result.meta.lookupNote) }
+          : result.meta;
+        if (result.definitions.length === 0) return { text: withMeta(JSON.stringify(result.definitions, null, 2), lookupMeta), definitions: result.definitions, meta: lookupMeta };
+        const revision = lookupMeta.sourceUsed ?? (input.source?.kind === "base" ? "base" : "head");
         const records: string[] = [];
         const labels: string[] = [];
         const keepWithNext: boolean[] = [];
@@ -270,14 +276,14 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
           }
         }
         if (records.length === 0) {
-          const meta = { ...result.meta, deliveryStatus: "budget_rejected" as const, truncated: true };
+          const meta = { ...lookupMeta, deliveryStatus: "budget_rejected" as const, truncated: true };
           return { text: withMeta(`Definition source could not be delivered as whole positioned lines; use a narrower read_range. ${index.join("; ")}`, meta), isError: true,
             errorCode: "budget_exhausted", meta };
         }
         const open = index.length > 1 ? `Definition locations:\n${index.join("\n")}\n\n` : "";
         const only = result.definitions.length === 1 ? result.definitions[0] : undefined;
         const meta = only?.deliveredLineRange && only.totalLines !== undefined
-          ? { ...result.meta, deliveredLineRange: only.deliveredLineRange, totalLines: only.totalLines } : result.meta;
+          ? { ...lookupMeta, deliveredLineRange: only.deliveredLineRange, totalLines: only.totalLines } : lookupMeta;
         return { ...createPackableToolResult({ open, records, separator: "\n", close: "", labels, keepWithNext, recordRanges }, meta), definitions: result.definitions };
       })
     },
@@ -327,7 +333,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
         return { text: withMeta(JSON.stringify(result.results), result.meta), searchResults: result.results, meta: result.meta };
       }, error => literalSearchRetryHint(error, searchParameters, args))
     },
-    {
+    usesFindUsages ? buildFindUsagesTool(tools) : {
       name: "find_symbol_mentions",
       description: "Find case-sensitive, literal whole-word identifier mentions at head (default) or base; symbolName is not a regex. Without a syntax adapter these are text matches, including comments/strings, not proof of semantic references. pathGlob uses list_files glob semantics including {api,data}/** alternatives. contextMode: none (default), lines, symbols; defaults to 100 matches, at most 300, with bounded output and syntax inspection.",
       parameters: Type.Object(
