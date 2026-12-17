@@ -68,8 +68,8 @@ describe("contract-aware concise composition", () => {
       sourceComponents: compositionSources([finding]) }], null, 2);
     const coverage = { totalHunks: 1, reviewedHunks: 1, skippedHunks: 0, failedHunks: 0, partial: false, reasons: [] } as unknown as RunCoverageStatus;
     const prompt = createPromptBuilder({} as LensRegistry).buildComposerPrompt({ groupedFindingsJson, intent: "Review", coverage });
-    expect(prompt.templateVersion).toBe("p10.25");
-    expect(createHash("sha256").update(prompt.prompt).digest("hex")).toBe("04a101d5e89784bdeda6a8ae2261b27b3e8e79ead6e368d475f0dc73a83b1d1b");
+    expect(prompt.templateVersion).toBe("p10.26");
+    expect(createHash("sha256").update(prompt.prompt).digest("hex")).toBe("781887e3190bca5868d0f50c0f49d683f9645f3a9c39c9ce4e8e9e7a3addbde7");
   });
 
   it("uses each source owner's category and path in a mixed finding group", () => {
