@@ -113,17 +113,17 @@ concurrency:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 100  # review hard limit is 2× review.maxTime (90 min by default)
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}  # trusted base; PR head is fetched as review data
           fetch-depth: 0
-      - uses: 0xPolygon/codegenie@v0.12.1
+      - uses: 0xPolygon/codegenie@v0.13.0
         with:
-          # Works with any model!
-          model: "openrouter/openai/gpt-6-luna:xhigh"
-          # model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high"
+          # Works with any model! DeepSeek V4.1 Flash 1214 at high is our recommended default.
+          model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high"
+          # model: "openrouter/openai/gpt-6-luna:xhigh"
           # model: "openrouter/z-ai/glm-5.3:max"
           # model: "anthropic/claude-opus-5:high"
 
@@ -140,13 +140,13 @@ The `model` input is one spec: `provider/model[:reasoning]` — any model in [mo
 List named models once. `model` stays the default for automatic reviews and a bare `codegenie review`. A collaborator can comment `codegenie review opus` to run that one review with the `opus` entry instead.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.12.1
+      - uses: 0xPolygon/codegenie@v0.13.0
         env:
           # one credential env var per provider in the list (see Credentials below)
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
-          model: luna                 # default: an alias below, or a full spec
+          model: deepseek             # default: an alias below, or a full spec
           models: |
             luna:     openrouter/openai/gpt-6-luna:xhigh
             deepseek: openrouter/deepseek/deepseek-v4.1-flash-1214:high
@@ -155,7 +155,7 @@ List named models once. `model` stays the default for automatic reviews and a ba
 ```
 
 - **Grammar.** The first word after the trigger phrase, on the same line, is looked up in `models` (case-insensitive; surrounding quotes or backticks and trailing punctuation are ignored, so `` `opus` `` and `opus.` both work). Nothing else in the comment is read. Comments cannot supply a model spec, a reasoning level or any other option; to offer a reasoning variant, add an alias for it (`opus-max: anthropic/claude-opus-5:max`). Without `models`, text after the trigger phrase is ignored exactly as before.
-- **Unknown names.** `codegenie review opsu` runs no review. codegenie replies with the configured names (`Unknown model. Available: luna (default), deepseek, …`), and only to collaborators who pass the permission check.
+- **Unknown names.** `codegenie review opsu` runs no review. codegenie replies with the configured names (`Unknown model. Available: luna, deepseek (default), …`), and only to collaborators who pass the permission check.
 - **Keys.** `models` holds model specs only — never put keys in it. With several providers, set each provider's env var on the step, as above. If every configured model uses one provider, a single `llm-api-key` covers them all. When `llm-api-key` is set and the models span several providers, every run fails with a configuration error instead of sending one provider's key to another. On a self-hosted runner where someone ran `codegenie provider login` for that provider, the stored login would take precedence, so the run fails and says to log out there or drop `llm-api-key`.
 - **Precedence change.** `llm-api-key` now wins over a provider env var for the same provider. Older releases preferred the env var. A workflow that sets both, with different values, now uses `llm-api-key`.
 - **One status comment.** A `codegenie review opus` comment supersedes an in-flight run on the same PR (newest event wins), and the PR's single status comment shows the newest report.
@@ -194,12 +194,12 @@ Set the Action's `review-mode: approve` or put `reviewMode = "approve"` under `[
 **Setup.** Use a dedicated GitHub App installation token with Contents read and Pull requests write. Pass it to `github-token` and set `bot-login` to the App's exact login. Keep the credential in a trusted workflow or service and separate from PR-controlled code. For CLI runs with an installation token, provide its login in `CODEGENIE_GITHUB_LOGIN` so codegenie can read its own review history.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.12.1
+      - uses: 0xPolygon/codegenie@v0.13.0
         with:
           github-token: ${{ steps.review-app-token.outputs.token }}
           bot-login: my-review-app[bot]
           review-mode: approve
-          model: "openrouter/openai/gpt-6-luna:xhigh"
+          model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high"
           llm-api-key: ${{ secrets.LLM_API_KEY }}
 ```
 

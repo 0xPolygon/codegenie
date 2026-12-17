@@ -37,7 +37,7 @@ concurrency:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 100  # review hard limit is 2× review.maxTime (90 min by default)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,7 +45,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || '' }}
           fetch-depth: 0
 
-      - uses: 0xPolygon/codegenie@v0.12.1
+      - uses: 0xPolygon/codegenie@v0.13.0
         # One credential env var per provider used below; the name for every
         # provider is listed in models.md#credentials.
         env:
@@ -53,7 +53,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           # Default model: automatic reviews and a bare "codegenie review".
-          model: luna
+          model: deepseek
           # "codegenie review <alias>" reviews with that model instead.
           models: |
             luna:     openrouter/openai/gpt-6-luna:xhigh
@@ -62,7 +62,7 @@ jobs:
             opus:     anthropic/claude-opus-5:high
 
           # Simple single-model form (no `models`, no `env:` above):
-          #   model: "openrouter/openai/gpt-6-luna:xhigh"
+          #   model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high"
           #   llm-api-key: ${{ secrets.LLM_API_KEY }}
           # When set, llm-api-key is the only model key: it overrides the
           # provider env vars, and every configured model must use one provider.
