@@ -57,7 +57,7 @@ describe("suppressed findings preserve their source concerns (#52)", () => {
     const result = await dedupeRankAndComposeReview({
       verified: [promoted],
       verdicts: [{
-        candidateId: promoted.id, verdict: "revise", requiredEvidencePresent: true, falsePositiveRisk: "low",
+        candidateId: promoted.id, verdict: "revise", requiredEvidencePresent: true, falsePositiveRisk: suppress ? "high" : "low",
         reason: "The exported sync calls do not serialize their writes.",
         proofAssessment: { status: "established", evidence: "Both sync functions write sharedTemp without a mutex.", assumptions: [] }
       }]
@@ -133,7 +133,7 @@ describe("suppressed findings preserve their source concerns (#52)", () => {
       candidateId: promoted.id,
       verdict: "keep",
       requiredEvidencePresent: true,
-      falsePositiveRisk: "low",
+      falsePositiveRisk: "high",
       reason: "Confirmed missing expiry guard.",
       proofAssessment: {
         status: "established",
@@ -573,7 +573,7 @@ describe("suppressed findings preserve their source concerns (#52)", () => {
       candidateId: suppressedFinding.id,
       verdict: "keep",
       requiredEvidencePresent: true,
-      falsePositiveRisk: "low",
+      falsePositiveRisk: "high",
       reason: "Confirmed missing flush."
     };
 
@@ -674,7 +674,7 @@ describe("suppressed findings preserve their source concerns (#52)", () => {
         candidateId: suppressedFinding.id,
         verdict: "keep",
         requiredEvidencePresent: true,
-        falsePositiveRisk: "low",
+        falsePositiveRisk: "high",
         reason: "Confirmed missing timestamp check."
       },
       {
@@ -770,7 +770,7 @@ describe("suppressed findings preserve their source concerns (#52)", () => {
       candidateId: promoted.id,
       verdict: "keep",
       requiredEvidencePresent: true,
-      falsePositiveRisk: "low",
+      falsePositiveRisk: "high",
       reason: "Confirmed missing expiry guard."
     };
     const packetResult: PacketReviewResult = {
