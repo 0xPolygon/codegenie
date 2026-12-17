@@ -1,21 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
+
+0.12.1 was prepared but never published; its changes ship here.
 
 ### Changed
 
-- Raised the default review token ceiling from 16 million to 32 million; per-packet investigation limits still govern normal reviews.
-- Raised the default review soft time limit (`review.maxTime`) from 30 to 45 minutes (derived 2× hard limit is now 90 minutes).
-- Removed model-facing per-packet budget text and soft-target wrap-up notices; investigation rounds and runtime backstops govern Stage 7 and Stage 9 without prompt-side budget countdowns.
-
-## 0.12.1
-
-### Changed
-
-- Raised the default review token ceiling from 8 million to 16 million for large diffs. [#592](https://github.com/0xPolygon/codegenie/issues/592) · [PR #594](https://github.com/0xPolygon/codegenie/pull/594)
+- DeepSeek V4.1 Flash 1214 at `high` is the recommended model in the README and example workflow. Example workflow job timeouts are raised to 100 minutes to cover the review hard limit.
+- Raised the default review token ceiling from 8 million to 32 million; per-packet investigation limits still govern normal reviews. [#592](https://github.com/0xPolygon/codegenie/issues/592) · [PR #594](https://github.com/0xPolygon/codegenie/pull/594) · [PR #601](https://github.com/0xPolygon/codegenie/pull/601)
+- Raised the default review soft time limit (`review.maxTime`) from 30 to 45 minutes (derived 2× hard limit is now 90 minutes). [PR #601](https://github.com/0xPolygon/codegenie/pull/601)
+- Removed model-facing per-packet budget text and soft-target wrap-up notices; investigation rounds and runtime backstops govern Stage 7 and Stage 9 without prompt-side budget countdowns. [PR #601](https://github.com/0xPolygon/codegenie/pull/601)
 
 ### Fixed
 
+- Composition no longer merges unrelated findings. A proposed merge is accepted only when the findings share a verification cluster or finding group, or have overlapping inline locations on the same file and side; rejected merges are recorded in telemetry. [#599](https://github.com/0xPolygon/codegenie/issues/599) · [PR #600](https://github.com/0xPolygon/codegenie/pull/600)
 - Reviews that exhaust their verification budget now finish as partial and retain findings from completed verification. [PR #593](https://github.com/0xPolygon/codegenie/pull/593)
 - Packets that fail before a retry is blocked by budget remain failed. The coverage summary identifies pre-dispatch budget skips only when they account for every missing hunk. [PR #595](https://github.com/0xPolygon/codegenie/pull/595)
 
