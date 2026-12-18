@@ -7734,7 +7734,7 @@ describe("phase 5 pipeline regressions", () => {
       needsHumanAttention: [],
       noFindings: true
     });
-    expect(markdown).toContain(`- \`${packet.path}\`: 1 hunk (incomplete: ${symbolReason})`);
+    expect(markdown).toContain(`- \`${packet.path}\`: 1 hunk (incomplete: \`${symbolReason}\`)`);
 
     const longCoverage = aggregateRunCoverage(
       fakePlan(),
