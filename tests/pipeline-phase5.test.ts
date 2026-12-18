@@ -972,12 +972,20 @@ describe("phase 5 pipeline regressions", () => {
     expect(candidates).toEqual(before);
   });
 
-  it.each([true, false])("publishes the same supported-only recommendation policy in structured output (supported=%s)", async supported => {
+  it.each([
+    ["both supported suggestions", true, true, true],
+    ["neither unsupported suggestion", false, false, false],
+    ["neither retained supported suggestion", true, false, false],
+    ["only the selected supported test", true, false, true]
+  ] as const)("publishes %s in both body and fields", async (_label, supported, publishFix, publishTest) => {
     const fixture = authorizationComposition();
     const finding = fixture.findings[0]!;
     if (!supported) delete finding.suggestionAssessments;
-    const sections = fixture.sections.filter(section => supported || (section.kind !== "fix" && section.kind !== "test"));
-    const retainedSourceRefs = supported ? [] : [finding.id + "/suggestedFix", finding.id + "/suggestedTest"];
+    const sections = fixture.sections.filter(section => section.kind === "fix" ? publishFix : section.kind !== "test" || publishTest);
+    const retainedSourceRefs = [
+      ...(!publishFix ? [finding.id + "/suggestedFix"] : []),
+      ...(!publishTest ? [finding.id + "/suggestedTest"] : [])
+    ];
     const result = await dedupeRankAndComposeReview({ verified: fixture.findings, verdicts: [] }, fakePlan(),
       { mode: "branch", repoRoot: "/repo", commits: [], rawDiff: "" }, fakeCoverage(), config(), nullTelemetry(), {
         runner: { runStructured: async <T>() => ({ summary: "Revoked members can read documents.", composedFindings: [{
@@ -986,16 +994,12 @@ describe("phase 5 pipeline regressions", () => {
       });
     const final = result.summaryOnlyFindings[0]!;
     expect(final).toBeDefined();
-    expect(final.suggestedFix).toBe(supported ? finding.suggestedFix : undefined);
-    expect(final.suggestedTest).toBe(supported ? finding.suggestedTest : undefined);
-    if (supported) {
-      expect(final.finalBody).toContain(finding.suggestedFix);
-      expect(final.finalBody).toContain(finding.suggestedTest);
-      expect(final.suggestionAssessments).toMatchObject({ suggestedFix: { status: "supported" }, suggestedTest: { status: "supported" } });
-    } else {
-      expect(final.finalBody).not.toContain(finding.suggestedFix);
-      expect(final.finalBody).not.toContain(finding.suggestedTest);
-    }
+    expect(final.suggestedFix).toBe(publishFix ? finding.suggestedFix : undefined);
+    expect(final.suggestedTest).toBe(publishTest ? finding.suggestedTest : undefined);
+    expect(final.finalBody.includes(finding.suggestedFix!)).toBe(publishFix);
+    expect(final.finalBody.includes(finding.suggestedTest!)).toBe(publishTest);
+    expect(final.suggestionAssessments?.suggestedFix?.status).toBe(publishFix ? "supported" : undefined);
+    expect(final.suggestionAssessments?.suggestedTest?.status).toBe(publishTest ? "supported" : undefined);
     // Source data was not mutated to satisfy the output policy.
     expect(finding.suggestedFix).toBeDefined();
   });
