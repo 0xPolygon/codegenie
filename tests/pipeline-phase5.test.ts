@@ -81,7 +81,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   for (const toolSurface of ["current", "six"] as const) {
     const builder = createPromptBuilder(fakeLensRegistry(), { toolSurface });
     for (const path of ["app.ts", "app.test.ts", "README.md", "docs/example.ts"]) {
-      for (const reviewProfile of ["simple", "standard", "investigate"] as const) {
+      for (const reviewProfile of ["standard", "investigate"] as const) {
         for (const shortened of [false, true]) {
           const packet = { ...fakePacket({ path }), reviewProfile };
           if (path === "docs/example.ts") {
@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"ce634cb60d0c8a1752d0c8d262980a85a2da08f89819affbcc6208bedad33d92"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"a231ab8e697d1ff6ada6884edebec3e7c00f6213806a21a509fc73ea4ab5ae1a"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -3372,7 +3372,7 @@ describe("phase 5 pipeline regressions", () => {
     { name: "excerpts unavailable", truncated: true, excerpts: "none", changed: [12], coverage: "normal" as const, loss: "enclosing symbol excerpts unavailable" },
     { name: "one of two excerpts unread", truncated: false, excerpts: "first", changed: [12, 300], coverage: "normal" as const, loss: "enclosing symbol excerpts incomplete: 1 of 2 unread" },
     { name: "fifth excerpt range past the cap", truncated: false, excerpts: "all", changed: [12, 80, 160, 240, 320], coverage: "normal" as const, loss: "enclosing symbol excerpts incomplete: 1 of 5 unread" },
-    { name: "slice with no review tools", truncated: false, excerpts: "all", changed: [12], coverage: "light" as const, loss: "enclosing symbol source sliced with no review tools" }
+    { name: "slice on light standard packet", truncated: false, excerpts: "all", changed: [12], coverage: "light" as const, loss: undefined }
   ])("separates designed symbol slicing from real context loss without changing the prompt (#175): $name", async ({ truncated, excerpts, changed, coverage, loss }) => {
     const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false, ...(truncated ? { truncated: true } : {}) };
     const longSource = `export function changed() {\n${"  doWork();\n".repeat(400)}}`;
@@ -3398,7 +3398,10 @@ describe("phase 5 pipeline regressions", () => {
     const packets = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")], repoIndex,
       nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
     const packet = packets[0]!;
-    expect(packet.reviewProfile).toBe(coverage === "light" ? "simple" : "standard");
+    expect(packet.reviewProfile).toBe("standard");
+    if (coverage === "light") {
+      expect(packet.toolBudget).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 });
+    }
     expect(packet.contextQuality).toBe("sliced");
     // The model still sees the existing degraded marker; only the internal loss signal is new.
     expect(packet.degraded?.reason).toContain("enclosing symbol source truncated");
@@ -4698,7 +4701,7 @@ describe("phase 5 pipeline regressions", () => {
     });
   });
 
-  it("keeps unrelated simple packets on the no-tool profile in a large change", async () => {
+  it("gives unrelated mechanical packets the standard profile with bounded tool budgets", async () => {
     const files = Array.from({ length: 100 }, (_, index) => fakeDiffFile(`src/module-${index}.ts`, `"step ${index}"`));
     const plan: ReviewPlan = {
       diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
@@ -4722,8 +4725,12 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     expect(packets).toHaveLength(100);
-    expect(packets.every((packet) => packet.reviewProfile === "simple")).toBe(true);
-    expect(packets.reduce((sum, packet) => sum + packet.toolBudget.maxInvestigationRounds, 0)).toBe(0);
+    expect(packets.every((packet) => packet.reviewProfile === "standard")).toBe(true);
+    expect(packets.every((packet) =>
+      packet.toolBudget.maxInvestigationRounds === 2 &&
+      packet.toolBudget.maxResultChars === 80_000 &&
+      packet.toolBudget.maxDiscoveryResultChars === 4_000
+    )).toBe(true);
     expect(new Set(packets.flatMap((packet) => packet.lenses))).toEqual(new Set(["lang/typescript"]));
   });
 
@@ -5924,7 +5931,7 @@ describe("phase 5 pipeline regressions", () => {
     })).resolves.toMatchObject({ degradedPlanning: false });
   });
 
-  it("runs simple Stage 7 packets as one no-tool model call", async () => {
+  it("runs zero-round Stage 7 packets as one no-tool model call", async () => {
     let callCount = 0;
     let toolCount: number | undefined;
     let toolBudget: LlmStructuredRequest<unknown>["toolBudget"];
@@ -5936,15 +5943,15 @@ describe("phase 5 pipeline regressions", () => {
         return { findings: [], followUpHints: [], uncertainties: [] } as T;
       }
     };
-    const simplePacket: ReviewPacket = {
-      ...fakePacket({ id: "simple-packet" }),
-      reviewProfile: "simple",
+    const zeroRoundPacket: ReviewPacket = {
+      ...fakePacket({ id: "zero-round-packet" }),
+      reviewProfile: "standard",
       lenses: ["lang/typescript"],
       toolBudget: { maxInvestigationRounds: 0, maxResultChars: 0 }
     };
 
     const results = await runLensPackets(
-      [simplePacket],
+      [zeroRoundPacket],
       fakeTools(),
       config(),
       nullTelemetry(),
@@ -5959,7 +5966,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(callCount).toBe(1);
     expect(toolCount).toBe(0);
     expect(toolBudget).toEqual({ maxInvestigationRounds: 0, maxResultChars: 0 });
-    expect(results).toEqual([expect.objectContaining({ packetId: "simple-packet", status: "completed" })]);
+    expect(results).toEqual([expect.objectContaining({ packetId: "zero-round-packet", status: "completed" })]);
   });
 
   it("projects only neutral and packet-compatible skills into Stage 7", async () => {
@@ -8095,7 +8102,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it.each(["current", "six"] as const)("omits %s navigation for submit-only packets", (toolSurface) => {
     const packet = fakePacket();
-    const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
+    const simple: ReviewPacket = { ...packet, reviewProfile: "standard", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
       const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
       expect(templateVersion).toBe(toolSurface === "six" ? "p7.26-six.1" : "p7.32");
@@ -8127,7 +8134,7 @@ describe("phase 5 pipeline regressions", () => {
     const directory = vi.fn((_hunks: readonly string[], canContinue: boolean) =>
       `app.ts h1 [assigned]\nsibling.ts h2\nOmitted 3 change entries${canContinue ? "; use read_change without a selector to page through the directory" : ""}.`);
     const standard = fakePacket();
-    const packet = hasTools ? standard : { ...standard, reviewProfile: "simple" as const,
+    const packet = hasTools ? standard : { ...standard, reviewProfile: "standard" as const,
       toolBudget: { ...standard.toolBudget, maxInvestigationRounds: 0 } };
     const cfg = config();
     const [result] = await runLensPackets([packet], { ...fakeTools(), readChangePromptDirectory: directory },

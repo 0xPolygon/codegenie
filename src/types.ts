@@ -543,7 +543,7 @@ export type CoverageEscalation = {
 
 export type CoverageLevel = "deep" | "normal" | "light" | "skip";
 export type PacketKind = "hunk" | "coalesced-hunks" | "file-diff" | "whole-file";
-export type ReviewProfile = "simple" | "standard" | "investigate";
+export type ReviewProfile = "standard" | "investigate";
 
 /**
  * `maxInvestigationRounds` is a soft target; the runner enforces a fixed 2x ceiling.

@@ -112,7 +112,7 @@ function releasePacket(pathname: string, language: string, lensId: string): Revi
     language,
     reviewPriority: "normal",
     coverage: "normal",
-    reviewProfile: "simple",
+    reviewProfile: "standard",
     lenses: ["core/code-review", "core/tests", lensId],
     hunks: [{
       hunkId: `${language}-hunk`,
@@ -133,7 +133,7 @@ function releasePacket(pathname: string, language: string, lensId: string): Revi
     labels: [],
     attentionNotes: [],
     relatedChangedContext: [],
-    toolBudget: { maxInvestigationRounds: 0, maxResultChars: 0 }
+    toolBudget: { maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 }
   };
 }
 
