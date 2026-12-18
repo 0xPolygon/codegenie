@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Stage 7 reviews on the default tool surface get a map of the PR's changed files, and trace callers with `find_usages` in place of `find_symbol_mentions`; `search_files` remains the text fallback. [PR #627](https://github.com/0xPolygon/codegenie/pull/627)
+
 ## 0.14.0
 
 ### Changed
