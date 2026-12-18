@@ -179,10 +179,9 @@ export async function dedupeRankAndComposeReview(
   });
   const anchorDowngradeReasons = new Map<string, string>();
   const publicationAnchorDecisions = new Map<string, PublicationAnchorDecision>();
-  const confidenceSelections = new Map<string, ConfidenceSelection & { representativeConfidence: Confidence }>();
   const finalFindings: FinalFinding[] = pretrim.suppressed.map((finding) => {
     const requestedPublication = "suppressed" as const;
-    const final = toFinalFinding(finding, fingerprintFinding(finding, packetsById), templateBody(finding, [finding], link), requestedPublication, [finding], opts.diff, publicationAnchorDecisions, confidenceSelections, link, false, metrics => recordPresentation([finding.id], "fallback", metrics), pretrim.kept);
+    const final = toFinalFinding(finding, fingerprintFinding(finding, packetsById), templateBody(finding, [finding], link), requestedPublication, [finding], opts.diff, publicationAnchorDecisions, link, false, metrics => recordPresentation([finding.id], "fallback", metrics), pretrim.kept);
     recordAnchorDowngrade(final, requestedPublication, anchorDowngradeReasons);
     return final;
   });
@@ -290,7 +289,7 @@ export async function dedupeRankAndComposeReview(
     }
     const fallbackGrouping = acceptedIds.some(id => mergedFallbackCauseIds.has(id)) ? "same_cause"
       : acceptedIds.some(id => colocatedFallbackIds.has(id)) ? "colocated" : undefined;
-    const final = toFinalFinding(representative, fingerprint, body, composed.publication, mergedFindings, opts.diff, publicationAnchorDecisions, confidenceSelections, link, attributed, metrics => recordPresentation(acceptedIds, "fallback", metrics), pretrim.kept, fallbackGrouping);
+    const final = toFinalFinding(representative, fingerprint, body, composed.publication, mergedFindings, opts.diff, publicationAnchorDecisions, link, attributed, metrics => recordPresentation(acceptedIds, "fallback", metrics), pretrim.kept, fallbackGrouping);
     if (fallbackGrouping) final.severity = strongest(mergedFindings).severity;
     recordAnchorDowngrade(final, composed.publication, anchorDowngradeReasons);
     finalFindings.push(final);
@@ -311,7 +310,7 @@ export async function dedupeRankAndComposeReview(
     const groupIds = group.map((finding) => finding.id);
     const fingerprint = fingerprintFinding(rep, packetsById);
     const requestedPublication = rep.anchor ? "inline" : "summary-only";
-    const final = toFinalFinding(rep, fingerprint, templateBody(rep, group, link), requestedPublication, group, opts.diff, publicationAnchorDecisions, confidenceSelections, link, false, metrics => recordPresentation(groupIds, "fallback", metrics), pretrim.kept);
+    const final = toFinalFinding(rep, fingerprint, templateBody(rep, group, link), requestedPublication, group, opts.diff, publicationAnchorDecisions, link, false, metrics => recordPresentation(groupIds, "fallback", metrics), pretrim.kept);
     recordAnchorDowngrade(final, requestedPublication, anchorDowngradeReasons);
     finalFindings.push(final);
     used.add(rep.id);
@@ -328,7 +327,7 @@ export async function dedupeRankAndComposeReview(
     }
     const fingerprint = fingerprintFinding(finding, packetsById);
     const requestedPublication = finding.anchor ? "inline" : "summary-only";
-    const final = toFinalFinding(finding, fingerprint, templateBody(finding, [finding], link), requestedPublication, [finding], opts.diff, publicationAnchorDecisions, confidenceSelections, link, false, metrics => recordPresentation([finding.id], "fallback", metrics), pretrim.kept);
+    const final = toFinalFinding(finding, fingerprint, templateBody(finding, [finding], link), requestedPublication, [finding], opts.diff, publicationAnchorDecisions, link, false, metrics => recordPresentation([finding.id], "fallback", metrics), pretrim.kept);
     recordAnchorDowngrade(final, requestedPublication, anchorDowngradeReasons);
     finalFindings.push(final);
     baseSelection.set(finding.id, { findingId: finding.id, decision: "published", reason: "composer_omitted_finding" });
@@ -526,9 +525,6 @@ export async function dedupeRankAndComposeReview(
       },
       records: selection,
       publicationAnchors: publicationAnchorSelectionRecords(capped.findings, publicationAnchorDecisions),
-      confidenceSelections: [...confidenceSelections.entries()]
-        .map(([findingId, selection]) => ({ findingId, ...selection }))
-        .sort((left, right) => left.findingId.localeCompare(right.findingId)),
       groups: groups.map((group) => ({
         fingerprint: group.fingerprint,
         findingIds: group.findings.map((finding) => finding.id)
@@ -1242,66 +1238,6 @@ function colocateFallbackGroups(groups: FindingGroup[], diff: UnifiedDiff | unde
   return result;
 }
 
-type ConfidenceSelection = {
-  confidence: Confidence;
-  sourceFindingId?: string;
-  reason: "representative" | "same_severity" | "compatible_lower_severity";
-};
-
-// Plan 74: the canonical representative supplies the final metadata, but a
-// stronger-confidence verified candidate in the SAME merge group may supply
-// the final confidence — bounded so adjacency never inflates certainty:
-// same-severity candidates may lend their confidence outright; a one-step
-// lower-severity candidate lifts confidence by at most one step and never
-// above medium; larger severity gaps, category mismatches, and
-// behaviorChange disagreements lend nothing. Never lowers confidence.
-function selectMergedConfidence(
-  representative: CandidateFinding,
-  mergedFindings: CandidateFinding[]
-): ConfidenceSelection {
-  let selected: ConfidenceSelection = { confidence: representative.confidence, reason: "representative" };
-  const candidates = [...mergedFindings].sort((a, b) => a.id.localeCompare(b.id));
-  for (const candidate of candidates) {
-    if (candidate.id === representative.id || candidate.category !== representative.category) {
-      continue;
-    }
-    if (candidate.behaviorChange !== undefined && representative.behaviorChange !== undefined &&
-        candidate.behaviorChange !== representative.behaviorChange) {
-      continue;
-    }
-    if (confidenceRank(candidate.confidence) >= confidenceRank(representative.confidence)) {
-      continue;
-    }
-    const severityGap = severityRank(candidate.severity) - severityRank(representative.severity);
-    let lifted: Confidence | undefined;
-    let reason: ConfidenceSelection["reason"] | undefined;
-    if (severityGap === 0) {
-      lifted = candidate.confidence;
-      reason = "same_severity";
-    } else if (severityGap === 1) {
-      const oneStepUp = liftConfidenceOneStep(representative.confidence);
-      lifted = confidenceRank(candidate.confidence) > confidenceRank(oneStepUp) ? candidate.confidence : oneStepUp;
-      if (confidenceRank(lifted) < confidenceRank("medium")) {
-        lifted = "medium";
-      }
-      reason = "compatible_lower_severity";
-    } else {
-      continue;
-    }
-    if (confidenceRank(lifted) < confidenceRank(selected.confidence)) {
-      selected = { confidence: lifted, sourceFindingId: candidate.id, reason: reason };
-    }
-  }
-  return selected;
-}
-
-function liftConfidenceOneStep(confidence: Confidence): Confidence {
-  if (confidence === "low") {
-    return "medium";
-  }
-  return "high";
-}
-
 function publishSupportedSuggestions(finding: FinalFinding, candidates: CandidateFinding[], publishedSourceRefs?: string[]): void {
   const memberIds = new Set([finding.id, ...(finding.mergedCandidateIds ?? [])]);
   const sources = compositionSources(candidates.filter(candidate => memberIds.has(candidate.id)), candidates);
@@ -1325,7 +1261,6 @@ function toFinalFinding(
   mergedFindings: CandidateFinding[],
   diff: UnifiedDiff | undefined,
   publicationAnchorDecisions?: Map<string, PublicationAnchorDecision>,
-  confidenceSelections?: Map<string, ConfidenceSelection & { representativeConfidence: Confidence }>,
   link?: EvidenceLinker,
   attributed = false,
   onFallbackMetrics?: (metrics: CompositionMetrics) => void,
@@ -1352,13 +1287,8 @@ function toFinalFinding(
     : publicationAnchor.sourceFindingId === finding.id
       ? finding.anchorSource
       : mergedFindings.find((item) => item.id === publicationAnchor.sourceFindingId)?.anchorSource;
-  const mergedConfidence = selectMergedConfidence(finding, mergedFindings);
-  if (mergedConfidence.confidence !== finding.confidence) {
-    confidenceSelections?.set(finding.id, { ...mergedConfidence, representativeConfidence: finding.confidence });
-  }
   const final: FinalFinding = {
     ...findingWithoutAnchor,
-    confidence: mergedConfidence.confidence,
     title: normalizedTitle,
     ...(publicationAnchor.anchor !== undefined ? { anchor: publicationAnchor.anchor } : {}),
     ...(publishedAnchorSource !== undefined ? { anchorSource: publishedAnchorSource } : {}),
@@ -1999,8 +1929,6 @@ type ApplyCapsOptions = {
   telemetry: TelemetryRecorder;
 };
 
-type LowConfidenceBehaviorDeltaOutcome = "publish" | "publish_summary_only" | "suppress";
-
 function applyCaps(
   findings: FinalFinding[],
   config: CodegenieConfig,
@@ -2015,10 +1943,10 @@ function applyCaps(
       suppressedReasons.set(finding.id, "severity-threshold");
       return { ...finding, publication: "suppressed" as const };
     }
-    const exception = belowConfidence(finding.confidence, config.review.minConfidence)
-      ? lowConfidenceBehaviorDeltaOutcome(finding, opts.lowConfidencePublishableIds)
-      : undefined;
-    if (exception === "suppress") {
+    const belowMinimumConfidence = belowConfidence(finding.confidence, config.review.minConfidence);
+    const preservesVerifiedDelta = belowMinimumConfidence &&
+      canPublishLowConfidenceBehaviorDelta(finding, opts.lowConfidencePublishableIds);
+    if (belowMinimumConfidence && !preservesVerifiedDelta) {
       if (opts.lowConfidencePublishableIds.has(finding.id) && finding.publication !== "suppressed") {
         p2SummaryIds.add(finding.id);
         return { ...finding, publication: "summary-only" as const };
@@ -2027,14 +1955,11 @@ function applyCaps(
       return { ...finding, publication: "suppressed" as const };
     }
     let publication = finding.publication;
-    if (exception === "publish_summary_only") {
-      publication = "summary-only";
-      downgradeReasons.set(finding.id, "low-confidence-anchorless");
-    } else if (publication === "inline" && belowConfidence(finding.confidence, config.review.minInlineConfidence)) {
+    if (publication === "inline" && belowConfidence(finding.confidence, config.review.minInlineConfidence)) {
       publication = "summary-only";
       downgradeReasons.set(finding.id, "min-inline-confidence");
     }
-    if (exception !== undefined) {
+    if (preservesVerifiedDelta) {
       opts.telemetry.event({
         stage: 10,
         level: "info",
@@ -2046,7 +1971,7 @@ function applyCaps(
           category: finding.category,
           confidence: finding.confidence,
           severity: finding.severity,
-          anchorless: exception === "publish_summary_only",
+          anchorless: finding.anchor === undefined,
           publication
         }
       });
@@ -2109,38 +2034,19 @@ function lowConfidencePublishableCandidateIds(verdicts: VerificationVerdict[]): 
     .map((verdict) => verdict.candidateId));
 }
 
-function lowConfidenceBehaviorDeltaOutcome(
+function canPublishLowConfidenceBehaviorDelta(
   finding: FinalFinding,
   verifiedPublishableIds: Set<string>
-): LowConfidenceBehaviorDeltaOutcome {
-  if (finding.confidence !== "low") {
-    return "suppress";
-  }
-  if (!verifiedPublishableIds.has(finding.id)) {
-    return "suppress";
-  }
-  if (finding.publication === "suppressed") {
-    return "suppress";
-  }
-  if (!isBehaviorDeltaCategory(finding.category)) {
-    return "suppress";
-  }
-  if (!hasConcreteText(finding.evidence.changedCode, 12) || (finding.evidence.relatedCode ?? []).length === 0) {
-    return "suppress";
-  }
-  if (!hasConcreteText(finding.failureMode, 36) || !hasConcreteText(finding.whyThisMatters, 24)) {
-    return "suppress";
-  }
-  if (!hasConfirmationPath(finding)) {
-    return "suppress";
-  }
-  if (finding.anchor !== undefined && finding.changedLine === true) {
-    return "publish";
-  }
-  if (finding.anchor === undefined && finding.changedLine === false) {
-    return "publish_summary_only";
-  }
-  return "suppress";
+): boolean {
+  return finding.confidence === "low" &&
+    finding.publication !== "suppressed" &&
+    verifiedPublishableIds.has(finding.id) &&
+    isBehaviorDeltaCategory(finding.category) &&
+    hasConcreteText(finding.evidence.changedCode, 12) &&
+    (finding.evidence.relatedCode ?? []).length > 0 &&
+    hasConcreteText(finding.failureMode, 36) &&
+    hasConcreteText(finding.whyThisMatters, 24) &&
+    hasConfirmationPath(finding);
 }
 
 function isBehaviorDeltaCategory(category: CandidateFinding["category"]): boolean {
