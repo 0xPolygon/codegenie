@@ -1,6 +1,8 @@
 # Plan 148 · Shorter, consistent review instructions (#617 and #616)
 
-Joint recommendation from `architect` and `architect-2` against `a79a2939b9a6eba7ac7d1204562bc393a3b760b8`. No model calls. Keep the shipped diff hunk checklist. Use the same short headings, concrete checks and separate submission instructions in the other three prompts.
+Joint recommendation from `architect` and `architect-2` against `a79a2939b9a6eba7ac7d1204562bc393a3b760b8`. The original audit used no model calls. Keep the shipped diff hunk checklist. Use the same short headings, concrete checks and separate submission instructions in the other three prompts.
+
+**Decision.** Step 1 was dropped. Keep p10.27. The [amendment for steps 2–4](#amendment-gates-for-steps-24) supersedes the original replay and stop rules where they differ. The offline checks still apply.
 
 ## Shipping order
 
@@ -278,15 +280,69 @@ Use OpenRouter DeepSeek V4.1 Flash 1214 high and direct Anthropic Opus 5.5 mediu
 
 These estimates sum historical `model-calls.jsonl` costs by stage and include continuations and repairs. DeepSeek uses metered USD and Opus uses list-price equivalents. Recount the affected subset from rendered differences before dispatch. The labels screen targets losses and cannot estimate overall precision on unselected Opus reviews. A changed hunk mechanism or unresolved routing risk pauses shipping for adjudication before any wider replay. Each step needs approval. Include in-flight reservations and unknown holds in its cap. Stop on a transport reset, route mismatch or insufficient headroom. No borrowing between steps.
 
-Before spending, reconstruct from pinned refs and verify the original request hashes and delivered evidence. Sink-redacted traces alone cannot establish identity. Log unbound inputs as gaps and hold the affected comparison. Custody mixes both sides under opaque IDs. `architect` and `pm` independently grade changed outputs and their counterparts, lock, then reconcile under the signed same-claim rules and public oracles. Include disappeared claims, newly exposed claims and clean controls. For planning, judge lost obligations against the original issue anchors and compare routing mechanically. Apply the stops below to every step.
+Before spending, reconstruct from pinned refs and verify the original request hashes and delivered evidence. Sink-redacted traces alone cannot establish identity. Log unbound inputs as gaps and hold the affected comparison. Custody mixes both sides under opaque IDs. `architect` and `pm` independently grade changed outputs and their counterparts, lock, then reconcile under the signed same-claim rules and public oracles. Include disappeared claims, newly exposed claims and clean controls. For planning, judge lost obligations against the original issue anchors and compare routing mechanically. Apply the amended gates below to steps 2–4.
 
 ## Acceptance for each change
 
 Pin the prior accepted head and one changed stage. Record old and new template IDs, applicable suffixes and touched snapshots. Check changed model-facing prose in both surface renders, examples, absence of gated sections when inapplicable and byte identity of other inputs. Verify submit schema keys, enums, tools and caller paths, including the no-tools branch. Exercise malformed and recovered submissions, full vs patch repairs, optional evidence, and exact changed span boundaries. Keep schema versions unless a contract actually changes.
 
-After separate approval, replay identical stored inputs on each side with identical model, route, effort, budgets and cache policy. Use the same exposure controls as the source runs. Compare paired results and blind-grade changed substantive outputs. Include failures and partial runs. Compare repair and fallback counts and inspect every new instance. No new thresholds. Compare findings by identity and mechanism, not prose. Stop on a confirmed lost supported issue, new unsupported claim, forced unsupported advice, missing caveat, source or question, broken repair, or changed routing or delivery attributable to a rename. Inspect unexpected changes before proceeding. Never treat an incomplete replay as a pass. No paid replay in this audit.
+After separate approval, replay identical stored inputs on each side with identical model, route, effort, budgets and cache policy. Use the same exposure controls as the source runs. Compare paired results and blind-grade changed substantive outputs. Include failures and partial runs. Compare repair and fallback counts and inspect every new instance. No new thresholds. Compare findings by identity and mechanism, not prose. The original step 1 rule was to stop on a confirmed lost supported issue, new unsupported claim, forced unsupported advice, missing caveat, source or question, broken repair, or changed routing or delivery attributable to a rename. Inspect unexpected changes before proceeding. Never treat an incomplete replay as a pass. The design audit excluded paid replays.
 
 - Composition fixtures (tests/composition-contract.test.ts and tests/composition-repair.test.ts) include foreign clusters, bridges, overlap, fallback and duplicates. Compare every finding ID, visible caveat, supported recommendation, resolution, retained source and publication.
 - Verification fixtures (tests/prompt-conditional-omissions.test.ts, tests/field-repair.test.ts and tests/pipeline-phase5.test.ts) include promoted ordinary-looking questions, mixed signals, specific test gaps vs broad absence, unknown callers, removed guards, high risk, missing proof and independently assessed remedies. Compare decisions, proof status, placement, confidence, severity, advice and publication. Trace any drift to the final report.
 - Planning uses frozen dossiers including chunks and invalid responses (tests/planner-replay.test.ts). Compare coverage, depth, IDs, defaults, check selection, context targets, downstream delivered hunks and route degradation.
 - Context uses frozen hunk inputs, short and clipped spans, marker boundaries, both selectors and both surfaces. Equal-width labels preserve character fit only. Compare actual source ranges, rows, sizes, token counts and cursor behavior. Preserve ranked promotions, evidence selection and IDs. Run pnpm check, pnpm test, pnpm build and git diff --check for each product change.
+
+## Amendment: gates for steps 2–4
+
+### Step 1 readouts
+
+**Drop the composer rewrite.** Both attempts introduced five distinct defects under the original zero-new-error rule. The retry exhausted the one allowed revision. Keep the original decision even though the retry reduced total flags. Apply the new gates prospectively only.
+
+Both attempts used p10.27 as control, one draw and the same 22 bound inventories out of 26. Four inputs could not be bound after redaction. Four partial source runs remained in scope. The first blind review graded 19 pairs and the retry graded 21. The signed totals below cover different graded subsets, so compare each treatment with its own control.
+
+| Treatment | Signed sheet prefix | DeepSeek flags, control → treatment | Opus flags, control → treatment | Supported issues lost | Attention repairs, control → treatment | Replay USD |
+|---|---|---:|---:|---:|---:|---:|
+| p10.28 (`7025768`) | `8e235949e7c9` | 15 → 17 | 0 → 0 | 0 | 0 → 3 | 1.71 |
+| p10.29 (`617b8fc`) | `35d19228d064` | 24 → 15 | 1 → 0 | 0 | 0 → 0 | 1.68 |
+
+The first attempt added unsupported behavior and coverage claims and closed open questions without proof. The retry removed those five errors at their original locations but introduced new unsupported details and lost a material test caveat. Eight retry flags repeated control errors. Both attempts preserved all published candidate IDs. Signed flags include repeated errors and can cover several claims, so their totals differ from the count of distinct new defects.
+
+### Frozen decision rule
+
+Step 1 stays dropped. Freeze this screen, cases, parent, treatment and grading key before dispatch. Use one fresh paired draw per input, alternating order within model. A K=1 screen can reject regressions but cannot establish equivalence or tell which individual differences are noise. Two draws would double the replay cost and still give sparse counts. No retries to select a passing draw.
+
+### Pair and grade
+
+Use Plan 148’s draw-1 C inputs for verification and hunk labels, and their live A planning dossiers. Keep the same effective model policy, tool surface, budgets, route, effort and cache settings on each side. Rebind both to the accepted parent and allow only the registered step delta. Use OpenRouter DeepSeek Flash 1214 high and direct Opus 5.5 medium with recorded stage overrides, including low for composition. Preserve historical partials. Log exclusions and affected targets before spend. A missing required pair, broken binding, inconclusive grade that could flip the result, cap stop or incomplete replay cannot pass.
+
+Custody shuffles opaque pairs. Architect and pm independently lock before reconciliation. Use signed same-claim precedents, pinned source and public oracles. Grade both sides of substantive changes, including disappeared and newly exposed claims. Carry identical outputs once to both totals. Inspect and attribute every new repair and fallback. A successful repair alone is not a failure. Include failed attempts. Count differences in prose, ordering, repair frequency or confidence only if they change evidence, meaning, delivery or eligibility.
+
+### Decide each step separately
+
+1. **Hard stops.** Stop for any structural loss of IDs, sources or required decisions, broken repair, unexpected offline input change, or routing or delivery drift caused by a rename on identical inputs. Gains cannot offset these. A valid duplicate merge preserves its IDs and mechanism.
+2. **Count supported outcomes separately from errors.** The remaining steps resample decisions. At each boundary below, lock supported outcomes on both arms by case, trigger, mechanism and wrong outcome. Count once per distinct issue in a case. List every lost and gained outcome against its source ID. Control-only support is a treatment loss. Treatment-only support is a control loss. Require zero net loss per model at each boundary, with the recurrence test below also applied to losses at that boundary. Never offset one boundary or model with another. Correctly dropping an unsupported claim is no loss. Do not count losses again as assertion flags.
+3. **Compare errors symmetrically.** Freeze one primary class per distinct erroneous assertion or omission at its first failing obligation. Graders lock the classes blind. Use unsupported claim or mechanism, scope overclaim, false closure, missing caveat/source/question, forced unsupported advice, broken repair, or planning/delivery error. Count once per model × case × mechanism or distinct question × class per arm. Collapse paraphrases, duplicate IDs and downstream echoes. A distinct new claim in a shared finding counts. Report shared, control-only and treatment-only flags. Keep separate precedent FPs outside flag counts but in publication precision. Require treatment totals ≤ control overall and separately on each model. For each class, let T and C be the sets of cases with treatment-only and control-only errors respectively after matching within model and case. Stop if |T| ≥ 2 and |T| > |C|. Shared errors contribute to both totals and neither set. Count a PR once per set even across models. Freeze classes before reveal and never regroup by suspected cause.
+4. **Step 2.** Compare effective verdicts, proof, retained IDs, advice, confidence, placement and final publication. Freeze the accepted p10.27 composer. Share the exact result for byte-identical composition inputs, otherwise compose both live. Apply the support test independently to verified candidates after normalization and to final publications. At publication also require no decline per model in each applicable subtotal of registered private originals, private important issues and public expected issues. Never trade those for NEW credits. Grade publication precision per model and pooled as valid / (valid + FP), one judgment per publication including summary-only. Count unclear separately. Include unchanged publications in both denominators. Reuse Plan 147’s relative precision bound, treatment ≥ control minus 5 percentage points without rounding. No new clean-control FP. If either denominator is empty, hold for review unless both sides have identical empty publication sets.
+5. **Step 3.** Compare validated coverage, enabled checks, depth, context and delivered hunk/source ranges offline. Use the support test on prelisted issue anchors with their required evidence actually delivered after rebuilding the plans. A missing mandatory hunk is structural. A changed discretionary route alone is not a flag. **Step 4.** Verify all offline labels and replay the registered affected subset. Apply the support test to submitted candidate mechanisms and separately to those linked to the frozen publication list. Treat missing historical targets on both arms as coverage gaps. Neither stage-only screen estimates publication precision. Do not infer it from candidates.
+6. **Accept** only after all applicable checks pass and the targeted prompt is shorter or the label cleanup is complete. A tie on every quality check can ship the simplification. No positive recall target.
+
+### Step 2 guard text
+
+Keep the existing complete-helper, scoped test-gap, independent advice and promoted-question checks. Under Check the evidence, include on every path the following guidance.
+
+> Separate observed behavior from proposed fixes and tests. A proposal, label or rejection verdict alone proves nothing. Use inspected observations. Limit claims to the inspected revision, configuration and callers. Absent tests in the diff alone do not establish missing coverage. On rejection, cite what you observed and leave unproved conditions open.
+
+Preserve these distinct checks through slimming. Coordinates establish placement only. Search hits alone cannot establish a function body or missing checks. Intent is context. Inspect decisive evidence even when stopping early. Keep or revise only with established proof. Reject insufficient proof as unresolved. Preserve disagreements and limit downstream effects to demonstrated behavior. After narrowing, update all dependent fields. Name the regression that passes an inspected test. Require adequate scoped searches for broader absence claims. Reading source does not mean running tests.
+
+Offline fixtures must cover a proposal versus current call order, bounded test searches, configuration provenance, missing proof versus refutation, and conflicting intent. Preserve valid local test-gap findings.
+
+### Estimates and hard caps in USD
+
+| Step | Frozen inputs per side | K=1 paired estimate | Cap |
+|---|---|---:|---:|
+| 2 · Verify | 200 DeepSeek + 46 Opus initial checks, then changed inventories | 16.47 + up to 4.05 for composition | 26 |
+| 3 · Plan | 18 DeepSeek + 8 Opus, offline routing | 2.67 | 6 |
+| 4 · Labels | 206 + 157 offline, estimated live subset 159 + 21 | 13.71 | 20 |
+
+Expected total $32.85–36.90 at K=1. K=2 would cost about $65.70–73.80, including $32.94–41.04 for step 2 alone, with roughly twice the grading. Do not authorize that by default. Caps stay separate. Include continuations, repairs, in-flight exposure and unknown holds. DeepSeek uses billed dollars and Opus uses direct list equivalents. Recount the eligible label subset and price actual bindings before each approval. Stop on transport reset or route mismatch.
