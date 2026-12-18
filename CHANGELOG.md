@@ -10,6 +10,7 @@
 ### Fixed
 
 - A published finding's `suggestedFix` and `suggestedTest` now carry only the advice its composed body publishes. Advice the composer withheld no longer reappears in those fields. [#635](https://github.com/0xPolygon/codegenie/issues/635)
+- When a guarded merge falls back to a template body, each accepted member's distinct verified impact now stays in the published finding. Before this, only the representative's impact was published. [#636](https://github.com/0xPolygon/codegenie/issues/636)
 
 ## 0.14.0
 
