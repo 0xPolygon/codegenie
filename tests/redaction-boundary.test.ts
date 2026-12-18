@@ -338,6 +338,31 @@ describe("Authorization header redaction (#639)", () => {
     expect(JSON.parse(extracted)).toEqual(expectedRecords);
     expect(stripCredentialsAtSink(scrubbedPrompt)).toBe(scrubbedPrompt);
 
+    // 5-backtick fence with CRLF close (and an embedded 4-backtick snippet in the JSON body).
+    const fiveTickRecords = [
+      { body: "````\nAuthorization: Bearer secret-in-five-tick\n````", path: "docs.md", startLine: 3 },
+      { body: 'fetch(u, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" } })', path: "sdk.ts", startLine: 9 }
+    ];
+    const fiveTickExpected = [
+      { body: "````\nAuthorization: [redacted:pattern]\n````", path: "docs.md", startLine: 3 },
+      { body: 'fetch(u, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" } })', path: "sdk.ts", startLine: 9 }
+    ];
+    const crlfPrompt = [
+      "Intro prose Authorization: Bearer prose-secret",
+      "`````untrusted-data label=collected-source-evidence",
+      JSON.stringify(fiveTickRecords, null, 2),
+      "`````",
+      "End of collected-source-evidence data block."
+    ].join("\r\n");
+    const scrubbedCrlf = stripCredentialsAtSink(crlfPrompt);
+    expect(scrubbedCrlf).toContain("Intro prose Authorization: [redacted:pattern]\r\n");
+    expect(scrubbedCrlf).toContain("\r\n`````\r\nEnd of collected-source-evidence data block.");
+    const crlfStart = "`````untrusted-data label=collected-source-evidence\r\n";
+    const crlfEnd = "\r\n`````\r\nEnd of collected-source-evidence data block.";
+    const extractedCrlf = scrubbedCrlf.slice(scrubbedCrlf.indexOf(crlfStart) + crlfStart.length, scrubbedCrlf.indexOf(crlfEnd));
+    expect(JSON.parse(extractedCrlf)).toEqual(fiveTickExpected);
+    expect(stripCredentialsAtSink(scrubbedCrlf)).toBe(scrubbedCrlf);
+
     // Malformed JSON falls back to conservative plain-text masking.
     const malformed = '{"body":"Authorization: Bearer secret-123"';
     expect(stripCredentials(malformed)).not.toContain("secret-123");
