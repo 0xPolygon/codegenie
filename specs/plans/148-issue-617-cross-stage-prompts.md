@@ -1,8 +1,17 @@
 # Plan 148 · Shorter, consistent review instructions (#617 and #616)
 
-Joint recommendation from `architect` and `architect-2` against `a79a2939b9a6eba7ac7d1204562bc393a3b760b8`. The original audit used no model calls. Keep the shipped diff hunk checklist. Use the same short headings, concrete checks and separate submission instructions in the other three prompts.
+**Closed.** None of the prompt rewrites shipped. The two publication bugs found in the control were fixed separately.
 
-**Decision.** Step 1 was dropped. Keep p10.27. The [amendment for steps 2–4](#amendment-gates-for-steps-24) supersedes the original replay and stop rules where they differ. The offline checks still apply.
+## Final outcome
+
+1. **Composer — dropped after one retry.** Both attempts introduced five distinct defects under the original rule allowing no new errors. The retry reduced total flags from 25 to 15 but still failed. See the [step 1 readouts](#step-1-readouts).
+2. **Verifier — failed the hard-stop gate.** The treatment had one broken repair and the control had two structural failures. Grading stopped at that gate. [#637](https://github.com/0xPolygon/codegenie/pull/637) limited publication to the advice selected during composition. [#638](https://github.com/0xPolygon/codegenie/pull/638) preserved each accepted mechanism in merged findings rendered from templates.
+3. **Planner — failed two error gates.** Opus flags rose from 1 to 3, exceeding the control total for that model. On DeepSeek, false closures appeared in 3 cases on the treatment alone and none on the control alone, triggering the recurrence rule. Supported anchors were unchanged.
+4. **Hunk review labels — not run.** The team closed the plan without spending on a naming-only change.
+
+## Original proposal
+
+`architect` and `architect-2` audited `a79a2939b9a6eba7ac7d1204562bc393a3b760b8` without model calls. They proposed extending the shipped diff hunk checklist’s short headings, concrete checks and separate submission instructions to the other three prompts. The [amendment for steps 2–4](#amendment-gates-for-steps-24) superseded the original replay and stop rules where they differed.
 
 ## Shipping order
 
