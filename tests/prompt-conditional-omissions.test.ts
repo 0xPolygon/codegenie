@@ -26,7 +26,7 @@ const PROMOTED_COMPLETION_PARAGRAPH =
   "For a confirmed promoted investigation (provenance.source=uncertainty_promotion), explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence via findingUpdates or complete finalFinding, even when retaining a provisional value. Turn the question into a concrete issue; reason is not a patch. Existing evidence need not be repeated. Add revisedAnchor only for proven placement; summary-only is valid. Calibrate confidence from proof, not tool pressure on secondary checks. If the decisive predicate remains unconfirmed, reject with unresolved proof rather than completing a speculative finding.";
 
 const COLLECTED_EVIDENCE_INTRO =
-  "The collected-source-evidence block contains bounded, complete tool deliveries from completed review packets, with revision and tool provenance. Reuse relevant source before searching again.";
+  "Reuse relevant reads in collected-source-evidence. Check the revision and tool provenance.";
 
 const GENERAL_EVIDENCE_PARAGRAPH =
   "A complete range can omit the decisive branch. A search hit or location cannot prove a body or an absent check. Search within the relevant paths and use small read_range windows around hits. Recover missing lines instead of rereading a clipped prefix.";
@@ -318,7 +318,7 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(pTrueFalse.prompt).toContain(PROMOTED_PREDICATE_PARAGRAPH);
     expect(pTrueFalse.prompt).toContain(PROMOTED_LOSSY_TRANSFORM_PARAGRAPH);
     expect(pTrueFalse.prompt).toContain(GENERAL_EVIDENCE_PARAGRAPH);
-    expect(pTrueFalse.prompt).not.toContain("The collected-source-evidence block contains");
+    expect(pTrueFalse.prompt).not.toContain("Reuse relevant reads in collected-source-evidence.");
     expect(pTrueFalse.prompt).not.toContain("label=collected-source-evidence");
     const derivedTrueFalse = stripUntrustedBlock(
       pTrueTrue.prompt.replace(`\n\n${COLLECTED_EVIDENCE_INTRO}`, ""),
@@ -345,7 +345,7 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(pFalseFalse.prompt).not.toContain(PROMOTED_COMPLETION_PARAGRAPH);
     expect(pFalseFalse.prompt).not.toContain(PROMOTED_PREDICATE_PARAGRAPH);
     expect(pFalseFalse.prompt).not.toContain(PROMOTED_LOSSY_TRANSFORM_PARAGRAPH);
-    expect(pFalseFalse.prompt).not.toContain("The collected-source-evidence block contains");
+    expect(pFalseFalse.prompt).not.toContain("Reuse relevant reads in collected-source-evidence.");
     expect(pFalseFalse.prompt).not.toContain("label=collected-source-evidence");
     expect(pFalseFalse.prompt).toContain(GENERAL_EVIDENCE_PARAGRAPH);
     const derivedFalseFalse = stripUntrustedBlock(
@@ -506,7 +506,7 @@ describe("prompt batch 1 conditional omissions", () => {
         expect(captured!.prompt).toContain("label=collected-source-evidence");
       } else {
         expect(captured!.prompt).toContain(GENERAL_EVIDENCE_PARAGRAPH);
-        expect(captured!.prompt).not.toContain("The collected-source-evidence block contains");
+        expect(captured!.prompt).not.toContain("Reuse relevant reads in collected-source-evidence.");
         expect(captured!.prompt).not.toContain("label=collected-source-evidence");
       }
 

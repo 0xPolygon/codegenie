@@ -357,7 +357,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
         "Check that diff-hunks covers the proposed location before relying on it. The original review in origin-context may concern another file. Check the trigger, the failing path and its impact. A valid anchor proves placement only. Keep confirmed issues summary-only without proven inline coordinates. Do not infer downstream failure without observed caller or precondition evidence.",
         "Separate observed behavior from proposed fixes and tests. A proposal, label or rejection verdict alone proves nothing. Use inspected observations. Limit claims to the inspected revision, configuration and callers. Absent tests in the diff alone do not establish missing coverage. On rejection, cite what you observed and leave unproved conditions open.",
         ...(hasCollectedSourceEvidence ? [
-          "The collected-source-evidence block contains bounded, complete tool deliveries from completed review packets, with revision and tool provenance. Reuse relevant source before searching again."
+          "Reuse relevant reads in collected-source-evidence. Check the revision and tool provenance."
         ] : []),
         "A complete range can omit the decisive branch. A search hit or location cannot prove a body or an absent check. Search within the relevant paths and use small read_range windows around hits. Recover missing lines instead of rereading a clipped prefix.",
         "Read and cite the entire decisive helper branch in reason or verification. Trace replacement guards before claiming lost protection.",
