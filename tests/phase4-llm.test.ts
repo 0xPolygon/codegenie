@@ -6806,6 +6806,58 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     ]);
   });
 
+  it.each([
+    { currentFirst: true, contextMode: undefined },
+    { currentFirst: false, contextMode: undefined },
+    { currentFirst: true, contextMode: "symbols" },
+    { currentFirst: false, contextMode: "symbols" }
+  ] as const)("isolates current Stage 7 search cache with current-first=$currentFirst and mode=$contextMode", async ({ currentFirst, contextMode }) => {
+    const fixture = await textRepository({ "src/calls.ts": "export function outer() {\n  function inner() {\n    lookupTarget();\n  }\n}\n" });
+    try {
+      const current = { stage: 7, toolSurface: "current" } as const;
+      const verifier = { stage: 9, toolSurface: "current" } as const;
+      const six = { stage: 7, toolSurface: "six" } as const;
+      const order = currentFirst ? [current, verifier, six, current] : [verifier, six, current, current];
+      const args = { query: "lookupTarget", ...(contextMode === undefined ? {} : { contextMode }) };
+      const adapter = scriptedAdapter(order.flatMap(({ stage }, index) => [
+        assistant([{ type: "toolCall", id: `search-${index}`, name: "search_files", arguments: args }]),
+        assistant([stage === 7 ? validSubmitReviewCall(`submit-${index}`) : validSubmitVerdictCall(`submit-${index}`)])
+      ]));
+      const telemetry = fakeTelemetry();
+      const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+        toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+      const toolBudget = { maxInvestigationRounds: 2, maxResultChars: 4_000 };
+      for (const [index, surface] of order.entries()) {
+        const tool = buildRepositoryToolDefinitions(fixture.tools, surface).find(definition => definition.name === "search_files")!;
+        if (surface.stage === 7) {
+          await runner.runStructured({ ...submitReviewRequest(`search-cache-${index}`), tools: [tool], toolBudget });
+        } else {
+          await runner.runStructured({ stage: 9, prompt: "Verify", templateVersion: "test", schema: SubmitVerificationVerdictSchema,
+            tools: [tool], toolBudget, timeoutMs: 1_000 });
+        }
+        const messages = JSON.parse(adapter.contexts[2 * index + 1]!);
+        const output = messages.find((message: { role: string }) => message.role === "toolResult").content[0].text;
+        if (surface === current) expect(output).toContain("Enclosing inner, lines 2-4");
+        else if (contextMode === "symbols") expect(output).toContain("Enclosing outer, lines 1-5");
+        else expect(output).not.toContain("Enclosing ");
+        expect(telemetry.toolCalls[index]?.args.contextMode).toBe(surface === current ? "symbols" : contextMode);
+      }
+      expect(telemetry.toolCalls.map(({ cacheStatus }) => cacheStatus)).toEqual(
+        currentFirst ? ["write", "write", "hit", "hit"] : ["write", "hit", "write", "hit"]);
+    } finally { fixture.dispose(); }
+  });
+
+  it("passes the effective context to the unpaged current Stage 7 search fallback", async () => {
+    const searchFiles = vi.fn(fakeRepositoryTools().searchFiles);
+    const tools = { ...fakeRepositoryTools(), searchFiles };
+    const search = buildRepositoryToolDefinitions(tools, { stage: 7 }).find(tool => tool.name === "search_files")!;
+    const signal = new AbortController().signal;
+    await search.execute({ query: "demo" }, signal);
+    await search.execute({ query: "demo", contextMode: "none" }, signal);
+    expect(searchFiles.mock.calls).toEqual([["demo", { contextMode: "symbols" }], ["demo", { contextMode: "none" }]]);
+  });
+
   it("keeps whole records through the runner and repacks cached results for a smaller budget", async () => {
     const telemetry = fakeTelemetry();
     const records = [

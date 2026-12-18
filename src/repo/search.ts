@@ -1,9 +1,10 @@
-import type { SearchDelivery, SearchOptions, SearchPage, SearchPageOptions, SearchResult, SourceSelector, SymbolMentionOptions, ToolBackend, ToolPrecision, ToolResultMeta } from "../types.js";
+import type { ParsedFile, SymbolRef, SearchDelivery, SearchOptions, SearchPage, SearchPageOptions, SearchResult, SourceSelector, SymbolMentionOptions, ToolBackend, ToolPrecision, ToolResultMeta } from "../types.js";
 import { invalidEreMessage, type GrepPosition } from "../git/git-client.js";
 import { CodegenieError } from "../util/errors.js";
 import { containGlob, containPath } from "./path-guard.js";
 import type { SourceResolver } from "./source-resolver.js";
-import type { LanguageAdapterRegistry } from "./language-adapter.js";
+import { treeFromParsed, type LanguageAdapterRegistry } from "./language-adapter.js";
+import { enclosingDeclaration } from "./usage-syntax.js";
 import { decodeToolCursor, encodeToolCursor, toolCursorBinding } from "./tool-cursor.js";
 
 export type SearchEngine = "git-grep";
@@ -92,6 +93,9 @@ const HARD_MAX_RESULTS = 200;
 export const MAX_QUERY_CHARS = 500;
 const MAX_MATCH_TEXT_CHARS = 500;
 const MAX_TOTAL_RESULT_CHARS = 16_000;
+const INNER_SEARCH_LANGUAGES = new Set(["typescript", "tsx", "javascript"]);
+const CALLABLE_DECLARATIONS = new Set(["function_declaration", "function_expression", "method_definition",
+  "arrow_function", "generator_function", "generator_function_declaration"]);
 
 export class SearchService {
   constructor(
@@ -134,7 +138,7 @@ export class SearchService {
       ...(raw.firstOmitted ? { nextRead: raw.firstOmitted } : {})
     };
     if (!hits.length && skipped) throw new SearchBudgetError("No matching line fits the search output allowance.", delivery);
-    await this.enrich(hits, source, contextMode);
+    await this.enrich(hits, source, contextMode, options.innermostSymbol);
     const fileLengths = new Map<string, number>();
     for (const path of groupByPath(hits).keys()) {
       const file = await this.resolver.readFile(path, source);
@@ -290,11 +294,11 @@ export class SearchService {
     }));
   }
 
-  private async enrich(results: SearchResult[], source: SourceSelector, mode: SearchOptions["contextMode"]): Promise<void> {
+  private async enrich(results: SearchResult[], source: SourceSelector, mode: SearchOptions["contextMode"], innermostSymbol?: true): Promise<void> {
     if (mode === "lines") {
       await this.enrichLines(results, source);
     } else if (mode === "symbols") {
-      await this.enrichSymbols(results, source);
+      await this.enrichSymbols(results, source, innermostSymbol);
     }
   }
 
@@ -314,7 +318,8 @@ export class SearchService {
     }
   }
 
-  private async enrichSymbols(results: SearchResult[], source: SourceSelector): Promise<void> {
+  private async enrichSymbols(results: SearchResult[], source: SourceSelector, innermostSymbol?: true): Promise<void> {
+    const linesByPath = new Map<string, string[]>();
     for (const match of results.slice(0, 25)) {
       const content = await this.resolver.readFile(match.path, source);
       if (!content) {
@@ -328,7 +333,10 @@ export class SearchService {
         source,
         contentSha: content.contentSha
       });
-      const symbol = adapter.getEnclosingSymbol(parsed, match.line);
+      const outer = adapter.getEnclosingSymbol(parsed, match.line);
+      const inner = innermostSymbol && !parsed.hasErrors && INNER_SEARCH_LANGUAGES.has(parsed.language)
+        ? innerSearchSymbol(parsed, match, outer, linesByPath) : undefined;
+      const symbol = inner ?? outer;
       if (symbol) {
         const { name, kind, path, lineRange } = symbol;
         match.enclosingSymbol = { name, kind, path, lineRange };
@@ -377,6 +385,33 @@ export class SearchService {
     }
     return node.text === symbolName && /identifier|property_identifier/u.test(node.type ?? "");
   }
+}
+
+function innerSearchSymbol(
+  file: ParsedFile, match: SearchResult, outer: SymbolRef | undefined, linesByPath: Map<string, string[]>
+): SymbolRef | undefined {
+  const root = treeFromParsed(file)?.rootNode;
+  if (!root || match.column === undefined || !Number.isSafeInteger(match.column) || match.column < 1) return undefined;
+  let lines = linesByPath.get(file.path);
+  if (!lines) {
+    lines = file.content.split("\n");
+    linesByPath.set(file.path, lines);
+  }
+  const row = match.line - 1;
+  const line = lines[row];
+  if (line === undefined) return undefined;
+  // Git columns count UTF-8 bytes. Tree-sitter's WASM bindings use UTF-16 code units.
+  const bytes = Buffer.from(line);
+  const offset = match.column - 1;
+  if (offset >= bytes.length || (bytes[offset]! & 0xc0) === 0x80) return undefined;
+  const node = root.descendantForPosition({ row, column: bytes.subarray(0, offset).toString().length });
+  if (!node) return undefined;
+  const enclosing = enclosingDeclaration(node, root, CALLABLE_DECLARATIONS);
+  const [start, end] = enclosing.lineRange;
+  if (enclosing.kind === "module" || start > match.line || end < match.line) return undefined;
+  if (outer && (start < outer.lineRange[0] || end > outer.lineRange[1]
+    || (start === outer.lineRange[0] && end === outer.lineRange[1]))) return undefined;
+  return { name: enclosing.name ?? "<anonymous>", kind: "function", path: match.path, lineRange: enclosing.lineRange };
 }
 
 function validateQuery(query: string): void {

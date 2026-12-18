@@ -144,9 +144,9 @@ function sameCallable(target: Node | null, occurrence: Node): boolean {
   return sameNode(current, occurrence);
 }
 
-function enclosingDeclaration(node: Node, root: Node): UsageOccurrence["enclosing"] {
+export function enclosingDeclaration(node: Node, root: Node, declarations: ReadonlySet<string> = DECLARATIONS): UsageOccurrence["enclosing"] {
   for (let p = node.parent; p; p = p.parent) {
-    if (!DECLARATIONS.has(p.type)) continue;
+    if (!declarations.has(p.type)) continue;
     const display = declarationName(p);
     const memberName = ["arrow_function", "function_expression"].includes(p.type)
       && ["public_field_definition", "field_definition"].includes(p.parent?.type ?? "")
@@ -155,7 +155,7 @@ function enclosingDeclaration(node: Node, root: Node): UsageOccurrence["enclosin
       lineRange: [p.startPosition.row + 1, p.endPosition.row + 1], startColumn: p.startPosition.column + 1, endColumnExclusive: p.endPosition.column + 1, kind: "declaration" };
     let nearestNamed: { name: string; lineRange: [number, number] } | undefined;
     for (let outer = p.parent; outer; outer = outer.parent) {
-      if (!DECLARATIONS.has(outer.type)) continue;
+      if (!declarations.has(outer.type)) continue;
       const name = declarationName(outer);
       if (name) { nearestNamed = { name, lineRange: [outer.startPosition.row + 1, outer.endPosition.row + 1] }; break; }
     }
