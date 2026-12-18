@@ -2184,7 +2184,7 @@ describe("GitHub Action and workflow contracts", () => {
     expect(checkoutIndex).toBeGreaterThanOrEqual(0);
     expect(steps[checkoutIndex]?.with?.ref).toContain("github.event.pull_request.head.sha");
     expect(steps[checkoutIndex]?.with?.ref).not.toContain("base.sha");
-    expect(steps[nodeIndex]?.with?.["node-version"]).toBe("26");
+    expect(steps[nodeIndex]?.with?.["node-version"]).toBe("26.15.1");
     expect(steps[pnpmIndex]?.with?.version).toBe("11.15.1");
     expect(steps[foundryIndex]?.with).toMatchObject({ version: "v1.7.1", cache: false });
     expect(steps[installIndex]?.run?.trim()).toBe(

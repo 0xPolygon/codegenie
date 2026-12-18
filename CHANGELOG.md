@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The Action and the repository workflows pin Node.js to 26.15.1, which fixes CVE-2026-143945. Before this change, `node-version: "26"` could select v26.15.0 from the runner tool cache. [Node.js advisory](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) · [PR #646](https://github.com/0xPolygon/codegenie/pull/646)
+
 ## 0.15.1
 
 ### Fixed
