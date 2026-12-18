@@ -263,6 +263,23 @@ Paths in the tables are under src. The full repairs are pipeline/planner.ts 691,
 
 Only the shared marker's display word changes in CONTEXT_CUT_MARKER. Keep its newline and width. For the final step reserve unused normal and shortened versions at merge, including six and dependent suffixes. Preserve historical explicit bindings and exact per-slot validation in evals/runner/packet-templates.mjs. Do not renumber a concurrent trial.
 
+## Measurement before shipping
+
+Use draw 1 only. Freeze the paired checklist trial manifests from DeepSeek Phase 1 (18 cases including the ten public cases) and direct Opus (eight private cases). The SHA-256 prefixes for `arm-c-manifest.json` are `bde470b7f17f1670` and `31b0dfe4651f19f6`, respectively. For planning use their matching live A slots, `a7f7bf4991437a08` and `eda3102eee7cec4f`. C replayed those plans. Keep partial runs and clean controls. Never substitute a better draw.
+
+Use OpenRouter DeepSeek V4.1 Flash 1214 high and direct Anthropic Opus 5.5 medium on their own inputs. Match the original stage policy, including **low** for composition on both models and recorded repair step-downs. Check actual route, effort, cache policy and budgets on receipts. K=1 means one complete attempt per input per side, including tool turns and repairs. Reuse a stored control only after matching the accepted parent's request, effective settings and downstream behavior. Otherwise pair fresh parent and treatment. The trial predates #609, so p5.9 and p9.32 outputs cannot stand in for the current planner and verifier by default.
+
+| Change | Frozen replay and comparison | Estimated USD | Hard cap |
+|---|---|---:|---:|
+| 1. Compose | C's 26 verified inventories, including intent, groups, source IDs, coverage, follow-ups and concerns. Reuse matching p10.27 controls. Run only new composition and final selection. | 0.24 + 1.78 = 2.02, up to 4.05 for both sides | $6 |
+| 2. Verify | Replay C's 200 DeepSeek and 46 Opus initial verification requests with original candidates, origin, evidence, diff and pinned tools. Run both sides. Reuse unchanged verified inventories. For changed inventories, compose both with the accepted composer and compare final publication. | 2 × (1.275 + 6.958) = 16.47, plus about 4.05 if all need composition | $26 |
+| 3. Plan | Replay the 18 + 8 A dossiers with original check lists, skills and settings on both sides. Rebuild hunk assignments and delivered context offline. Do not pay for downstream review. | 2 × (0.041 + 1.294) = 2.67 | $6 |
+| 4. Labels | Render all 206 + 157 C hunk reviews offline, including clipping, diagnostics and repairs. Pair live only the 159 DeepSeek reviews with affected text and the 21 Opus reviews with affected text supporting a published ID (including merged IDs) or a repair. Compare submitted mechanisms against every linked published issue. | 2 × (1.382 + 5.474) = 13.71 | $20 |
+
+These estimates sum historical `model-calls.jsonl` costs by stage and include continuations and repairs. DeepSeek uses metered USD and Opus uses list-price equivalents. Recount the affected subset from rendered differences before dispatch. The labels screen targets losses and cannot estimate overall precision on unselected Opus reviews. A changed hunk mechanism or unresolved routing risk pauses shipping for adjudication before any wider replay. Each step needs approval. Include in-flight reservations and unknown holds in its cap. Stop on a transport reset, route mismatch or insufficient headroom. No borrowing between steps.
+
+Before spending, reconstruct from pinned refs and verify the original request hashes and delivered evidence. Sink-redacted traces alone cannot establish identity. Log unbound inputs as gaps and hold the affected comparison. Custody mixes both sides under opaque IDs. `architect` and `pm` independently grade changed outputs and their counterparts, lock, then reconcile under the signed same-claim rules and public oracles. Include disappeared claims, newly exposed claims and clean controls. For planning, judge lost obligations against the original issue anchors and compare routing mechanically. Apply the stops below to every step.
+
 ## Acceptance for each change
 
 Pin the prior accepted head and one changed stage. Record old and new template IDs, applicable suffixes and touched snapshots. Check changed model-facing prose in both surface renders, examples, absence of gated sections when inapplicable and byte identity of other inputs. Verify submit schema keys, enums, tools and caller paths, including the no-tools branch. Exercise malformed and recovered submissions, full vs patch repairs, optional evidence, and exact changed span boundaries. Keep schema versions unless a contract actually changes.
