@@ -74,7 +74,9 @@ import { createFieldRepair } from "../src/llm/field-repair.js";
 import type { CandidateFinding } from "../src/types.js";
 import { recoverStringWrappedVerifierFinding, VERIFIER_SUBMIT_EXAMPLE } from "../src/llm/verifier-submit-repair.js";
 import type { LlmSchemaInvalidSubmitRecoveryInput } from "../src/llm/llm-runner.js";
-import { clearRegisteredSecretsForTests, registerSecret, stripCredentials } from "../src/telemetry/redaction.js";
+import { clearRegisteredSecretsForTests, registerSecret, stripCredentials, stripCredentialsAtSink } from "../src/telemetry/redaction.js";
+import { redactAssistantForReplay } from "../src/llm/assistant-replay.js";
+import { fenceUntrusted } from "../src/skills/prompt-builder.js";
 import type { ToolDefinition } from "../src/llm/llm-runner.js";
 import { createPiCredentialStore, type PiAuthStorage, type ProviderAuthEntry } from "../src/provider/provider-services.js";
 import { getCodegeniePiModels } from "../src/provider/pi-ai-models.js";
@@ -6288,6 +6290,218 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(captured).toHaveLength(1);
     if (mode === "full") expect(captured[0]!.repositoryEvidence).toMatchObject([{ path: "store.ts", source: "base", text: "return db.list(tenantId);" }]);
     else expect(captured[0]!.repositoryEvidence).toBeUndefined();
+  });
+
+  it("preserves Authorization template trailing code and masks literals across distinct Stage 7, 9, and 10 providers (#639)", async () => {
+    const clientSource = [
+      "export async function send(url: string, token: string, headers: Record<string, string>, payload: unknown) {",
+      '  const first = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) });',
+      '  const second = await fetch(url, { headers: { Authorization: "Bearer literal-fixture-secret", "x-trace": "trace-1" }, method: "POST" });',
+      "  return [first, second];",
+      "}"
+    ].join("\n");
+    const siblingSource = "export const retryBudget = 3;\n";
+    const readTool: ToolDefinition = {
+      name: "read_range",
+      description: "read",
+      parameters: Type.Object({ path: Type.String() }),
+      execute: async (args) => {
+        const filePath = String((args as { path: string }).path);
+        const rawSource = filePath === "src/client.ts" ? clientSource : siblingSource;
+        return {
+          text: rawSource,
+          rawSource,
+          sourceLineRange: filePath === "src/client.ts" ? [1, 5] : [1, 1],
+          meta: { backend: "text", precision: "exact", degraded: false, sourceUsed: "head", deliveryStatus: "full", lookupStatus: "found" }
+        };
+      }
+    };
+
+    // Stage 7 on review-provider: tool reply carries raw source, retainedToolEvidence masks only literal credentials.
+    const s7Adapter = scriptedAdapter([
+      assistant([
+        { type: "toolCall", id: "read-client", name: "read_range", arguments: { path: "src/client.ts" } },
+        { type: "toolCall", id: "read-sibling", name: "read_range", arguments: { path: "src/sibling.ts" } }
+      ]),
+      assistant([validSubmitReviewCall("done")])
+    ]);
+    const s7Runner = createPiRunner({
+      llmConfig: { provider: "review-provider", model: "review-model", maxConcurrentCalls: 1 },
+      telemetry: fakeTelemetry().recorder,
+      logger: fakeLogger(),
+      runSignal: new AbortController().signal,
+      adapter: s7Adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+    });
+    const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
+    await s7Runner.runStructured({
+      ...submitReviewRequest("auth-distinct-providers"),
+      tools: [readTool],
+      onToolResults: results => captured.push(...results),
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 8_000 }
+    });
+
+    // Stage 7 tool reply to review-provider receives raw source.
+    const s7Messages = JSON.parse(s7Adapter.contexts[1]!) as Array<{ role: string; content: Array<{ text?: string }> }>;
+    const s7ToolReplyText = s7Messages.find(m => m.role === "toolResult")?.content[0]?.text ?? "";
+    expect(s7ToolReplyText).toContain("literal-fixture-secret");
+    expect(s7ToolReplyText).toContain('Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers');
+
+    // Retained reads preserve template + trailing code and mask literal secret.
+    const retained = captured.flatMap(entry => entry.repositoryEvidence ?? []);
+    expect(retained).toHaveLength(2);
+    const retainedClient = retained[0]!.text;
+    expect(retainedClient).toContain('Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers');
+    expect(retainedClient).toContain("body: JSON.stringify(payload), signal: AbortSignal.timeout(5000)");
+    expect(retainedClient).toContain('Authorization: "[redacted:pattern]", "x-trace": "trace-1" }, method: "POST"');
+    expect(retainedClient).not.toContain("literal-fixture-secret");
+
+    // Stage 9 on distinct verify-provider receives collected-source-evidence and persists valid JSON at sink.
+    const s9Adapter = scriptedAdapter([assistant([validSubmitVerdictCall("verified")])]);
+    const s9Runner = createPiRunner({
+      llmConfig: { provider: "verify-provider", model: "verify-model", maxConcurrentCalls: 1 },
+      telemetry: fakeTelemetry().recorder,
+      logger: fakeLogger(),
+      runSignal: new AbortController().signal,
+      adapter: s9Adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+    });
+    const s9Prompt = fenceUntrusted(JSON.stringify(retained, null, 2), "collected-source-evidence");
+    await s9Runner.runStructured({
+      stage: 9,
+      prompt: s9Prompt,
+      schema: SubmitVerificationVerdictSchema,
+      templateVersion: "test",
+      timeoutMs: 1_000
+    });
+    expect(s9Adapter.contexts[0]).toContain("Bearer ${token}");
+    expect(s9Adapter.contexts[0]).toContain("signal: AbortSignal.timeout(5000)");
+    expect(s9Adapter.contexts[0]).not.toContain("literal-fixture-secret");
+
+    const debugPersisted = stripCredentialsAtSink({ stage: 9, request: { messages: [{ role: "user", content: s9Prompt }] } });
+    const persistedContent = debugPersisted.request.messages[0]!.content;
+    const startTag = "````untrusted-data label=collected-source-evidence\n";
+    const endTag = "\n````\n\nEnd of collected-source-evidence data block.";
+    const extracted = persistedContent.slice(persistedContent.indexOf(startTag) + startTag.length, persistedContent.indexOf(endTag));
+    expect(JSON.parse(extracted)).toEqual(retained);
+    expect(stripCredentialsAtSink(debugPersisted)).toEqual(debugPersisted);
+
+    // Stage 10 on distinct compose-provider builds attention-reconciliation excerpts from retained reads.
+    const auth = authorizationComposition();
+    const finding = { ...auth.findings[0]!, path: "src/client.ts" };
+    const packetResult = { packetId: "pkt-1", lenses: ["core/code-review"], findings: [finding], followUpHints: [], uncertainties: [], status: "completed" as const, repositoryEvidence: retained };
+    const attention = buildAttentionReconciliation(
+      [{ candidateId: finding.id, verdict: "keep", requiredEvidencePresent: true, falsePositiveRisk: "low", reason: "Verified." }],
+      [finding],
+      [packetResult],
+      { mode: "branch", repoRoot: "/repo", commits: [], rawDiff: "" },
+      [{ id: "q1", packetId: "pkt-1", source: "uncertainty", originalFiles: ["src/client.ts"], droppedPaths: [], suggestedLenses: [], question: "Does send forward headers?", files: ["src/client.ts"], symbols: ["send"], confidence: "medium", reason: "Check call site." }]
+    );
+    const repoExcerpts = attention.inventory.evidence.filter(e => e.origin === "repository_tool");
+    expect(repoExcerpts.some(e => e.path === "src/client.ts" && (e.text?.includes("Bearer ${token}") ?? false) && (e.text?.includes("AbortSignal.timeout(5000)") ?? false) && !(e.text?.includes("literal-fixture-secret") ?? false))).toBe(true);
+    expect(repoExcerpts.some(e => e.path === "src/sibling.ts" && e.text === siblingSource)).toBe(true);
+
+    const s10Adapter = scriptedAdapter([assistant([{
+      type: "toolCall",
+      id: "comp",
+      name: "submit_composition",
+      arguments: {
+        summary: "Verified call site preserves headers.",
+        composedFindings: [],
+        attentionResolutions: [{
+          concernId: attention.inventory.concerns[0]!.id,
+          disposition: "resolved",
+          supportingRefs: [repoExcerpts[0]!.id],
+          rationale: "The retained read confirms the call site."
+        }]
+      }
+    }])]);
+    const s10Runner = createPiRunner({
+      llmConfig: { provider: "compose-provider", model: "compose-model", maxConcurrentCalls: 1 },
+      telemetry: fakeTelemetry().recorder,
+      logger: fakeLogger(),
+      runSignal: new AbortController().signal,
+      adapter: s10Adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+    });
+    const s10Prompt = fenceUntrusted(JSON.stringify(attention, null, 2), "attention-reconciliation");
+    await s10Runner.runStructured({ stage: 10, prompt: s10Prompt, schema: composerSubmissionSchema([], attention), templateVersion: "test", timeoutMs: 1_000 });
+    expect(s10Adapter.contexts[0]).toContain("Bearer ${token}");
+    expect(s10Adapter.contexts[0]).not.toContain("literal-fixture-secret");
+  });
+
+  it("keeps live and cache-hit submissions and readable replay identical while preserving opaque signatures (#639)", async () => {
+    const repoRoot = tempGitRepo();
+    try {
+      const cache = await createModelCallCache({
+        dir: path.join(repoRoot, ".codegenie", "cache"),
+        repoRoot,
+        runFingerprint: "auth-639",
+        logger: fakeLogger(),
+        telemetry: fakeTelemetry().recorder
+      });
+      const opaqueSignature = "opaque-sig-value-999";
+      const submitArgs = {
+        findings: [{
+          category: "correctness",
+          severity: "high",
+          confidence: "high",
+          title: "Header spread overwrites auth",
+          path: "src/client.ts",
+          changedLine: true,
+          failureMode: 'Caller passes `Authorization: "Bearer live-secret-123"` alongside `...headers`.',
+          whyThisMatters: "Overrides authorization header.",
+          verification: "Read src/client.ts.",
+          evidence: {
+            changedCode: 'headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }',
+            relatedCode: [{ path: "src/client.ts", lines: 'Authorization: "Bearer live-secret-123", "x-trace": "1"', whyRelevant: "Literal auth header in test caller." }]
+          }
+        }],
+        followUpHints: [],
+        uncertainties: []
+      };
+      const turn1 = assistant([
+        { type: "thinking", thinking: 'Checking Authorization: "Bearer live-secret-123", body', thinkingSignature: opaqueSignature },
+        { type: "toolCall", id: "submit-1", name: "submit_review", arguments: submitArgs }
+      ]);
+
+      const liveAdapter = scriptedAdapter([turn1]);
+      const liveRunner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: fakeTelemetry().recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter: liveAdapter,
+        cache,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+      const liveResult = await liveRunner.runStructured(submitReviewRequest("cache-parity-639")) as SubmitPacketReview;
+      const cacheAdapter = scriptedAdapter([]);
+      const cachedRunner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: fakeTelemetry().recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter: cacheAdapter,
+        cache,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+      const cachedResult = await cachedRunner.runStructured(submitReviewRequest("cache-parity-639")) as SubmitPacketReview;
+
+      expect(cacheAdapter.contexts).toHaveLength(0);
+      expect(cachedResult).toEqual(liveResult);
+      const finding = liveResult.findings[0]!;
+      expect(finding.evidence.changedCode).toBe('headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }');
+      expect(finding.evidence.relatedCode?.[0]?.lines).toBe('Authorization: "[redacted:pattern]", "x-trace": "1"');
+      expect(JSON.stringify(liveResult)).not.toContain("live-secret-123");
+
+      const replayed = redactAssistantForReplay(turn1);
+      const thinkingBlock = replayed.content[0] as { type: "thinking"; thinking: string; thinkingSignature?: string };
+      expect(thinkingBlock.thinking).toBe('Checking Authorization: "[redacted:pattern]", body');
+      expect(thinkingBlock.thinkingSignature).toBe(opaqueSignature);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
   });
 
   it.each(["src/guard.ts", "src/"])("retains the read_definition body as evidence and records scope for %s", async path => {

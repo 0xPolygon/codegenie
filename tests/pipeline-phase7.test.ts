@@ -7,6 +7,7 @@ import { executeReviewCommand, parseReviewCommand } from "../src/cli/review-comm
 import * as githubClient from "../src/github/github-client.js";
 import { runReview } from "../src/pipeline/review-runner.js";
 import { canonicalArtifactPath } from "../src/telemetry/run-artifacts.js";
+import { stripCredentialsAtSink } from "../src/telemetry/redaction.js";
 import type { CodegenieConfig, GitHubClient, PullRequestMetadata } from "../src/types.js";
 import { commitAll, git, initRepo, writeRepoFile } from "./helpers/git.js";
 
@@ -269,6 +270,57 @@ describe("phase 7 GitHub pipeline integration", () => {
     expect(finalFindings).not.toContain("xoxb-abcdefghijklmnop");
     expect(finalReview).toContain("[redacted:slack-token]");
     expect(finalFindings).toContain("[redacted:slack-token]");
+  });
+
+  it.each([false, true])("scrubs structured CLI JSON before rendering in normal and posting modes (post=%s) (#639)", async (postGithubComments) => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export const send = () => null;\n");
+    const base = commitAll(repo, "base");
+    git(repo, ["checkout", "-b", "feature"]);
+    writeRepoFile(
+      repo,
+      "app.ts",
+      [
+        'export const send = (tok: string) => ({ Authorization: `Bearer ${tok}`, "content-type": "application/json" });',
+        "// HTTP Authorization: Digest username=\"Mufasa\", response=\"literal-cli-secret\" // CODEGENIE_FAKE_FINDING HIGH_CONFIDENCE"
+      ].join("\n") + "\n"
+    );
+    const head = commitAll(repo, "feature");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-phase7-cli-json-")), "review");
+    const stdout: string[] = [];
+    const posted: Array<{ comments: unknown[]; body: string }> = [];
+
+    await runReview(
+      postGithubComments ? { mode: "github_pr", prNumber: 44 } : { mode: "commit_range", startCommit: base, endCommit: head },
+      phase7Config(runArtifactDir),
+      {
+        repoRoot: repo,
+        runArtifactDir,
+        format: "json",
+        postGithubComments,
+        ...(postGithubComments ? { github: fakeGithub(base, head, posted) } : {}),
+        writeOutput: (text) => stdout.push(text)
+      }
+    );
+
+    expect(stdout).toHaveLength(1);
+    const rawJson = stdout[0]!;
+    expect(rawJson).not.toContain("literal-cli-secret");
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    // A second scrub must leave the entire parsed JSON object equal.
+    expect(JSON.parse(stripCredentialsAtSink(rawJson))).toEqual(parsed);
+    if (postGithubComments) {
+      expect(parsed).toMatchObject({ status: "posted", reviewedSha: head });
+      expect(parsed.health).toBeDefined();
+      expect(posted[0]?.body).not.toContain("literal-cli-secret");
+    } else {
+      const findings = parsed.findings as Array<{ path: string; line?: number }>;
+      expect(findings.length).toBeGreaterThan(0);
+      expect(findings[0]!.path).toBe("app.ts");
+      expect(parsed.coverage).toBeDefined();
+    }
+    const finalJson = JSON.parse(readFileSync(path.join(runArtifactDir, "final-review.json"), "utf8")) as Record<string, unknown>;
+    expect(JSON.stringify(finalJson)).not.toContain("literal-cli-secret");
   });
 });
 

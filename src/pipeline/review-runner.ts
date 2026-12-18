@@ -1493,13 +1493,16 @@ async function renderOutputs(
   overrides: RunReviewOverrides,
   telemetry: TelemetryRecorder
 ): Promise<void> {
+  const scrubbedResult = scrubGitHubSecrets(result);
   const markdown = scrubGitHubSecrets(renderMarkdownReview(result));
   await telemetry.writeArtifact("final-review.md", markdown);
-  await telemetry.writeArtifact("final-review.json", scrubGitHubSecrets(result));
+  await telemetry.writeArtifact("final-review.json", scrubbedResult);
+  const format = overrides.format ?? "markdown";
+  const stdoutInput = format === "json" ? scrubbedResult : result;
   const rendered = overrides.postGithubComments
-    ? renderPostingSummaryForStdout(result, overrides.format ?? "markdown", { postRequested: true })
-    : renderReviewForStdout(result, overrides.format ?? "markdown");
-  overrides.writeOutput?.(scrubGitHubSecrets(rendered));
+    ? renderPostingSummaryForStdout(stdoutInput, format, { postRequested: true })
+    : renderReviewForStdout(stdoutInput, format);
+  overrides.writeOutput?.(format === "json" ? rendered : scrubGitHubSecrets(rendered));
 }
 
 function buildContextPressureSummary(
