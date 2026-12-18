@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_TRACE_DEPENDENTS, defaultConfig } from "../src/config/schema.js";
-import type { LlmInvalidSubmitRecovery, LlmRunner, LlmStructuredRequest, PiAiAdapter, PiAssistantMessage, PiToolCall } from "../src/llm/llm-runner.js";
+import type { ForcedFinalizeReason, LlmInvalidSubmitRecovery, LlmRunner, LlmStructuredRequest, PiAiAdapter, PiAssistantMessage, PiToolCall } from "../src/llm/llm-runner.js";
 import { parseDiff } from "../src/git/diff-parser.js";
 import { maybePublishToGitHub } from "../src/github/publisher.js";
 import { createPiRunner } from "../src/llm/pi-runner.js";
@@ -7522,6 +7522,241 @@ describe("phase 5 pipeline regressions", () => {
     expect(markdown).toContain("**Review incomplete.");
     expect(markdown).not.toContain("No credible findings were found within the reviewed scope");
     expect(markdown.indexOf("**Review incomplete.**")).toBeLessThan(markdown.indexOf("0 confirmed findings"));
+  });
+
+  it.each([
+    {
+      label: "tool_budget_exhausted",
+      finalizeReason: "tool_budget_exhausted" as ForcedFinalizeReason,
+      hasTools: true,
+      noFindingReason: undefined,
+      expectedReason: "Tool investigation budget exhausted before packet review completed.",
+      expectedSource: "derived" as const
+    },
+    {
+      label: "soft_deadline",
+      finalizeReason: "soft_deadline" as ForcedFinalizeReason,
+      hasTools: true,
+      noFindingReason: undefined,
+      expectedReason: "Per-packet investigation time budget exhausted before review completed.",
+      expectedSource: "derived" as const
+    },
+    {
+      label: "budget_exhausted",
+      finalizeReason: "budget_exhausted" as ForcedFinalizeReason,
+      hasTools: true,
+      noFindingReason: undefined,
+      expectedReason: "Run LLM budget exhausted before packet review completed.",
+      expectedSource: "derived" as const
+    },
+    {
+      label: "plain_text_or_empty_response",
+      finalizeReason: "plain_text_or_empty_response" as ForcedFinalizeReason,
+      hasTools: true,
+      noFindingReason: undefined,
+      expectedReason: "Model required forced finalization after plain text or empty response.",
+      expectedSource: "derived" as const
+    },
+    {
+      label: "no_repository_tools",
+      finalizeReason: undefined,
+      hasTools: false,
+      noFindingReason: undefined,
+      expectedReason: "No repository tools were available to resolve open questions.",
+      expectedSource: "derived" as const
+    },
+    {
+      label: "whitespace_model_reason_fallback",
+      finalizeReason: undefined,
+      hasTools: true,
+      noFindingReason: "   \n\t  ",
+      expectedReason: "Model marked reviewStatus incomplete without stating a reason.",
+      expectedSource: "derived" as const
+    },
+    {
+      label: "model_supplied_reason_wins",
+      finalizeReason: "tool_budget_exhausted" as ForcedFinalizeReason,
+      hasTools: true,
+      noFindingReason: "  Callers of err_body were not inspected.  ",
+      expectedReason: "Callers of err_body were not inspected.",
+      expectedSource: "model" as const
+    }
+  ])("records incompleteReason for Stage 7 incomplete packets ($label)", async ({
+    finalizeReason, hasTools, noFindingReason, expectedReason, expectedSource
+  }) => {
+    const basePacket = fakePacket();
+    const packet: ReviewPacket = hasTools
+      ? basePacket
+      : { ...basePacket, reviewProfile: "simple", toolBudget: { maxInvestigationRounds: 0, maxResultChars: 0 } };
+    const events: Array<Pick<TelemetryEvent, "stage" | "message" | "data">> = [];
+    const cfg = config();
+    const { recorder } = createRunTelemetry({ telemetryConfig: cfg.telemetry });
+    const telemetry = { ...recorder, event: (event: (typeof events)[number]) => { events.push(event); } };
+    const runner: LlmRunner = {
+      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+        if (finalizeReason !== undefined) {
+          request.onFinalize?.(finalizeReason);
+        }
+        return {
+          reviewStatus: "incomplete",
+          findings: [],
+          followUpHints: [],
+          uncertainties: [],
+          ...(noFindingReason !== undefined ? { noFindingReason } : {})
+        } as T;
+      }
+    };
+
+    const [packetResult] = await runLensPackets([packet], fakeTools("line 1\n"), cfg, telemetry, {
+      runner,
+      promptBuilder: fakePromptBuilder(),
+      lensRegistry: fakeLensRegistry()
+    });
+
+    expect(packetResult!.status).toBe("incomplete");
+    expect(packetResult!.incompleteReason).toBe(expectedReason);
+    const incEvent = events.find((e) => e.stage === 7 && e.message === "packet_review_incomplete");
+    expect(incEvent?.data).toMatchObject({
+      reason: expectedReason,
+      reasonSource: expectedSource,
+      ...(finalizeReason !== undefined ? { finalizeReason } : {}),
+      findingsCount: 0,
+      followUpHintsCount: 0,
+      uncertaintiesCount: 0,
+      coverage: packet.coverage,
+      reviewProfile: packet.reviewProfile
+    });
+    if (finalizeReason === undefined) {
+      expect(incEvent?.data).not.toHaveProperty("finalizeReason");
+    }
+
+    const coverage = aggregateRunCoverage(fakePlan(), [], [packetResult!], { incompleteCount: 0 }, telemetry, {
+      allFiles: fakeDiff().files,
+      packets: [packet]
+    });
+    expect(coverage.unreviewedHunksByPath).toEqual([
+      { path: packet.path, hunks: 1, reason: `incomplete: ${expectedReason}` }
+    ]);
+  });
+
+  it("propagates pi-runner tool_budget_exhausted finalization into incompleteReason and coverage", async () => {
+    const packet: ReviewPacket = {
+      ...fakePacket(),
+      coverage: "light",
+      reviewProfile: "standard",
+      toolBudget: { maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 }
+    };
+    const adapter = scriptedPiAdapter([
+      assistantMessage([toolCall("r1", "read_range", { path: packet.path, startLine: 1, endLine: 1 })]),
+      assistantMessage([toolCall("r2", "read_range", { path: packet.path, startLine: 1, endLine: 1 })]),
+      assistantMessage([toolCall("submit", "submit_review", {
+        reviewStatus: "incomplete",
+        findings: [{
+          title: "Unchecked boundary",
+          severity: "low",
+          confidence: "low",
+          path: packet.path,
+          anchor: { path: packet.path, line: 2, side: "RIGHT", hunkId: "h1" },
+          category: "correctness",
+          evidence: { changedCode: "return 2;" },
+          failureMode: "Returns 2 instead of 1.",
+          whyThisMatters: "Breaks caller assumption.",
+          suggestedFix: "Return 1.",
+          verification: "Inspect caller.",
+          behaviorChange: "accidental_regression"
+        }],
+        followUpHints: [],
+        uncertainties: []
+      })])
+    ]);
+    const events: Array<Pick<TelemetryEvent, "stage" | "message" | "data">> = [];
+    const cfg = config();
+    const { recorder } = createRunTelemetry({ telemetryConfig: cfg.telemetry });
+    const telemetry = { ...recorder, event: (event: (typeof events)[number]) => { events.push(event); } };
+    const runner = createPiRunner({
+      llmConfig: cfg.llm,
+      telemetry,
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      runSignal: new AbortController().signal,
+      adapter,
+      hooks: { checkpoint: () => "ok", onUsage() {} }
+    });
+
+    const [packetResult] = await runLensPackets([packet], fakeTools("line 1\nline 2\n"), cfg, telemetry, {
+      runner,
+      promptBuilder: fakePromptBuilder(),
+      lensRegistry: fakeLensRegistry()
+    });
+
+    expect(packetResult!.status).toBe("incomplete");
+    expect(packetResult!.findings).toHaveLength(1);
+    expect(packetResult!.incompleteReason).toBe("Tool investigation budget exhausted before packet review completed.");
+    expect(events).toContainEqual(expect.objectContaining({
+      stage: 7,
+      message: "packet_review_incomplete",
+      data: expect.objectContaining({
+        reason: "Tool investigation budget exhausted before packet review completed.",
+        reasonSource: "derived",
+        finalizeReason: "tool_budget_exhausted",
+        findingsCount: 1
+      })
+    }));
+  });
+
+  it("formats incompleteReason in coverage.unreviewedHunksByPath without mangling underscores and caps long text", () => {
+    const packet = fakePacket();
+    const symbolReason = "Could not verify err_body_handler across modules.";
+    const coverage = aggregateRunCoverage(
+      fakePlan(),
+      [],
+      [{
+        packetId: packet.id,
+        lenses: ["core/code-review"],
+        findings: [],
+        followUpHints: [],
+        uncertainties: [],
+        status: "incomplete",
+        incompleteReason: symbolReason
+      }],
+      { incompleteCount: 0 },
+      nullTelemetry(),
+      { allFiles: fakeDiff().files, packets: [packet] }
+    );
+
+    expect(coverage.unreviewedHunksByPath).toEqual([
+      { path: packet.path, hunks: 1, reason: `incomplete: ${symbolReason}` }
+    ]);
+    const markdown = renderMarkdownReview({
+      summary: "Review completed.",
+      coverage,
+      findings: [],
+      summaryOnlyFindings: [],
+      needsHumanAttention: [],
+      noFindings: true
+    });
+    expect(markdown).toContain(`- \`${packet.path}\`: 1 hunk (incomplete: \`${symbolReason}\`)`);
+
+    const longCoverage = aggregateRunCoverage(
+      fakePlan(),
+      [],
+      [{
+        packetId: packet.id,
+        lenses: ["core/code-review"],
+        findings: [],
+        followUpHints: [],
+        uncertainties: [],
+        status: "incomplete",
+        incompleteReason: `line one\n\n${"x".repeat(250)}`
+      }],
+      { incompleteCount: 0 },
+      nullTelemetry(),
+      { allFiles: fakeDiff().files, packets: [packet] }
+    );
+    const compacted = longCoverage.unreviewedHunksByPath![0]!.reason;
+    expect(compacted.startsWith("incomplete: line one ")).toBe(true);
+    expect(compacted.endsWith("...")).toBe(true);
+    expect(compacted.includes("\n")).toBe(false);
+    expect(compacted.length).toBe("incomplete: ".length + 200);
   });
 
   it.each([

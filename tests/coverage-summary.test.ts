@@ -30,6 +30,26 @@ describe("coverage summary", () => {
 
     expect(lines[0]).toBe("**Partial review:** 1 hunk was not reviewed because budget was exhausted before dispatch.");
   });
+
+  it("renders untrusted incomplete reasons as inert inline code while preserving underscores", () => {
+    const lines = renderCoverageSummaryLines({
+      ...runtimeStoppedCoverage(1_800_000),
+      budgetStopped: false,
+      unreviewedHunksByPath: [
+        { path: "src/a.ts", hunks: 1, reason: "incomplete: unfinished caller ![tracking](https://example.invalid/pixel)" },
+        { path: "src/b.ts", hunks: 1, reason: "incomplete: caller `err_body` [click](https://example.invalid) <img src=x>" },
+        {
+          path: "src/c.ts",
+          hunks: 2,
+          reason: `multiple reasons: ${BUDGET_SKIPPED_REASON}; incomplete: part1; ![tracking](https://example.invalid/pixel)`
+        }
+      ]
+    });
+
+    expect(lines).toContain("- `src/a.ts`: 1 hunk (incomplete: `unfinished caller ![tracking](https://example.invalid/pixel)`)");
+    expect(lines).toContain("- `src/b.ts`: 1 hunk (incomplete: ``caller `err_body` [click](https://example.invalid) <img src=x>``)");
+    expect(lines).toContain("- `src/c.ts`: 2 hunks (multiple reasons: budget stopped before dispatch; incomplete: `part1`; `![tracking](https://example.invalid/pixel)`)");
+  });
 });
 
 function runtimeStoppedCoverage(timeoutMs: number): RunCoverageStatus {

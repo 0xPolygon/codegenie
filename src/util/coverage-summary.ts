@@ -122,11 +122,37 @@ function coverageStatusLine(coverage: RunCoverageStatus, unreviewedSkips: number
   return parts.length > 0 ? `**Incomplete work:** ${parts.join(", ")}.` : undefined;
 }
 
-function humanizeCoverageReason(reason: string): string {
+const KNOWN_STATIC_COVERAGE_REASONS = new Set([
+  "not reviewed",
+  "no review packet was built",
+  "failed",
+  "incomplete"
+]);
+
+function humanizeSingleCoverageReason(reason: string): string {
   if (reason === BUDGET_SKIPPED_REASON) {
     return "budget stopped before dispatch";
   }
-  return reason.replaceAll("_", " ");
+  if (KNOWN_STATIC_COVERAGE_REASONS.has(reason)) {
+    return reason.replaceAll("_", " ");
+  }
+  if (reason.startsWith("incomplete: ")) {
+    const detail = reason.slice("incomplete: ".length).replace(/\s+/gu, " ").trim();
+    return detail.length > 0 ? `incomplete: ${inlineCode(detail)}` : "incomplete";
+  }
+  const compact = reason.replace(/\s+/gu, " ").trim();
+  return compact.length > 0 ? inlineCode(compact) : "not reviewed";
+}
+
+function humanizeCoverageReason(reason: string): string {
+  if (reason.startsWith("multiple reasons: ")) {
+    const body = reason.slice("multiple reasons: ".length);
+    const hasEllipsis = body.endsWith("; ...");
+    const items = (hasEllipsis ? body.slice(0, -"; ...".length) : body).split("; ");
+    const formatted = items.map(humanizeSingleCoverageReason).join("; ");
+    return `multiple reasons: ${formatted}${hasEllipsis ? "; ..." : ""}`;
+  }
+  return humanizeSingleCoverageReason(reason);
 }
 
 function shouldRenderCoverageReason(reason: string, coverage: RunCoverageStatus): boolean {

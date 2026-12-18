@@ -137,9 +137,13 @@ export type ToolDefinition = {
   execute(args: unknown, signal: AbortSignal): Promise<ToolExecutionResult>;
 };
 
+export type ForcedFinalizeReason = "budget_exhausted" | "tool_budget_exhausted" | "soft_deadline" | "plain_text_or_empty_response";
+
 export type LlmStructuredRequest<T> = {
   /** Delivered tool observations survive failed submissions and cancellation. */
   onToolResults?(results: LlmToolResultSummary[]): void;
+  /** Forced finalization reason when the runner stops tool investigation before submit. */
+  onFinalize?(reason: ForcedFinalizeReason): void;
   /** Worker cancellation, combined with the overall run signal, including repairs. */
   signal?: AbortSignal;
   /** Type-only link between the request and the expected submit payload. */

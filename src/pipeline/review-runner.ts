@@ -1479,6 +1479,12 @@ function packetResultFailureReason(result: PacketReviewResult | undefined): stri
   if (result.status === "skipped") {
     return BUDGET_SKIPPED_REASON;
   }
+  if (result.status === "incomplete" && result.incompleteReason) {
+    const compact = result.incompleteReason.replace(/\s+/gu, " ").trim();
+    if (compact.length > 0) {
+      return `incomplete: ${compact.length > 200 ? `${compact.slice(0, 197)}...` : compact}`;
+    }
+  }
   return result.status;
 }
 

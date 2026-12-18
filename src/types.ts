@@ -1025,6 +1025,7 @@ export type PacketReviewResult = {
   findings: CandidateFinding[];
   reviewStatus?: "findings" | "no_findings" | "incomplete";
   noFindingReason?: string;
+  incompleteReason?: string;
   followUpHints: Array<{
     question: string;
     files: string[];
