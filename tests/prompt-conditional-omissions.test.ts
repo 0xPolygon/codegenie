@@ -40,11 +40,16 @@ const PROMOTED_LOSSY_TRANSFORM_PARAGRAPH =
 const PROMOTED_SHAPE_FIELDS = ", except promoted investigations require explicit final title, failureMode, whyThisMatters, verification, category, severity and confidence";
 const PROMOTED_SHAPE_PLACEMENT = " Placement alone cannot complete a promoted investigation.";
 
-const ATTENTION_RECONCILIATION_PARAGRAPH =
-  "If an attention-reconciliation block is supplied, compare each concern with independent supplied evidence before carrying the question into the report. Packet concerns use stable packet/ hint IDs; each original free-text question is indivisible unless explicitly narrowed with all remaining conditions retained. Return attentionResolutions for answered questions or answered parts, using exact concern IDs and evidence IDs actually supplied in the inventory or the published findings’ evidence/proof/assessment source components. Never cite an omitted observation unless it is fully present in those finding components. Shared verdict, proofStatus and assumptions are in evidenceContexts, keyed by candidateId; apply those qualifications to every corresponding evidence entry. Entries with sourceRef reuse that source component in the findings input instead of repeating its text; sourceField=suggestionAssessment selects its assessment, including evidence and qualifications. Other entries carry their observation inline. Assessment evidence may answer a question even when the proposal is unverified or incompatible, but a proposal or assessment label alone is not proof: use the inspected observations and preserve their scope, contradictions and uncertainty. This inventory is for human-attention presentation, not finding source accounting or new findings. Rejected candidates can contain useful observations; their verdict alone answers nothing. Match the exact question, revision, configuration and scope: test existence is not deployment, and same-change intent is not an external contract. reviewRevision is review context, not proof of the revision observed in an excerpt; preserve uncertainty when source scope is unspecified. Resolve only when evidence answers the entire question. For narrowed, provide remainingQuestion preserving every unanswered condition and explain which part was answered in rationale. The remaining question must be a subset of the original: never introduce a new check, reintroduce an answered condition, or expand into hypothetical future changes. Check the cited source body as well as its header before claiming an implementation was not inspected. Do not use the concern's own candidate as supporting evidence, shared vocabulary as proof, or chronology/majority to resolve contradictions. Incomplete evidence for the whole question can still justify narrowing: remove only the independently answered part and keep all unanswered deployment, configuration, caller-contract or other conditions in remainingQuestion. Assess EVERY concern in the supplied inventory exactly once in attentionResolutions. If no part can be answered without ambiguity or conflict, use disposition=unresolved with a brief rationale and supportingRefs=[]; the original question is retained. Do not omit the decision list. A published finding may already answer a packet question: reconcile it using independent supplied evidence rather than repeat it as a question. Unlisted concerns remain unchanged. Resolutions never change finding verdicts, essential assumptions or execution completeness; they can change whether unresolved questions remain.";
+const ATTENTION_RECONCILIATION_BLOCK = [
+  "## Resolve open questions",
+  "In attentionResolutions assess every supplied concernId exactly once. Use exact IDs and give rationale. Compare the entire original question against independent observations in the inventory and published findings, including evidence, proof and assessments. Never cite omitted material unless fully present there. Check the source body and header. Apply evidenceContexts by candidateId, including verdict, proofStatus and assumptions. Follow sourceRef to the finding component and sourceField=suggestionAssessment to its assessment. Other observations appear inline.",
+  "Match revision, configuration, deployment and caller scope. reviewRevision alone proves no excerpt revision. A test does not prove deployment. Intent does not establish a contract. Observations from rejected candidates and unsupported proposals can help. Labels, shared words, votes and chronology cannot. Exclude the concern's own candidate.",
+  "- Use resolved only for a complete answer.\n- Use narrowed only for a partial answer. Explain the answered part. Preserve every unanswered condition in remainingQuestion. Never add questions or reopen answered parts.\n- Both require independent evidence IDs in supportingRefs. For ambiguity or conflict that leaves no part settled, use unresolved with supportingRefs=[] and retain the original.",
+  "These decisions affect open questions only. Leave finding sources, verdicts, essential assumptions and review completeness unchanged."
+].join("\n\n");
 
 const STAGE10_MERGE_PARAGRAPH =
-  "Combine findingIds only when trigger, mechanism, violated requirement and corrective action describe one causal defect, and only when the findings already share a supplied group or Stage 9 duplicate cluster, or have inline anchors in the same file on the same diff side with overlapping line ranges. Do not merge findings across different files, non-overlapping lines, different diff sides, or missing inline locations unless they already share a supplied group or Stage 9 duplicate cluster. Keep distinct triggers/contracts or independently actionable corrections separate; sharing a helper or overlapping lines is not enough. A regression test for the same production bug is not by itself a second testing defect. Preserve all identities and evidence when merging.";
+  "Combine findingIds only when trigger, mechanism, violated requirement and corrective action describe one causal defect. Each finding must directly share a supplied group with the destination, or have a valid inline anchor overlapping its valid inline anchor in the same file and on the same diff side. Verified duplicate IDs are restored automatically. Never infer shared membership through a third finding. Without direct membership, separate missing anchors, different files or sides and disjoint ranges. Overlap or a common helper alone cannot justify a merge. Separate different contracts and independent corrections. A regression test for the same bug alone adds no defect. Preserve every ID and its evidence.";
 
 function fakeLensRegistry(): LensRegistry {
   return {
@@ -369,21 +374,21 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(withAttention.templateVersion).toBe(PROMPT_TEMPLATE_VERSIONS[10]);
     expect(emptyAttention).toEqual(withoutAttention);
 
-    // Present: exact verbatim paragraph and block in exact relative order.
-    expect(withAttention.prompt).toContain(ATTENTION_RECONCILIATION_PARAGRAPH);
+    // Present: exact verbatim section and block in exact relative order.
+    expect(withAttention.prompt).toContain(ATTENTION_RECONCILIATION_BLOCK);
     expect(withAttention.prompt).toContain("label=attention-reconciliation");
     expect(withAttention.prompt).toContain(attentionJson);
     expect(withAttention.prompt).toContain(STAGE10_MERGE_PARAGRAPH);
-    const iAttention = withAttention.prompt.indexOf(ATTENTION_RECONCILIATION_PARAGRAPH);
-    expect(iAttention).toBeGreaterThan(withAttention.prompt.indexOf("This is synthesis of verified inputs, not a new investigation."));
-    expect(iAttention).toBeLessThan(withAttention.prompt.indexOf("Combine equivalent secondary uncertainties by meaning"));
+    const iAttention = withAttention.prompt.indexOf(ATTENTION_RECONCILIATION_BLOCK);
+    expect(iAttention).toBeGreaterThan(withAttention.prompt.indexOf("## Write for the reader"));
+    expect(iAttention).toBeLessThan(withAttention.prompt.indexOf("label=review-intent"));
 
-    // Absent: removes ONLY the attention-reconciliation paragraph and block; all other wording (including S10-06) unchanged.
-    expect(withoutAttention.prompt).not.toContain(ATTENTION_RECONCILIATION_PARAGRAPH);
+    // Absent: removes ONLY the attention-reconciliation section and block; all other wording unchanged.
+    expect(withoutAttention.prompt).not.toContain(ATTENTION_RECONCILIATION_BLOCK);
     expect(withoutAttention.prompt).not.toContain("label=attention-reconciliation");
     expect(withoutAttention.prompt).toContain(STAGE10_MERGE_PARAGRAPH);
     const derivedWithout = stripUntrustedBlock(
-      withAttention.prompt.replace(`\n\n${ATTENTION_RECONCILIATION_PARAGRAPH}`, ""),
+      withAttention.prompt.replace(`\n\n${ATTENTION_RECONCILIATION_BLOCK}`, ""),
       "attention-reconciliation"
     );
     expect(withoutAttention.prompt).toBe(derivedWithout);
@@ -567,7 +572,16 @@ describe("prompt batch 1 conditional omissions", () => {
             : [],
           uncertainties: [],
           status: "completed"
-        }
+        },
+        ...(withConcerns ? [{
+          packetId: "packet-other",
+          lenses: ["core/code-review"],
+          findings: [],
+          followUpHints: [],
+          uncertainties: [],
+          status: "completed" as const,
+          repositoryEvidence: sampleEvidence()
+        }] : [])
       ];
 
       let captured: LlmStructuredRequest<unknown> | undefined;
@@ -624,9 +638,11 @@ describe("prompt batch 1 conditional omissions", () => {
       const requiredFields = (captured!.schema as { required?: string[] }).required ?? [];
 
       if (withConcerns) {
-        expect(captured!.prompt).toContain(ATTENTION_RECONCILIATION_PARAGRAPH);
+        expect(captured!.prompt).toContain(ATTENTION_RECONCILIATION_BLOCK);
         expect(captured!.prompt).toContain("label=attention-reconciliation");
         expect(captured!.prompt).toContain("Do external callers pass fractional limits?");
+        expect(captured!.prompt).toContain("Successful read_range at head; review packet-other");
+        expect(captured!.prompt).toContain("repository/packet-other/ev-1");
         expect(requiredFields).toContain("attentionResolutions");
 
         // Omitting attentionResolutions triggers the existing structured attention repair path.
@@ -636,10 +652,12 @@ describe("prompt batch 1 conditional omissions", () => {
         };
         const repair = captured!.schemaRepair?.createFieldRepair?.(captured!.schema, missingAttentionDraft);
         expect(repair).toBeDefined();
+        expect(repair!.prompt).toContain("## Replace only attentionResolutions");
+        expect(repair!.prompt).toContain("Give rationale for each.");
         expect(repair!.diagnostics.issues).toEqual(expect.arrayContaining([expect.objectContaining({ path: "attentionResolutions", kind: "missing" })]));
         expect(repair!.paths).toContain("attentionResolutions");
       } else {
-        expect(captured!.prompt).not.toContain(ATTENTION_RECONCILIATION_PARAGRAPH);
+        expect(captured!.prompt).not.toContain(ATTENTION_RECONCILIATION_BLOCK);
         expect(captured!.prompt).not.toContain("label=attention-reconciliation");
         expect(captured!.prompt).toContain(STAGE10_MERGE_PARAGRAPH);
         expect(requiredFields).not.toContain("attentionResolutions");

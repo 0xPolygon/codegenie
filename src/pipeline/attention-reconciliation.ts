@@ -174,7 +174,7 @@ export function buildAttentionReconciliation(
       seenReads.add(key);
       allEvidence.push({ id: `repository/${packet.packetId}/${read.id}`, candidateId: `repository:${packet.packetId}`,
         kind: "excerpt", text: read.text, ...(read.path ? { path: read.path } : {}),
-        explanation: `Successful ${read.tool} at ${read.source}; packet ${packet.packetId}`,
+        explanation: `Successful ${read.tool} at ${read.source}; review ${packet.packetId}`,
         ...(read.lineRange ? { lineRange: read.lineRange } : {}), ...(read.lookupStatus ? { lookupStatus: read.lookupStatus } : {}),
         origin: "repository_tool", ...(read.symbols ? { symbols: read.symbols } : {}), source: read.source, verdict: "not_verified" });
     }
@@ -529,7 +529,7 @@ export function createAttentionResolutionRepair(schema: TSchema, original: Submi
   const baseline = structuredClone(cleaned.arguments) as Record<string, unknown>;
   return {
     schema: patchSchema, baseline, paths: ["attentionResolutions"], diagnostics: focusedRepairDiagnostics(schema, cleaned.arguments),
-    prompt: `Repair only attentionResolutions; return the complete replacement list. Assess every supplied concern exactly once. Compare with supplied evidence and published findings; use unresolved with a reason and empty supportingRefs when evidence cannot answer it. Resolved/narrowed decisions require independent supporting references. Preserve unanswered parts in narrowed remainingQuestion. All findings and their sources are retained unchanged.\n${errors.join("\n")}`,
+    prompt: `## Replace only attentionResolutions\n\nAssess every concern once against independent evidence and published findings. Use resolved or narrowed with supportingRefs. Preserve unanswered conditions in remainingQuestion when narrowing. Otherwise use unresolved with supportingRefs=[]. Give rationale for each. Keep all findings and sources unchanged.\n${errors.join("\n")}`,
     merge(values) {
       const cleaned = cleanupSubmitShape(patchSchema, values);
       const issues = submissionIssues(patchSchema, cleaned.arguments);

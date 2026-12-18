@@ -296,7 +296,7 @@ function rawAttentionHints(
         originalFiles: cleanStrings(uncertainty.files),
         droppedPaths: files.dropped,
         symbols: cleanStrings(uncertainty.symbols),
-        reason: "Packet reviewer could not resolve this question from the reviewed context.",
+        reason: "The hunk review left this question open.",
         suggestedLenses: [],
         confidence: "medium",
         packetId: result.packetId
@@ -522,7 +522,7 @@ function attentionNoteReason(group: AttentionHintGroup): string {
     .slice(0, 2);
   const related = relatedReasons.length > 0 ? ` Related reasons: ${relatedReasons.join(" ")}` : "";
   const grouped = group.count > 1
-    ? ` Grouped from ${group.count} related hints across ${group.packetIds.size} packet${group.packetIds.size === 1 ? "" : "s"}.`
+    ? ` Grouped from ${group.count} related hints across ${group.packetIds.size} review${group.packetIds.size === 1 ? "" : "s"}.`
     : "";
   return `${base}${related}${grouped}`.trim();
 }

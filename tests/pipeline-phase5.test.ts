@@ -330,15 +330,15 @@ describe("phase 5 pipeline regressions", () => {
           calls++;
           expect(request.prompt).toContain("attention-reconciliation");
           expect(request.prompt).toContain("policy-question/assumptions/0");
-          expect(request.prompt).toContain("Write the diagnosis-only summary from the composed conclusions");
-          expect(request.prompt).toContain("uninspected or truncated scope cannot establish repository-wide absence");
-          expect(request.prompt).toContain("test existence is not deployment");
-          expect(request.prompt).toContain("evidenceContexts, keyed by candidateId");
-          expect(request.prompt).toContain("Incomplete evidence for the whole question can still justify narrowing");
-          expect(request.prompt).toContain("keep all unanswered deployment, configuration, caller-contract or other conditions");
-          expect(request.prompt).toContain("Explanations of guards must agree with their branch conditions");
-          expect(request.prompt).toContain("explicitly scope a remedy-specific test to its assessed alternative");
-          expect(request.prompt).toContain("never invent a replacement test or remedy");
+          expect(request.prompt).toContain("Write a short diagnosis-only summary covering each conclusion once, scope and remaining uncertainty.");
+          expect(request.prompt).toContain("Partial inspection cannot prove repository-wide absence.");
+          expect(request.prompt).toContain("A test does not prove deployment.");
+          expect(request.prompt).toContain("Apply evidenceContexts by candidateId, including verdict, proofStatus and assumptions.");
+          expect(request.prompt).toContain("Use narrowed only for a partial answer.");
+          expect(request.prompt).toContain("Preserve every unanswered condition in remainingQuestion.");
+          expect(request.prompt).toContain("Check branch conditions, revisions and scope.");
+          expect(request.prompt).toContain("Scope each test to its assessed alternative.");
+          expect(request.prompt).toContain("Never edit assessments, invent, combine or strengthen remedies, or pin rejected behavior.");
           if (mode === "assessment") {
             expect(request.prompt).toContain('"sourceRef":"authorization/suggestedTest"');
             expect(request.prompt).toContain('"sourceField":"suggestionAssessment"');
@@ -453,8 +453,8 @@ describe("phase 5 pipeline regressions", () => {
     const result = await dedupeRankAndComposeReview({ verified: fixture.findings, verdicts: [] }, fakePlan(),
       { mode: "branch", repoRoot: "/repo", commits: [], rawDiff: "" }, fakeCoverage(), config(), telemetry, {
         promptBuilder: createPromptBuilder(fakeLensRegistry()), runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-          expect(request.prompt).toContain("do not still call it an open question");
-          expect(request.prompt).toContain("preserve uncertainty in both summary and findings");
+          expect(request.prompt).toContain("Stop calling it open.");
+          expect(request.prompt).toContain("Keep limitations visible in both summary and findings.");
           const response = { summary, composedFindings: [{ findingIds: fixture.findings.map(finding => finding.id),
             sections: fixture.sections, evidenceRefs: fixture.evidenceRefs, ...fixture.presentation, publication: "summary-only" }] };
           expect(request.validateSubmit?.(response as T)).toEqual({ ok: true });
@@ -1042,15 +1042,15 @@ describe("phase 5 pipeline regressions", () => {
       expect(groups.every(group => group.findings.every(finding => finding.proofAssessment === undefined))).toBe(true);
       expect(input.groupedFindingsJson.split("UNIQUE_HELPER_PROOF")).toHaveLength(2);
       const built = base.buildComposerPrompt(input);
-      expect(built.prompt).toContain("summary must be diagnosis-only");
-      expect(built.prompt).toContain("Impact and verification prose must not contain recommendation advice");
-      expect(built.prompt).toContain("Do not invent advice, strengthen a supported proposal");
-      expect(built.prompt).toContain("a caveat cannot authorize disputed advice");
-      expect(built.prompt).toContain("Distinguish counterevidence from missing verification");
-      expect(built.prompt).toContain("do not call differently worded alternatives identical");
-      expect(built.prompt).toContain("identify the conflicting observation and its supporting source");
-      expect(built.prompt).toContain("fix/test refs are not reconciliation targets");
-      expect(built.prompt).toContain("never scaffold values");
+      expect(built.prompt).toContain("Write a short diagnosis-only summary covering each conclusion once");
+      expect(built.prompt).toContain("Give advice only in fix and test.");
+      expect(built.prompt).toContain("Never edit assessments, invent, combine or strengthen remedies");
+      expect(built.prompt).toContain("Withhold disputed advice even with a caveat.");
+      expect(built.prompt).toContain("Missing checks, unverified alternatives and different labels alone do not contradict independent support.");
+      expect(built.prompt).toContain("Compare the actual requirements and predicates.");
+      expect(built.prompt).toContain("In verification name the conflicting observation and cite a valid verification source without repeating advice.");
+      expect(built.prompt).toContain("Target only verification sources and cite support within this group.");
+      expect(built.prompt).toContain("Omit placeholders, TODO, TBD");
       return built;
     } };
     const members = [helper, caller];
@@ -10844,9 +10844,10 @@ describe("phase 5 pipeline regressions", () => {
           }],
           extraToolNames: []
         });
+        expect(repairPrompt).toContain("## Repair the review format");
         expect(repairPrompt).toContain("Call `submit_composition` exactly once");
-        expect(repairPrompt).toContain("Do not output XML.");
-        expect(repairPrompt).toContain("Do not write `<parameter>` tags.");
+        expect(repairPrompt).toContain("No XML, <parameter> tags, outer Markdown fences or text outside the call.");
+        expect(repairPrompt).toContain("With concerns, return attentionResolutions once per concern.");
         expect(repairPrompt).toContain(finding.id);
         expect(repairPrompt).not.toContain("BAD_PRIOR_XML_BODY");
         return {
@@ -15211,7 +15212,7 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
         question: "Should this be migrated?",
         files: ["a.ts", "b.ts"],
         symbols: ["alpha", "beta"],
-        reason: expect.stringContaining("Grouped from 2 related hints across 2 packets."),
+        reason: expect.stringContaining("Grouped from 2 related hints across 2 reviews."),
         confidence: "high"
       })
     ]);
@@ -15282,7 +15283,7 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
       question: expect.stringContaining("session refresh preserves the tenant boundary"),
       files: ["auth/session.ts"],
       symbols: ["refreshSession"],
-      reason: expect.stringContaining("Grouped from 2 related hints across 2 packets."),
+      reason: expect.stringContaining("Grouped from 2 related hints across 2 reviews."),
       confidence: "medium"
     }));
   });
@@ -15352,7 +15353,7 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
     expect(result.needsHumanAttention[0]).toEqual(expect.objectContaining({
       files: ["workers/relay_tx.go", "workers/txn_status.go"],
       symbols: ["LockForStatusUpdate"],
-      reason: expect.stringContaining("Grouped from 3 related hints across 3 packets.")
+      reason: expect.stringContaining("Grouped from 3 related hints across 3 reviews.")
     }));
     expect(artifacts.get("human-attention-notes.json")).toMatchObject({
       mergeStats: {
@@ -15572,7 +15573,7 @@ it("does not treat a verify=false synthetic keep as verified for the low-confide
         question: "Can legacy clients omit the tenant id?",
         files: ["api/session.ts"],
         symbols: ["createSession"],
-        reason: "Packet reviewer could not resolve this question from the reviewed context.",
+        reason: "The hunk review left this question open.",
         confidence: "medium",
         sourcePacketIds: ["packet-unclear"]
       })

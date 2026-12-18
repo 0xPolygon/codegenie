@@ -882,7 +882,7 @@ function unknownComposedFindingIds(input: unknown, knownIds: Set<string>): strin
 
 function buildComposerSchemaRepairPrompt(input: LlmSchemaRepairInput, groups: FindingGroup[]): string {
   return [
-    "Repair the Stage 10 review-composition response for codegenie.",
+    "## Repair the review format",
     "",
     `Validation problem: ${input.error}`,
     "",
@@ -890,16 +890,13 @@ function buildComposerSchemaRepairPrompt(input: LlmSchemaRepairInput, groups: Fi
     "- Call `submit_composition` exactly once with schema-valid arguments.",
     "- Use only the verified finding IDs listed below.",
     "- Do not invent, remove, or re-review findings.",
-    "- Do not output XML.",
-    "- Do not write `<parameter>` tags.",
-    "- Do not wrap the tool call or its JSON arguments in Markdown code fences (fences are allowed inside section text values).",
-    "- Do not answer in prose outside the tool call.",
+    "- No XML, <parameter> tags, outer Markdown fences or text outside the call. Fences inside section text are allowed.",
     "- Do not ask for repository tools or more context.",
     "",
     "Schema constraints:",
     "- summary: string, 4000 characters or fewer; diagnosis, scope and uncertainty only, no remedies or test instructions.",
     "- composedFindings: array of objects { findingIds, sections, evidenceRefs, publication }; retainedSourceRefs, primaryEvidenceRefs and reconciliations are optional.",
-    "- attentionResolutions: when an attention inventory is supplied, assess every listed concern exactly once as resolved, narrowed, or unresolved. Resolved/narrowed require independent supportingRefs; unresolved may use [] and preserves the question. Compare published findings as well as other supplied evidence.",
+    "- With concerns, return attentionResolutions once per concern. Use resolved or narrowed with independent supportingRefs, or unresolved with [] to retain the question. Check supplied evidence and published findings.",
     "- findingIds: non-empty array of known finding IDs.",
     "- Write one concise current conclusion per section kind. Do not generate legacy finalBody.",
     "- Fix/test sections require supported current suggestion sources. Retain all other proposals in retainedSourceRefs; do not restate them in summary, impact or verification prose.",

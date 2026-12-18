@@ -182,7 +182,8 @@ describe("evidence-backed attention reconciliation", () => {
     expect(submissionIssues(schema, original)).toContainEqual({ path: "publication", kind: "unknown" });
     const repair = createAttentionResolutionRepair(schema, original, input)!;
     expect(repair.paths).toEqual(["attentionResolutions"]);
-    expect(repair.prompt).toContain("return the complete replacement list");
+    expect(repair.prompt).toContain("## Replace only attentionResolutions");
+    expect(repair.prompt).toContain("Assess every concern once against independent evidence and published findings.");
     const values = { attentionResolutions: [f.proposal, { concernId: input.inventory.concerns[1]!.id,
       disposition: "unresolved" as const, supportingRefs: [], rationale: "Deployment cannot be established." }] };
     const merged = repair.merge(values);
