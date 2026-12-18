@@ -74,7 +74,7 @@ import { createFieldRepair } from "../src/llm/field-repair.js";
 import type { CandidateFinding } from "../src/types.js";
 import { recoverStringWrappedVerifierFinding, VERIFIER_SUBMIT_EXAMPLE } from "../src/llm/verifier-submit-repair.js";
 import type { LlmSchemaInvalidSubmitRecoveryInput } from "../src/llm/llm-runner.js";
-import { clearRegisteredSecretsForTests, registerSecret, stripCredentials } from "../src/telemetry/redaction.js";
+import { clearRegisteredSecretsForTests, registerSecret, stripCredentials, stripCredentialsAtSink } from "../src/telemetry/redaction.js";
 import type { ToolDefinition } from "../src/llm/llm-runner.js";
 import { createPiCredentialStore, type PiAuthStorage, type ProviderAuthEntry } from "../src/provider/provider-services.js";
 import { getCodegeniePiModels } from "../src/provider/pi-ai-models.js";
@@ -6288,6 +6288,74 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(captured).toHaveLength(1);
     if (mode === "full") expect(captured[0]!.repositoryEvidence).toMatchObject([{ path: "store.ts", source: "base", text: "return db.list(tenantId);" }]);
     else expect(captured[0]!.repositoryEvidence).toBeUndefined();
+  });
+
+  it("retains trailing source code after Authorization headers in Stage 9 collected evidence and keeps sink JSON valid (#639)", async () => {
+    const rawSource = [
+      'export async function send(url: string, token: string, headers: Record<string, string>, payload: unknown) {',
+      '  const first = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) });',
+      '  const second = await fetch(url, { headers: { Authorization: "Bearer literal-fixture-secret", "x-trace": "trace-1" }, method: "POST" });',
+      "  return [first, second];",
+      "}"
+    ].join("\n");
+    const telemetry = fakeTelemetry();
+    const tool: ToolDefinition = {
+      name: "read_range",
+      description: "read",
+      parameters: Type.Object({ path: Type.String() }),
+      execute: async () => ({
+        text: rawSource,
+        rawSource,
+        sourceLineRange: [1, 5],
+        meta: { backend: "text", precision: "exact", degraded: false, sourceUsed: "head", deliveryStatus: "full", lookupStatus: "found" }
+      })
+    };
+    const adapter = scriptedAdapter([
+      assistant([{ type: "toolCall", id: "source-auth", name: "read_range", arguments: { path: "src/client.ts" } }]),
+      assistant([validSubmitReviewCall("done")])
+    ]);
+    const runner = createPiRunner({
+      llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: telemetry.recorder,
+      logger: fakeLogger(),
+      runSignal: new AbortController().signal,
+      adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+    });
+    const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
+    await runner.runStructured({
+      ...submitReviewRequest("auth-evidence"),
+      tools: [tool],
+      onToolResults: results => captured.push(...results),
+      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 4_000 }
+    });
+
+    const retained = captured[0]?.repositoryEvidence;
+    expect(retained).toHaveLength(1);
+    const retainedText = retained![0]!.text;
+    expect(retainedText).toContain('Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers');
+    expect(retainedText).toContain("body: JSON.stringify(payload), signal: AbortSignal.timeout(5000)");
+    expect(retainedText).toContain('Authorization: "Bearer [redacted:pattern]", "x-trace": "trace-1" }, method: "POST"');
+    expect(retainedText).not.toContain("literal-fixture-secret");
+
+    // Round-trip the serialized collected-source-evidence JSON block through sink redaction.
+    const serializedEvidence = JSON.stringify(retained, null, 2);
+    const persisted = stripCredentialsAtSink({
+      stage: 9,
+      request: {
+        messages: [{
+          role: "user",
+          content: "````untrusted-data label=collected-source-evidence\n"
+            + serializedEvidence
+            + "\n````\nEnd of collected-source-evidence data block."
+        }]
+      }
+    });
+    const content = persisted.request.messages[0]!.content;
+    const block = content
+      .slice(content.indexOf("label=collected-source-evidence\n") + "label=collected-source-evidence\n".length, content.indexOf("\n````\nEnd of collected-source-evidence"));
+    const reparsed = JSON.parse(block) as Array<{ text: string }>;
+    expect(reparsed[0]!.text).toBe(retainedText);
   });
 
   it.each(["src/guard.ts", "src/"])("retains the read_definition body as evidence and records scope for %s", async path => {

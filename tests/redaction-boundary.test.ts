@@ -147,3 +147,109 @@ describe("redaction before text caps", () => {
     expect(truncateDiagnostic(value)).toBe(value.slice(0, 2_000) + "\n[validation error truncated by codegenie]");
   });
 });
+
+describe("Authorization header redaction (#639)", () => {
+  it.each([
+    ["raw Bearer", "Authorization: Bearer private-token-value", "Authorization: Bearer [redacted:pattern]"],
+    ["raw Basic", "Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic [redacted:pattern]"],
+    ["raw Token", "Authorization: Token ghp_12345678901234567890", "Authorization: Token [redacted:pattern]"],
+    ["Rails Token params", 'Authorization: Token token="abc123", nonce="xyz789"', "Authorization: Token [redacted:pattern]"],
+    ["raw ApiKey", "Authorization: ApiKey my-api-key-999999", "Authorization: ApiKey [redacted:pattern]"],
+    ["raw OAuth 1.0a", 'Authorization: OAuth realm="Photos", oauth_consumer_key="dpf43", oauth_signature="tR3+Ty81"', "Authorization: OAuth [redacted:pattern]"],
+    ["raw unschemed", "Authorization: raw-secret-token-value", "Authorization: [redacted:pattern]"],
+    ["raw unschemed short", "Authorization: k", "Authorization: [redacted:pattern]"],
+    ["auth= assignment", 'const authorization = "my-secret-val";', 'const authorization = "[redacted:pattern]";'],
+    ["JSON quoted Bearer", '{"Authorization": "Bearer short-tok", "Accept": "*/*"}', '{"Authorization": "Bearer [redacted:pattern]", "Accept": "*/*"}'],
+    ["JSON escaped Bearer+newline", '"Authorization: Bearer secret123\\n  content-type: text/plain"', '"Authorization: Bearer [redacted:pattern]\\n  content-type: text/plain"'],
+    ["JSON escaped pre-redacted", '"Authorization: Bearer [redacted:pattern]\\n  content-type: text/plain"', '"Authorization: Bearer [redacted:pattern]\\n  content-type: text/plain"'],
+    ["curl -H Bearer", 'curl -H "Authorization: Bearer my-secret-token" -X POST https://api.example.com/v1/boxes', 'curl -H "Authorization: Bearer [redacted:pattern]" -X POST https://api.example.com/v1/boxes'],
+    ["curl -H Basic", "curl -H 'Authorization: Basic dXNlcjpwYXNz' https://api.example.com", "curl -H 'Authorization: Basic [redacted:pattern]' https://api.example.com"],
+    ["stderr trailing text", "HTTP 401 Authorization: Bearer super-secret-token while calling /v1/run", "HTTP 401 Authorization: Bearer [redacted:pattern] while calling /v1/run"],
+    ["short Bearer token", "Authorization: Bearer k", "Authorization: Bearer [redacted:pattern]"],
+    ["TS template literal", 'const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) });', 'const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) });'],
+    ["TS string concat", 'headers: { Authorization: "Bearer " + apiKey, "X-Trace": traceId }', 'headers: { Authorization: "Bearer " + apiKey, "X-Trace": traceId }'],
+    ["Shell curl $TOKEN", 'curl -sS -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" "$URL/v1/boxes"', 'curl -sS -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" "$URL/v1/boxes"'],
+    ["Shell curl ${TOKEN}", 'curl -H "Authorization: Bearer ${TOKEN}" --max-time 10 "$ENDPOINT"', 'curl -H "Authorization: Bearer ${TOKEN}" --max-time 10 "$ENDPOINT"'],
+    ["Doc placeholder", "Pass `Authorization: Bearer <token>` and `Content-Type: application/json`.", "Pass `Authorization: Bearer <token>` and `Content-Type: application/json`."],
+    ["Already registered secret", "Authorization: Bearer [redacted:secret] extra text", "Authorization: Bearer [redacted:secret] extra text"],
+    ["JS quoted literal + trailing", 'fetch(u, { headers: { Authorization: "Bearer test-token" }, method: "POST", body: "{}" })', 'fetch(u, { headers: { Authorization: "Bearer [redacted:pattern]" }, method: "POST", body: "{}" })'],
+    ["TS unquoted id + trailing", 'headers: { Authorization: authHeader, "content-type": "application/json" }, body', 'headers: { Authorization: [redacted:pattern], "content-type": "application/json" }, body'],
+    ["TS type req", "type Req = { Authorization: string; body: unknown };", "type Req = { Authorization: [redacted:pattern]; body: unknown };"],
+    ["JSON-escaped object", '{\\"Authorization\\": \\"Bearer secret-123\\", \\"Accept\\": \\"*/*\\"}', '{\\"Authorization\\": \\"Bearer [redacted:pattern]\\", \\"Accept\\": \\"*/*\\"}'],
+    ["JSON-escaped template", '{\\"Authorization\\": `Bearer ${token}`, \\"content-type\\": \\"application/json\\"}', '{\\"Authorization\\": `Bearer ${token}`, \\"content-type\\": \\"application/json\\"}'],
+    ["Digest raw", 'Authorization: Digest username="Mufasa", realm="http-auth@example.org", response="6629fae49393a05397450978507c4ef1"', "Authorization: Digest [redacted:pattern]"],
+    ["Digest quoted JS", 'headers: { Authorization: "Digest username=\\"Mufasa\\", response=\\"6629fae4\\"", Accept: "*/*" }', 'headers: { Authorization: "Digest [redacted:pattern]", Accept: "*/*" }'],
+    ["Digest curl single-quoted", "curl -H 'Authorization: Digest username=\"Mufasa\", response=\"6629fae4\"' https://api.example.com", "curl -H 'Authorization: Digest [redacted:pattern]' https://api.example.com"],
+    ["AWS SigV4 raw", "Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=fe5f80f77d5fa3beca038a248ff027d0445342fe2855ddc963176630326f1024", "Authorization: AWS4-HMAC-SHA256 [redacted:pattern]"],
+    ["AWS SigV4 quoted JSON", '{"Authorization": "AWS4-HMAC-SHA256 Credential=AKIA..., SignedHeaders=host, Signature=deadbeef", "Host": "s3.amazonaws.com"}', '{"Authorization": "AWS4-HMAC-SHA256 [redacted:pattern]", "Host": "s3.amazonaws.com"}'],
+    ["Hawk raw", 'Authorization: Hawk id="dh37fgj492je", ts="1353832234", nonce="j4h3g2", mac="6R4rV5iE+NPoym+WwjeHzjAGXUtLNIxmo1vpMofpLAE="', "Authorization: Hawk [redacted:pattern]"],
+    ["Hawk curl escaped quotes", 'curl -H "Authorization: Hawk id=\\"dh37\\", mac=\\"6R4rV5iE\\"" https://api.example.com', 'curl -H "Authorization: Hawk [redacted:pattern]" https://api.example.com'],
+    ["Negotiate raw", "Authorization: Negotiate YIIFegYGKwYBBQUCoIIFbjCCBWqgJDAiBgkqhkiC9xIBAgIGCSqGSIb3EgECAgYKKwYBBAGCNwICHg==", "Authorization: Negotiate [redacted:pattern]"],
+    ["Negotiate quoted", 'headers: { Authorization: "Negotiate YIIFeg==", Accept: "*/*" }', 'headers: { Authorization: "Negotiate [redacted:pattern]", Accept: "*/*" }'],
+    ["NTLM raw", "Authorization: NTLM TlRMTVNTUAADAAAAGAAYAHIAAAAYABgAigAAABQAFABAAAAADgAOAFQAAAAWABYAYgAAAAAAAACiAAAABYKIogUBKAoAAAAP", "Authorization: NTLM [redacted:pattern]"],
+    ["Unknown scheme raw", "Authorization: CustomScheme part1=secretA part2=secretB", "Authorization: [redacted:pattern]"],
+    ["Unknown scheme quoted", 'headers: { Authorization: "CustomScheme part1=secretA part2=secretB", Accept: "*/*" }', 'headers: { Authorization: "[redacted:pattern]", Accept: "*/*" }'],
+    ["Multi-part Bearer in quotes", 'headers: { Authorization: "Bearer tok1 tok2", Accept: "*/*" }', 'headers: { Authorization: "Bearer [redacted:pattern]", Accept: "*/*" }'],
+    ["Literal secret in backtick", 'headers: { Authorization: `Bearer hardcoded-secret-123`, Accept: "*/*" }', 'headers: { Authorization: `Bearer [redacted:pattern]`, Accept: "*/*" }'],
+    ["Mixed literal+interp backtick", 'headers: { Authorization: `Bearer hardcoded-secret-${id}`, Accept: "*/*" }', 'headers: { Authorization: `Bearer [redacted:pattern]`, Accept: "*/*" }'],
+    ["Mixed $VAR+literal in quotes", 'curl -H "Authorization: Bearer $API_TOKEN leaked-secret" https://api.example.com', 'curl -H "Authorization: Bearer [redacted:pattern]" https://api.example.com'],
+    ["Non-header identifier suffix", 'const reAuthorization: string = "ok";', 'const reAuthorization: string = "ok";']
+  ])("redacts only the secret value and preserves trailing code: %s", (_label, input, expected) => {
+    expect(stripCredentials(input)).toBe(expected);
+    // Redaction must be idempotent across repeated passes (e.g. model-facing then sink).
+    expect(stripCredentialsAtSink(stripCredentials(input))).toBe(expected);
+  });
+
+  it("redacts multi-line folded and backtick header values without eating subsequent headers or sibling JS properties", () => {
+    const foldedDigest = [
+      'Authorization: Digest username="Mufasa",',
+      '  realm="http-auth@example.org",',
+      '  response="6629fae49393a05397450978507c4ef1"',
+      "Content-Type: application/json"
+    ].join("\n");
+    expect(stripCredentials(foldedDigest)).toBe("Authorization: Digest [redacted:pattern]\nContent-Type: application/json");
+
+    const foldedAws4 = [
+      "Authorization: AWS4-HMAC-SHA256",
+      "  Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,",
+      "  SignedHeaders=host;x-amz-date,",
+      "  Signature=fe5f80f77d5fa3beca038a248ff027d0445342fe2855ddc963176630326f1024",
+      "Host: s3.amazonaws.com"
+    ].join("\n");
+    expect(stripCredentials(foldedAws4)).toBe("Authorization: [redacted:pattern]\nHost: s3.amazonaws.com");
+
+    const multilineBacktick = 'headers: { Authorization: `Digest username="Mufasa",\n  response="6629fae4"`, Accept: "*/*" }';
+    expect(stripCredentials(multilineBacktick)).toBe('headers: { Authorization: `Digest [redacted:pattern]`, Accept: "*/*" }');
+
+    const multilineJsObject = 'const headers = {\n  Authorization: authHeader,\n  "content-type": "application/json",\n};';
+    expect(stripCredentials(multilineJsObject)).toBe('const headers = {\n  Authorization: [redacted:pattern],\n  "content-type": "application/json",\n};');
+  });
+
+  it("keeps credentialSafeCut retreats bounded to the token instead of retreating through trailing code", () => {
+    const line = 'const res = fetch(u, { headers: { Authorization: "Bearer secret-token-123", "content-type": "application/json" }, body });';
+    const insideToken = line.indexOf("token-123");
+    const afterToken = line.indexOf('"content-type"') + 5;
+    expect(credentialSafeCut(line, insideToken)).toBe(line.indexOf("Authorization"));
+    expect(credentialSafeCut(line, afterToken)).toBe(afterToken);
+  });
+
+  it("keeps persisted JSON payloads valid when sink redaction encounters Authorization headers", () => {
+    const payloads = [
+      { text: "Authorization: Bearer secret-token-123\nContent-Type: application/json", secret: "secret-token-123", keep: "Content-Type: application/json" },
+      { text: 'line 1\nAuthorization: Digest username="Mufasa", response="6629fae4"\nContent-Type: application/json', secret: "6629fae4", keep: "Content-Type: application/json" },
+      { text: 'line 1\nAuthorization: Digest username="Mufasa", response="6629fae4"', secret: "6629fae4", keep: "line 1" },
+      { text: 'headers: { Authorization: "Digest username=\\"Mufasa\\", response=\\"6629fae4\\"", Accept: "*/*" }\nconst x = 1;', secret: "6629fae4", keep: 'Accept: "*/*"' },
+      { text: 'const r = await fetch(u, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" }, body });', secret: null, keep: "Bearer ${token}" },
+      { text: "line 1\nAuthorization: AWS4-HMAC-SHA256\n  Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,\n  Signature=deadbeef1234\nHost: s3.amazonaws.com", secret: "deadbeef1234", keep: "Host: s3.amazonaws.com" }
+    ];
+    for (const payload of payloads) {
+      const embeddedJson = JSON.stringify([{ path: "src/client.ts", text: payload.text }], null, 2);
+      const redactedWrapper = stripCredentialsAtSink({ prompt: `prefix\n${embeddedJson}\nsuffix` });
+      const extracted = redactedWrapper.prompt.slice("prefix\n".length, -"\nsuffix".length);
+      const parsed = JSON.parse(extracted) as Array<{ path: string; text: string }>;
+      expect(parsed[0]!.path).toBe("src/client.ts");
+      expect(parsed[0]!.text).toContain(payload.keep);
+      if (payload.secret) expect(parsed[0]!.text).not.toContain(payload.secret);
+    }
+  });
+});

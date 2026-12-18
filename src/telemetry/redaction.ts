@@ -3,9 +3,27 @@ const registeredSecrets = new Set<string>();
 const sinkOnlySecrets = new Set<string>();
 
 const URL_USERINFO_PATTERN = /(\b[a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi;
-const AUTH_HEADER_PATTERN = /\b(Authorization\s*:\s*)([^\r\n]+)/gi;
+const AUTH_HEADER_START_PATTERN = /(?:\b|(?<=\\[nrt]))Authorization(?:\\?['"])?[ \t]*:[ \t]*/gi;
+const AUTH_SINGLE_TOKEN_SCHEME_RE = /^(?:Bearer|Basic|Token|ApiKey|Bot)[ \t]+/i;
+const AUTH_MULTI_PART_SCHEME_RE = /^(?:Digest|AWS4-HMAC-SHA256|Hawk|Negotiate|NTLM|OAuth)(?:[ \t]+|$)/i;
+const AUTH_QUOTED_SCHEME_RE =
+  /^(?:Bearer|Basic|Token|ApiKey|Bot|Digest|AWS4-HMAC-SHA256|Hawk|Negotiate|NTLM|OAuth)[ \t]+/i;
+const AUTH_SCHEME_ONLY_RE =
+  /^(?:Bearer|Basic|Token|ApiKey|Bot|Digest|AWS4-HMAC-SHA256|Hawk|Negotiate|NTLM|OAuth)[ \t]+$/i;
+const AUTH_KEY_VALUE_PARAM_RE = /^[A-Za-z0-9_-]+=(?:\\?['"]|[A-Za-z0-9_-]|[^=\s]*[,;])/;
+const AUTH_PRESERVED_PLACEHOLDER_SRC =
+  String.raw`(?:\$\{[^}\r\n]+\}|\$[A-Za-z_][A-Za-z0-9_]*|<[A-Za-z_][^>\r\n]*>|\[redacted(?::[a-z0-9_-]+)?\])`;
+const AUTH_PRESERVED_PLACEHOLDER_RE = new RegExp(`^${AUTH_PRESERVED_PLACEHOLDER_SRC}$`, "i");
+const AUTH_PRESERVED_PLACEHOLDER_PREFIX_RE = new RegExp(
+  String.raw`^${AUTH_PRESERVED_PLACEHOLDER_SRC}(?=$|[\s'"` + "`" + String.raw`,})\];<>\\])`,
+  "i"
+);
+const AUTH_PRESERVED_QUOTED_VALUE_RE = new RegExp(
+  String.raw`^(?:(?:Bearer|Basic|Token|ApiKey|Bot|Digest|AWS4-HMAC-SHA256|Hawk|Negotiate|NTLM|OAuth)[ \t]+)?${AUTH_PRESERVED_PLACEHOLDER_SRC}$`,
+  "i"
+);
 const TOKEN_ASSIGNMENT_PATTERN =
-  /\b(api[_-]?key|apikey|secret|token|password|passwd|authorization)\b(\s*[:=]\s*['"]?)([^\s'",}]{6,})/gi;
+  /\b(?:(api[_-]?key|apikey|secret|token|password|passwd)(\s*[:=]\s*['"]?)|(authorization)(\s*=\s*['"]?))(?!\[redacted(?::[a-z0-9_-]+)?\])([^\s'",}\\]{6,})/gi;
 const GITHUB_TOKEN_PATTERN = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b/g;
 const GITHUB_PAT_PATTERN = /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g;
 const OPENAI_STYLE_TOKEN_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}\b/g;
@@ -13,8 +31,8 @@ const AWS_ACCESS_KEY_PATTERN = /\bAKIA[0-9A-Z]{16}\b/g;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
 const BEARER_VALUE_PATTERN = /\b(Bearer\s+)[A-Za-z0-9._~+/-]{20,}={0,2}\b/gi;
 const CREDENTIAL_RULES: Array<[RegExp, string]> = [
-  [URL_USERINFO_PATTERN, "$1[redacted]@"], [AUTH_HEADER_PATTERN, "$1[redacted:pattern]"],
-  [TOKEN_ASSIGNMENT_PATTERN, "$1$2[redacted:pattern]"], [GITHUB_TOKEN_PATTERN, "[redacted:pattern]"],
+  [URL_USERINFO_PATTERN, "$1[redacted]@"],
+  [TOKEN_ASSIGNMENT_PATTERN, "$1$3$2$4[redacted:pattern]"], [GITHUB_TOKEN_PATTERN, "[redacted:pattern]"],
   [GITHUB_PAT_PATTERN, "[redacted:pattern]"], [OPENAI_STYLE_TOKEN_PATTERN, "[redacted:pattern]"],
   [AWS_ACCESS_KEY_PATTERN, "[redacted:pattern]"], [JWT_PATTERN, "[redacted:pattern]"],
   [BEARER_VALUE_PATTERN, "$1[redacted:pattern]"]
@@ -73,6 +91,10 @@ export function credentialSafeCut(text: string, index: number): number {
       spans.push([start, start + secret.length]);
     }
   }
+  for (const span of findAuthHeaderSpans(text)) {
+    if (span.start >= index) break;
+    spans.push([span.start, span.end]);
+  }
   // Run patterns on the original text to preserve word boundaries and detect
   // values that extend beyond a fixed lookaround window.
   for (const [pattern] of CREDENTIAL_RULES) {
@@ -122,7 +144,8 @@ export function redactThenTruncate(text: string, maxChars: number, marker = "", 
     const token = tail[0];
     const credentialPrefix = /^(?:sk-|gh[pousr]_|github_pat_|AKIA|eyJ)/u.test(token);
     const context = prefix.slice(0, tail.index);
-    const credentialContext = /(?:\bBearer\s+|\bAuthorization\s*:\s*|\b(?:api[_-]?key|apikey|secret|token|password|passwd|authorization)\s*[:=]\s*['"]?)$/iu.test(context)
+    const credentialContext =
+      /(?:\b(?:Bearer|Basic|Token|ApiKey|Bot|Digest|AWS4-HMAC-SHA256|Hawk|Negotiate|NTLM|OAuth)\s+|\bAuthorization\s*:\s*['"]?|\b(?:api[_-]?key|apikey|secret|token|password|passwd|authorization)\s*[:=]\s*['"]?)$/iu.test(context)
       || /^(?:api[_-]?key|apikey|secret|token|password|passwd|authorization)=/iu.test(token);
     if (credentialPrefix || credentialContext) redactStart = Math.min(redactStart, tail.index);
   }
@@ -234,6 +257,7 @@ function stripString(input: string, sink: boolean): string {
   if (!sink) {
     let output = input;
     for (const secret of registeredSecrets) output = output.split(secret).join("[redacted:secret]");
+    output = redactAuthHeaders(output);
     for (const [pattern, replacement] of CREDENTIAL_RULES) output = output.replace(pattern, replacement);
     return output;
   }
@@ -254,8 +278,265 @@ function stripString(input: string, sink: boolean): string {
   }
   output += input.slice(offset);
 
+  output = redactAuthHeaders(output);
   for (const [pattern, replacement] of CREDENTIAL_RULES) output = output.replace(pattern, replacement);
   return output;
+}
+
+type AuthHeaderSpan = { start: number; redactFrom: number; end: number };
+
+function countBackslashes(text: string, idx: number): number {
+  let bs = 0;
+  while (idx + bs < text.length && text[idx + bs] === "\\") bs++;
+  return bs;
+}
+
+function countPrecedingBackslashes(text: string, idx: number): number {
+  let bs = 0;
+  while (idx - 1 - bs >= 0 && text[idx - 1 - bs] === "\\") bs++;
+  return bs;
+}
+
+function isEscapedNewline(text: string, idx: number): boolean {
+  return text[idx] === "\\" && (text[idx + 1] === "n" || text[idx + 1] === "r")
+    && countPrecedingBackslashes(text, idx) % 2 === 0;
+}
+
+function scanQuotedAuthEnd(text: string, start: number, quote: string): { end: number; closed: boolean } {
+  let i = start;
+  const allowMultiline = quote === "`";
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (!allowMultiline && (ch === "\r" || ch === "\n")) return { end: i, closed: false };
+    if (ch === "\\") {
+      const bs = countBackslashes(text, i);
+      const next = text[i + bs];
+      if (bs === 1 && (next === "n" || next === "r")) return { end: i, closed: false };
+      if (quote === '\\"' && next === '"' && bs % 4 === 1) return { end: i + bs - 1, closed: true };
+      if (bs % 2 === 1 && i + bs < text.length) {
+        i += bs + 1;
+        continue;
+      }
+      i += bs;
+      continue;
+    }
+    if (quote === '\\"' && ch === '"') return { end: i, closed: false };
+    if (quote !== '\\"' && ch === quote) return { end: i, closed: true };
+    i++;
+  }
+  return { end: i, closed: false };
+}
+
+function hasLaterUnescapedDoubleQuoteOnLine(text: string, from: number): boolean {
+  let i = from;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "\r" || ch === "\n") return false;
+    if (ch === "\\") {
+      const bs = countBackslashes(text, i);
+      const next = text[i + bs];
+      if (bs === 1 && (next === "n" || next === "r")) return false;
+      i += bs + (bs % 2 === 1 && i + bs < text.length ? 1 : 0);
+      continue;
+    }
+    if (ch === '"') return true;
+    i++;
+  }
+  return false;
+}
+
+function scanUnquotedAuthLineEnd(text: string, start: number): number {
+  let i = start;
+  let inDoubleQuote = false;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "\r" || ch === "\n") return i;
+    if (ch === "\\") {
+      const bs = countBackslashes(text, i);
+      const next = text[i + bs];
+      if (bs === 1 && (next === "n" || next === "r")) return i;
+      i += bs + (bs % 2 === 1 && i + bs < text.length ? 1 : 0);
+      continue;
+    }
+    if (ch === '"') {
+      if (inDoubleQuote) {
+        inDoubleQuote = false;
+      } else if (hasLaterUnescapedDoubleQuoteOnLine(text, i + 1)) {
+        inDoubleQuote = true;
+      } else {
+        return i;
+      }
+    }
+    i++;
+  }
+  return i;
+}
+
+function isFoldedAuthContinuationLine(line: string): boolean {
+  if (!/^[ \t]+\S/.test(line)) return false;
+  const trimmed = line.trim();
+  if (/^(?:[}\])]|\/\/|\/\*|\.\.\.)/.test(trimmed)) return false;
+  if (/^(?:(?:\\?['"])?[A-Za-z0-9_$-]+(?:\\?['"])?)\s*:/.test(trimmed)) return false;
+  if (/^(?:return|const|let|var|if|for|while|function|async|await|import|export|throw|try|catch)\b/.test(trimmed)) return false;
+  return true;
+}
+
+function extendFoldedAuthLines(text: string, pos: number): number {
+  let end = pos;
+  while (end < text.length) {
+    let nlLen = 0;
+    if (text[end] === "\r" && text[end + 1] === "\n") nlLen = 2;
+    else if (text[end] === "\n" || text[end] === "\r") nlLen = 1;
+    else if (isEscapedNewline(text, end)) nlLen = 2;
+    else break;
+
+    const nextStart = end + nlLen;
+    const nextEnd = scanUnquotedAuthLineEnd(text, nextStart);
+    if (!isFoldedAuthContinuationLine(text.slice(nextStart, nextEnd))) break;
+    end = nextEnd;
+  }
+  return end;
+}
+
+function findAuthHeaderSpans(text: string): AuthHeaderSpan[] {
+  const spans: AuthHeaderSpan[] = [];
+  AUTH_HEADER_START_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AUTH_HEADER_START_PATTERN.exec(text)) !== null) {
+    const headerStart = match.index;
+    if (headerStart > 0 && /[A-Za-z0-9_]/.test(text[headerStart - 1]!)) {
+      if (headerStart < 2 || countPrecedingBackslashes(text, headerStart - 1) % 2 === 0) continue;
+    }
+
+    const valueStart = headerStart + match[0].length;
+    const hasKeyCloseQuote = /['"]/.test(match[0]);
+
+    let enclosingQuote: string | null = null;
+    if (!hasKeyCloseQuote && headerStart > 0) {
+      if (headerStart >= 2 && text[headerStart - 1] === '"' && countPrecedingBackslashes(text, headerStart - 1) % 2 === 1) {
+        enclosingQuote = '\\"';
+      } else if (text[headerStart - 1] === '"' || text[headerStart - 1] === "'" || text[headerStart - 1] === "`") {
+        enclosingQuote = text[headerStart - 1]!;
+      }
+    }
+
+    let valueQuote: string | null = null;
+    let contentStart = valueStart;
+    if (!enclosingQuote) {
+      if (text.startsWith('\\"', valueStart)) {
+        valueQuote = '\\"';
+        contentStart = valueStart + 2;
+      } else if (text[valueStart] === '"' || text[valueStart] === "'" || text[valueStart] === "`") {
+        valueQuote = text[valueStart]!;
+        contentStart = valueStart + 1;
+      }
+    }
+
+    const activeQuote = enclosingQuote ?? valueQuote;
+    if (activeQuote) {
+      let { end, closed } = scanQuotedAuthEnd(text, contentStart, activeQuote);
+      if (activeQuote === "`" && !closed) {
+        end = scanUnquotedAuthLineEnd(text, contentStart);
+      }
+      if (!closed) {
+        end = extendFoldedAuthLines(text, end);
+      }
+      const raw = text.slice(contentStart, end);
+      if (raw.trim().length === 0 || AUTH_SCHEME_ONLY_RE.test(raw) || AUTH_PRESERVED_QUOTED_VALUE_RE.test(raw)) {
+        continue;
+      }
+      const schemeMatch = AUTH_QUOTED_SCHEME_RE.exec(raw);
+      const redactFrom = schemeMatch ? contentStart + schemeMatch[0].length : contentStart;
+      spans.push({ start: headerStart, redactFrom, end });
+      AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, end);
+      continue;
+    }
+
+    const lineEnd = scanUnquotedAuthLineEnd(text, contentStart);
+    const lineSlice = text.slice(contentStart, lineEnd);
+
+    if (lineSlice.trim().length === 0) {
+      const foldedEnd = extendFoldedAuthLines(text, lineEnd);
+      if (foldedEnd > lineEnd) {
+        spans.push({ start: headerStart, redactFrom: contentStart, end: foldedEnd });
+        AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, foldedEnd);
+      }
+      continue;
+    }
+
+    const singleScheme = AUTH_SINGLE_TOKEN_SCHEME_RE.exec(lineSlice);
+    if (singleScheme) {
+      const afterScheme = contentStart + singleScheme[0].length;
+      const rest = text.slice(afterScheme, lineEnd);
+      if (AUTH_PRESERVED_PLACEHOLDER_PREFIX_RE.test(rest)) continue;
+      if (AUTH_KEY_VALUE_PARAM_RE.test(rest)) {
+        const foldedEnd = extendFoldedAuthLines(text, lineEnd);
+        spans.push({ start: headerStart, redactFrom: afterScheme, end: foldedEnd });
+        AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, foldedEnd);
+        continue;
+      }
+      const tokMatch = /^([^\s'"`,})\];<>\\]+)/.exec(rest);
+      if (!tokMatch) {
+        const foldedEnd = extendFoldedAuthLines(text, lineEnd);
+        if (foldedEnd > lineEnd) {
+          spans.push({ start: headerStart, redactFrom: afterScheme, end: foldedEnd });
+          AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, foldedEnd);
+        }
+        continue;
+      }
+      let end = afterScheme + tokMatch[1]!.length;
+      if (text.slice(end, lineEnd).trim().length === 0) {
+        end = extendFoldedAuthLines(text, lineEnd);
+      }
+      spans.push({ start: headerStart, redactFrom: afterScheme, end });
+      AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, end);
+      continue;
+    }
+
+    const multiScheme = AUTH_MULTI_PART_SCHEME_RE.exec(lineSlice);
+    if (multiScheme) {
+      const afterScheme = contentStart + multiScheme[0].length;
+      const rest = text.slice(afterScheme, lineEnd).trim();
+      const foldedEnd = extendFoldedAuthLines(text, lineEnd);
+      if (foldedEnd === lineEnd && (rest.length === 0 || AUTH_PRESERVED_PLACEHOLDER_RE.test(rest))) {
+        continue;
+      }
+      const redactFrom = /[ \t]$/.test(multiScheme[0]) ? afterScheme : contentStart;
+      spans.push({ start: headerStart, redactFrom, end: foldedEnd });
+      AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, foldedEnd);
+      continue;
+    }
+
+    if (AUTH_PRESERVED_PLACEHOLDER_PREFIX_RE.test(lineSlice)) continue;
+
+    const singleToken = /^([^\s'"`,})\];<>\\]+)[ \t]*(?:[,})\];]|$)/.exec(lineSlice);
+    if (singleToken) {
+      let end = contentStart + singleToken[1]!.length;
+      if (text.slice(end, lineEnd).trim().length === 0) {
+        end = extendFoldedAuthLines(text, lineEnd);
+      }
+      spans.push({ start: headerStart, redactFrom: contentStart, end });
+      AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, end);
+      continue;
+    }
+
+    const foldedEnd = extendFoldedAuthLines(text, lineEnd);
+    spans.push({ start: headerStart, redactFrom: contentStart, end: foldedEnd });
+    AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, foldedEnd);
+  }
+  return spans;
+}
+
+function redactAuthHeaders(text: string): string {
+  const spans = findAuthHeaderSpans(text);
+  if (spans.length === 0) return text;
+  let out = "";
+  let offset = 0;
+  for (const span of spans) {
+    out += text.slice(offset, span.redactFrom) + "[redacted:pattern]";
+    offset = span.end;
+  }
+  return out + text.slice(offset);
 }
 
 function stableInspectableText(input: unknown): string {
