@@ -10,7 +10,7 @@ import { hasSearchContext, MAX_QUERY_CHARS, SearchBudgetError, searchContextPosi
 import { buildFindUsagesTool } from "./usage-tool.js";
 import { MAX_SMALL_SOURCE_CHARS } from "../repo/source-file-map.js";
 import { buildReadDefinitionTool } from "./definition-tool.js";
-import { findUsagesLookupNote } from "../repo/definition-page.js";
+import { definitionDiscoveryNote } from "../repo/definition-page.js";
 import type { ReadChangeInput } from "../repo/read-change.js";
 import { LineRangeSchema } from "./line-range-schema.js";
 import { stripCredentialsAtSink } from "../telemetry/redaction.js";
@@ -147,7 +147,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
   if (options.toolSurface === "six") {
     return SIX_TOOL_NAMES.map(name => sixToolFactories[name]!(tools, options));
   }
-  const usesFindUsages = options.stage === 7;
+  const currentStage7 = options.stage === 7;
   const searchParameters = Type.Object({
     query: Type.String({ minLength: 1, maxLength: MAX_QUERY_CHARS }),
     pathGlob: Type.Optional(Type.String({ minLength: 1 })),
@@ -230,7 +230,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     {
       name: "find_definition",
       description: 'Find definition candidates for an exact symbol name, optionally constrained by pathGlob. Pass source as {"kind":"head"} (default), {"kind":"base"}, or {"kind":"auto"} (searches head then base for renamed or deleted symbols). Without syntax support, candidates are text matches, not proven definitions; inspect their source with read_range.',
-      ...(usesFindUsages ? { resultCacheScope: () => "find-usages-hints" } : {}),
+      ...(currentStage7 ? { resultCacheScope: () => "search-files-hints" } : {}),
       parameters: Type.Object(
         {
           symbolName: Type.String({ minLength: 1, maxLength: 200 }),
@@ -242,8 +242,8 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
       execute: (args, signal) => wrapTool(signal, async () => {
         const input = args as { symbolName: string; pathGlob?: string; source?: SymbolLookupSourceSelector };
         const result = await runWithoutFacadeRecording(tools, () => tools.findDefinition(input.symbolName, optionalOptions({ pathGlob: input.pathGlob, source: input.source })));
-        const lookupMeta = usesFindUsages && result.meta.lookupNote !== undefined
-          ? { ...result.meta, lookupNote: findUsagesLookupNote(result.meta.lookupNote) }
+        const lookupMeta = currentStage7 && result.meta.lookupNote !== undefined
+          ? { ...result.meta, lookupNote: definitionDiscoveryNote(result.meta.lookupNote, "search_files") }
           : result.meta;
         if (result.definitions.length === 0) return { text: withMeta(JSON.stringify(result.definitions, null, 2), lookupMeta), definitions: result.definitions, meta: lookupMeta };
         const revision = lookupMeta.sourceUsed ?? (input.source?.kind === "base" ? "base" : "head");
@@ -334,7 +334,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
         return { text: withMeta(JSON.stringify(result.results), result.meta), searchResults: result.results, meta: result.meta };
       }, error => literalSearchRetryHint(error, searchParameters, args))
     },
-    usesFindUsages ? buildFindUsagesTool(tools) : {
+    {
       name: "find_symbol_mentions",
       description: "Find case-sensitive, literal whole-word identifier mentions at head (default) or base; symbolName is not a regex. Without a syntax adapter these are text matches, including comments/strings, not proof of semantic references. pathGlob uses list_files glob semantics including {api,data}/** alternatives. contextMode: none (default), lines, symbols; defaults to 100 matches, at most 300, with bounded output and syntax inspection.",
       parameters: Type.Object(
@@ -459,9 +459,9 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
       })
     }
   ];
-  return options.includeLikelyTests === false
-    ? definitions.filter((tool) => tool.name !== "find_likely_tests")
-    : definitions;
+  return definitions.filter(({ name }) =>
+    !(currentStage7 && name === "find_symbol_mentions")
+    && !(options.includeLikelyTests === false && name === "find_likely_tests"));
 }
 
 export function buildSixReadChangeTool(tools: RepositoryTools, options: RepositoryToolDefinitionOptions = {}): ToolDefinition {
