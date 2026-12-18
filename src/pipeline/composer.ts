@@ -439,8 +439,8 @@ export async function dedupeRankAndComposeReview(
   // Publication policy must not affect defect selection: an unverified proposed
   // test can still describe a confirmation path used by the existing gates.
   for (const finding of capped.findings) {
-    const fallbackPresentation = presentationMeasurements.find(record => record.synthesis === "fallback" && record.findingIds.includes(finding.id));
-    publishSupportedSuggestions(finding, pretrim.kept, fallbackPresentation?.metrics.publishedSuggestionSources);
+    const presentation = presentationMeasurements.find(record => record.findingIds.includes(finding.id));
+    publishSupportedSuggestions(finding, pretrim.kept, presentation?.metrics.publishedSuggestionSources ?? []);
   }
   // Explicitly answering every retained question can finish an evidence handoff.
   // This never rescues a worker that failed to complete its required review.
@@ -1238,14 +1238,14 @@ function colocateFallbackGroups(groups: FindingGroup[], diff: UnifiedDiff | unde
   return result;
 }
 
-function publishSupportedSuggestions(finding: FinalFinding, candidates: CandidateFinding[], publishedSourceRefs?: string[]): void {
+function publishSupportedSuggestions(finding: FinalFinding, candidates: CandidateFinding[], publishedSourceRefs: string[]): void {
   const memberIds = new Set([finding.id, ...(finding.mergedCandidateIds ?? [])]);
   const sources = compositionSources(candidates.filter(candidate => memberIds.has(candidate.id)), candidates);
   delete finding.suggestionAssessments;
   for (const [field, kind] of [["suggestedFix", "fix"], ["suggestedTest", "test"]] as const) {
     delete finding[field];
     const source = sources.find(source => eligibleCompositionSource(source, kind)
-      && (publishedSourceRefs === undefined || publishedSourceRefs.includes(source.id)));
+      && publishedSourceRefs.includes(source.id));
     if (source) {
       finding[field] = source.text;
       (finding.suggestionAssessments ??= {})[field] = source.suggestionAssessment!;
