@@ -290,7 +290,7 @@ describe("phase 7 GitHub pipeline integration", () => {
     const stdout: string[] = [];
     const posted: Array<{ comments: unknown[]; body: string }> = [];
 
-    await runReview(
+    const review = await runReview(
       postGithubComments ? { mode: "github_pr", prNumber: 44 } : { mode: "commit_range", startCommit: base, endCommit: head },
       phase7Config(runArtifactDir),
       {
@@ -309,18 +309,22 @@ describe("phase 7 GitHub pipeline integration", () => {
     const parsed = JSON.parse(rawJson) as Record<string, unknown>;
     // A second scrub must leave the entire parsed JSON object equal.
     expect(JSON.parse(stripCredentialsAtSink(rawJson))).toEqual(parsed);
+    const finalJson = JSON.parse(readFileSync(path.join(runArtifactDir, "final-review.json"), "utf8")) as Record<string, unknown>;
+    expect(JSON.stringify(finalJson)).not.toContain("literal-cli-secret");
     if (postGithubComments) {
       expect(parsed).toMatchObject({ status: "posted", reviewedSha: head });
       expect(parsed.health).toBeDefined();
       expect(posted[0]?.body).not.toContain("literal-cli-secret");
     } else {
-      const findings = parsed.findings as Array<{ path: string; line?: number }>;
+      const findings = parsed.findings as Array<{ path: string; anchor?: unknown; mergedAnchors?: unknown[] }>;
+      const finalFindings = finalJson.findings as Array<{ anchor?: unknown; mergedAnchors?: unknown[] }>;
       expect(findings.length).toBeGreaterThan(0);
       expect(findings[0]!.path).toBe("app.ts");
+      expect(findings[0]!.anchor).toEqual(review.findings[0]!.anchor);
+      expect(findings[0]!.mergedAnchors).toEqual(review.findings[0]!.mergedAnchors);
+      expect(finalFindings[0]!.mergedAnchors).toEqual(review.findings[0]!.mergedAnchors);
       expect(parsed.coverage).toBeDefined();
     }
-    const finalJson = JSON.parse(readFileSync(path.join(runArtifactDir, "final-review.json"), "utf8")) as Record<string, unknown>;
-    expect(JSON.stringify(finalJson)).not.toContain("literal-cli-secret");
   });
 });
 

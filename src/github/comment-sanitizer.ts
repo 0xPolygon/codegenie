@@ -12,26 +12,38 @@ export function scrubGitHubSecrets<T>(input: T): T {
   return scrubValue(input, new WeakSet()) as T;
 }
 
-function scrubValue(input: unknown, seen: WeakSet<object>): unknown {
+function scrubValue(input: unknown, active: WeakSet<object>): unknown {
   if (typeof input === "string") {
     return scrubSecretString(input);
   }
   if (Array.isArray(input)) {
-    return input.map((item) => scrubValue(item, seen));
-  }
-  if (input && typeof input === "object") {
-    if (seen.has(input)) {
+    if (active.has(input)) {
       return "[redacted:circular]";
     }
-    seen.add(input);
-    if (input instanceof Date) {
-      return input.toISOString();
+    active.add(input);
+    try {
+      return input.map((item) => scrubValue(item, active));
+    } finally {
+      active.delete(input);
     }
-    const output: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(input)) {
-      output[key] = scrubValue(value, seen);
+  }
+  if (input && typeof input === "object") {
+    if (active.has(input)) {
+      return "[redacted:circular]";
     }
-    return output;
+    active.add(input);
+    try {
+      if (input instanceof Date) {
+        return input.toISOString();
+      }
+      const output: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(input)) {
+        output[key] = scrubValue(value, active);
+      }
+      return output;
+    } finally {
+      active.delete(input);
+    }
   }
   return input;
 }
