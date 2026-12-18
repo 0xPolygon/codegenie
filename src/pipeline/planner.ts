@@ -700,17 +700,16 @@ function buildPlannerSchemaRepairPrompt(
   }));
   const repairDossier = plannerRepairDossierSummary(dossier, lenses);
   return [
-    "Repair the Stage 5 review plan output. Return the full object: {diffUnderstanding: {declaredIntent, inferredBehavior}, coverage: [...]}. Preserve every coverage entry, depth, lens, and focus note. Review coverage is light, normal, or deep for eligible hunks. Never return diffUnderstanding alone.",
+    "## Repair the plan",
+    "Return the full object: {diffUnderstanding: {declaredIntent, inferredBehavior}, coverage: [...]}. Merge valid entries from all attempts. Preserve each hunk, depth, lenses and focusNotes. Use light, normal or deep. Keep reason, relatedSymbols, relatedFiles and surroundingContextHints with their hunk.",
     `Validation error: ${input.error}`,
-    "You must call submit_plan exactly once with object arguments matching the ReviewPlan schema.",
-    "Do not pass a JSON string, do not wrap the object in a plan field, do not split the plan across multiple submit_plan calls, and do not answer in plain text.",
-    "If the invalid submit_plan calls contain useful coverage entries, merge them into the single corrected plan. Keep review-driving attention inside hunk coverage decisions as reason, focusNotes, relatedSymbols, relatedFiles, or surroundingContextHints.",
-    input.extraToolNames.length > 0
-      ? `The invalid response also called non-submit tools, which are ignored in Stage 5 repair: ${input.extraToolNames.join(", ")}.`
-      : "No repository tools are available in Stage 5 repair.",
+    ...(input.extraToolNames.length > 0
+      ? [`Ignore these other calls: ${input.extraToolNames.join(", ")}.`]
+      : []),
+    "No repository tools are available.",
     fenceUntrusted(stableJson(invalidSubmissions), "invalid-submit-plan-calls"),
     fenceUntrusted(truncate(stableJson(repairDossier), 60_000), "planner-repair-dossier"),
-    "Finish now by calling submit_plan exactly once."
+    "Call submit_plan once with object arguments. No string, plan wrapper, split calls or plain text."
   ].join("\n\n");
 }
 

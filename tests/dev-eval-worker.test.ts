@@ -138,7 +138,7 @@ describe("development eval worker", () => {
       ledger.reservePhysical({ id: "health-1", logicalId: "health", kind: "health", provider: "openrouter", healthBoundary: "boundary-1" });
       ledger.settlePhysical({ id: "health-1", httpStatus: 200, providerCostMicros: 0, costConfirmed: true });
       ledger.recordHealth({ physicalId: "health-1", outcome: "clean", observedMs: 1, evidenceSHA256: health.hash }); ledger.close();
-      const expected = { stage: 5, kind: "initial", provider: "openrouter", modelId: "openai/gpt-6-luna", reasoningSelected: "high", templateVersion: "p5.10", api: "openai-completions", destination: "https://openrouter.ai/api/v1/chat/completions", wireEffort: "high" };
+      const expected = { stage: 5, kind: "initial", provider: "openrouter", modelId: "openai/gpt-6-luna", reasoningSelected: "high", templateVersion: "p5.11", api: "openai-completions", destination: "https://openrouter.ai/api/v1/chat/completions", wireEffort: "high" };
       const fetchImpl = vi.fn(async () => new Response("synthetic failure", { status: 400 }));
       const rejectedCase = path.join(dir, "rejected-case.json");
       writeFileSync(rejectedCase, JSON.stringify({ caseDir: suite, caseName: "fixture-core-lens", outputDir: path.join(dir, "rejected-output") }));

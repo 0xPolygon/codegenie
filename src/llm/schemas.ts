@@ -44,7 +44,7 @@ const SurroundingContextHintSchema = Type.Object(
     lineRange: Type.Optional(LineRangeSchema),
     reason: Type.String({ minLength: 1, maxLength: 1000 }),
     expectedUse: StringEnum(["packet_context", "tool_lookup"] as const, {
-      description: "Use packet_context for context Stage 6 should attach now; use tool_lookup for guidance the reviewer can inspect later."
+      description: "Use packet_context to attach context now and tool_lookup for later inspection."
     })
   },
   { additionalProperties: false }
@@ -79,12 +79,12 @@ export const SubmitPlanSchema = Type.Object(
           relatedSymbols: Type.Optional(Type.Array(Type.String({
             minLength: 1,
             maxLength: 200,
-            description: "Concrete symbol names Stage 6 may use to attach deterministic related changed context."
+            description: "Name symbols to include from related changes."
           }), { maxItems: 12 })),
           relatedFiles: Type.Optional(Type.Array(Type.String({
             minLength: 1,
             maxLength: 500,
-            description: "Concrete file paths Stage 6 may use to attach deterministic related changed context."
+            description: "Name files to include from related changes."
           }), { maxItems: 12 }))
         },
         { additionalProperties: false }

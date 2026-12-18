@@ -620,7 +620,7 @@ function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boo
     resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
     complete: async (_model, context) => {
       const prompt = firstPrompt(context);
-      if (prompt.includes("planning")) {
+      if (prompt.includes("untrusted-data label=planner-dossier")) {
         callsByPrompt.planner += 1;
         const dossier = extractPromptJson<PlannerDossier>(prompt, "planner-dossier");
         if (!dossier) {
@@ -704,7 +704,7 @@ function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"planner"
     resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
     complete: async (_model, context) => {
       const prompt = firstPrompt(context);
-      if (prompt.includes("planning")) {
+      if (prompt.includes("untrusted-data label=planner-dossier")) {
         callsByPrompt.planner += 1;
         const dossier = extractPromptJson<PlannerDossier>(prompt, "planner-dossier");
         if (!dossier) {

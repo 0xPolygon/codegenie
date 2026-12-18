@@ -15,7 +15,7 @@ import { parseDiff } from "../src/git/diff-parser.js";
 import { maybePublishToGitHub } from "../src/github/publisher.js";
 import { createPiRunner } from "../src/llm/pi-runner.js";
 import { createFakeRunner } from "../src/llm/fake-runner.js";
-import { SubmitPacketReviewSchema } from "../src/llm/schemas.js";
+import { SCHEMA_VERSIONS, SubmitPacketReviewSchema, SubmitPlanSchema } from "../src/llm/schemas.js";
 import { buildReviewPackets, packetDispatchRank, packetReviewContextFromDossier, toolBudget } from "../src/pipeline/packet-builder.js";
 import { clearRegisteredSecretsForTests, registerSecret } from "../src/telemetry/redaction.js";
 import { runLensPackets } from "../src/pipeline/lens-runner.js";
@@ -33,6 +33,7 @@ import {
   createPromptBuilder,
   plannerDossierPromptProjection,
   plannerDossierProjectionStats,
+  PROMPT_TEMPLATE_VERSIONS,
   stableJson
 } from "../src/skills/prompt-builder.js";
 import { buildLensRegistry } from "../src/skills/lens-registry.js";
@@ -115,7 +116,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"ce634cb60d0c8a1752d0c8d262980a85a2da08f89819affbcc6208bedad33d92"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"67575426859b0cc1671e800f79cc5c09f0faeb1ee6a236c272ded671bab554e4"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -5322,14 +5323,15 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("passes a compact replacement schema-repair prompt to the planner runner", async () => {
-    let repairPrompt = "";
+    let repairPromptWithExtra = "";
+    let repairPromptWithoutExtra = "";
     const runner: LlmRunner = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.stage).toBe(5);
         expect(request.schemaRepair?.replaceConversation).toBe(true);
         expect(request.schemaRepair?.failAfterRepair).toBe(false);
-        repairPrompt = request.schemaRepair?.buildPrompt?.({
-          stage: 5,
+        const baseInput = {
+          stage: 5 as const,
           submitTool: "submit_plan",
           error: "Stage 5 planner responses must call submit_plan exactly once; received 2 submit_plan calls.",
           submitCalls: [
@@ -5347,9 +5349,10 @@ describe("phase 5 pipeline regressions", () => {
                 coverage: []
               }
             }
-          ],
-          extraToolNames: ["read_range"]
-        }) ?? "";
+          ]
+        };
+        repairPromptWithExtra = request.schemaRepair?.buildPrompt?.({ ...baseInput, extraToolNames: ["read_range"] }) ?? "";
+        repairPromptWithoutExtra = request.schemaRepair?.buildPrompt?.({ ...baseInput, extraToolNames: [] }) ?? "";
         return fakePlan("app.ts") as T;
       }
     };
@@ -5361,13 +5364,19 @@ describe("phase 5 pipeline regressions", () => {
       skills: []
     });
 
-    expect(repairPrompt).toContain("exactly once");
-    expect(repairPrompt).toContain("submit-a");
-    expect(repairPrompt).toContain("submit-b");
-    expect(repairPrompt).toContain("read_range");
-    expect(repairPrompt).toContain("planner-repair-dossier");
-    expect(repairPrompt).toContain("\"hunkId\": \"h1\"");
-    expect(repairPrompt).not.toContain("+changed");
+    for (const repairPrompt of [repairPromptWithExtra, repairPromptWithoutExtra]) {
+      expect(repairPrompt).toContain("## Repair the plan");
+      expect(repairPrompt).toContain("Return the full object: {diffUnderstanding: {declaredIntent, inferredBehavior}, coverage: [...]}.");
+      expect(repairPrompt).toContain("No repository tools are available.");
+      expect(repairPrompt).toContain("Call submit_plan once with object arguments. No string, plan wrapper, split calls or plain text.");
+      expect(repairPrompt).toContain("submit-a");
+      expect(repairPrompt).toContain("submit-b");
+      expect(repairPrompt).toContain("planner-repair-dossier");
+      expect(repairPrompt).toContain("\"hunkId\": \"h1\"");
+      expect(repairPrompt).not.toContain("+changed");
+    }
+    expect(repairPromptWithExtra).toContain("Ignore these other calls: read_range.");
+    expect(repairPromptWithoutExtra).not.toContain("Ignore these other calls:");
   });
 
   it("builds the deterministic default plan when the planner call fails recoverably", async () => {
@@ -6439,34 +6448,69 @@ describe("phase 5 pipeline regressions", () => {
 
   it("includes the context hint contract in planner prompts", () => {
     const promptBuilder = createPromptBuilder(fakeLensRegistry());
-    const prompt = promptBuilder.buildPlannerPrompt({ dossier: fakeDossier(["app.ts"]), lenses: [], skills: [] }).prompt;
+    const built = promptBuilder.buildPlannerPrompt({
+      dossier: fakeDossier(["app.ts"]),
+      lenses: [
+        { id: "lang/typescript", title: "TypeScript", description: "TS checks", enabled: false, enabledByDefault: false, languages: ["typescript"], skillIds: [] },
+        { id: "core/code-review", title: "Code Review", description: "Core checks", enabled: true, enabledByDefault: true, languages: ["*"], skillIds: [] }
+      ],
+      skills: []
+    });
+    const prompt = built.prompt;
 
-    expect(prompt).toContain("Context hint contract");
-    expect(prompt).toContain("mechanical retrieval mode");
-    expect(prompt).toContain("kind:\"enclosing_symbol\"");
-    expect(prompt).toContain("kind:\"call_site\"");
-    expect(prompt).toContain("kind:\"line_range\"");
-    expect(prompt).toContain("symbol names the callee/helper/API whose callers or usages should be inspected");
-    expect(prompt).toContain("do not use call_site when the desired context is that symbol's own body");
-    expect(prompt).toContain("put semantic intent in reason");
+    expect(built.templateVersion).toBe("p5.11");
+    expect(PROMPT_TEMPLATE_VERSIONS[5]).toBe("p5.11");
+    expect(prompt).toContain("## Request context");
+    expect(prompt).toContain("Use surroundingContextHints sparingly. Put the purpose in reason.");
+    expect(prompt).toContain("enclosing_symbol for a named body");
+    expect(prompt).toContain("call_site for callers of the callee named in symbol");
+    expect(prompt).toContain("test for a test or line_range for exact lines");
+    expect(prompt).toContain("Use packet_context to attach context now or tool_lookup for later inspection.");
+    expect(prompt).toContain("Available checks by ID:\n- core/code-review (enabled): Core checks\n- lang/typescript (disabled): TS checks");
+    expect(prompt).not.toContain("Available lenses:");
   });
 
-  it("keeps the Stage 5 prompt focused on object-argument scheduling", () => {
+  it("keeps the Stage 5 prompt focused on object-argument scheduling and preserves SubmitPlanSchema contract", () => {
     const promptBuilder = createPromptBuilder(fakeLensRegistry());
     const prompt = promptBuilder.buildPlannerPrompt({ dossier: fakeDossier(["app.ts"]), lenses: [], skills: [] }).prompt;
 
-    expect(prompt).toContain("Build a lightweight coverage plan");
-    expect(prompt).toContain("Every changed file always lists its hunk IDs in hunkIndex");
-    expect(prompt).toContain("calling submit_plan exactly once with object arguments");
-    expect(prompt).toContain("Do not pass a JSON string");
-    expect(prompt).toContain("do not wrap the object in a plan field");
-    expect(prompt).toContain("Omit empty optional arrays");
-    expect(prompt).toContain("if there are no surroundingContextHints, omit that field or send an empty array");
+    expect(prompt).toContain("Plan the review of this pull request.");
+    expect(prompt).toContain("## Choose coverage");
+    expect(prompt).toContain("Use the paths and hunk IDs in hunkIndex.");
+    expect(prompt).toContain("Omitted hunks get normal coverage and the default general and language checks.");
+    expect(prompt).toContain("List enabled check IDs in lenses.");
+    expect(prompt).toContain("Omit empty optional arrays.");
+    expect(prompt).toContain("## Submit");
+    expect(prompt).toContain("Call submit_plan once with object arguments matching the schema, for example {\"diffUnderstanding\": {...}, \"coverage\": [...]}. No JSON string, plan wrapper, split calls or plain text.");
+    expect(prompt).not.toContain("You are codegenie");
     expect(prompt).not.toContain("Omit empty arrays.");
     expect(prompt).not.toContain("Do not return review questions");
     expect(prompt).not.toContain("proof obligations");
     expect(prompt).not.toContain("standalone reviewEmphasis");
     expect(prompt).not.toContain("should not claim bugs exist");
+
+    expect(SCHEMA_VERSIONS.submit_plan).toBe(7);
+    const schemaJson = JSON.parse(JSON.stringify(SubmitPlanSchema)) as {
+      properties: {
+        coverage: {
+          items: {
+            required: string[];
+            properties: {
+              surroundingContextHints: { items: { properties: { expectedUse: { description: string; enum: string[] } } } };
+              relatedSymbols: { items: { description: string } };
+              relatedFiles: { items: { description: string } };
+            };
+          };
+        };
+      };
+    };
+    const coverageItem = schemaJson.properties.coverage.items;
+    const hintProps = coverageItem.properties.surroundingContextHints.items.properties;
+    expect(hintProps.expectedUse.description).toBe("Use packet_context to attach context now and tool_lookup for later inspection.");
+    expect(hintProps.expectedUse.enum).toEqual(["packet_context", "tool_lookup"]);
+    expect(coverageItem.properties.relatedSymbols.items.description).toBe("Name symbols to include from related changes.");
+    expect(coverageItem.properties.relatedFiles.items.description).toBe("Name files to include from related changes.");
+    expect(coverageItem.required).toEqual(["hunkId", "path", "coverage", "lenses", "reason"]);
   });
 
   it("projects planner dossiers as compact routing input while preserving routeable hunks", () => {

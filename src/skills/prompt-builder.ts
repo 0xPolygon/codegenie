@@ -82,7 +82,7 @@ export type PromptBuilder = {
 };
 
 export const PROMPT_TEMPLATE_VERSIONS: Record<5 | 7 | 9 | 10, string> = {
-  5: "p5.10",
+  5: "p5.11",
   7: "p7.32",
   9: "p9.33",
   10: "p10.27"
@@ -279,17 +279,18 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
       const projection = projectSkills(skills, 5, options);
       const dossierBlock = fenceUntrusted(stableJson(plannerDossierPromptProjection(dossier)), "planner-dossier");
       return buildPrompt(5, [
-        reviewerFrame("planning"),
+        "Plan the review of this pull request. Summarize the declared intent and infer the changed behavior separately in diffUnderstanding.",
         injectionInstruction(),
-        "Build a lightweight coverage plan that schedules later reviewer attention. Summarize the declared intent and likely changed behavior from the planner-dossier, then choose coverage, lenses, and short hunk-scoped reasons.",
-        "The planner-dossier is a routing projection, not the full review packet. Every changed file always lists its hunk IDs in hunkIndex; request deeper coverage when compact metadata suggests centrality or uncertainty.",
-        "Every hunk in hunkIndex is eligible for review. Use light, normal, or deep to rank reviewer attention. Emit coverage entries only for hunks that need non-default coverage, specific lenses, optional hunk-scoped focus notes, related changed symbols/files, or context hints. Omitted hunks are reviewed later at normal coverage with default core/language lenses. If unsure, prefer deeper coverage for central changed hunks.",
-        "Use focusNotes, relatedSymbols, relatedFiles, and surroundingContextHints sparingly and only when they are grounded in a specific changed hunk. Omit empty optional arrays; if there are no surroundingContextHints, omit that field or send an empty array. If an observation cannot be tied to a changed hunk, keep it in diffUnderstanding.",
-        "Context hint contract: choose a mechanical retrieval mode, not a risk category. Use kind:\"enclosing_symbol\" when you want Stage 6 to read a known function/method/type/test body. Use kind:\"call_site\" only when symbol names the callee/helper/API whose callers or usages should be inspected; do not use call_site when the desired context is that symbol's own body. Use kind:\"test\" for relevant test symbols, kind:\"line_range\" for explicit lines, and put semantic intent in reason.",
+        "## Choose coverage",
+        "Use the paths and hunk IDs in hunkIndex. The excerpts are partial. Omitted hunks get normal coverage and the default general and language checks. Add entries only to change coverage, select checks or flag specific context. Choose light, normal or deep. Favor deep for central changes when unsure.",
+        "Give each entry a short reason. List enabled check IDs in lenses. Tie focusNotes, relatedSymbols and relatedFiles to that hunk. Keep focusNotes advisory. Omit bug claims and questions. Keep broader observations in diffUnderstanding. Omit empty optional arrays.",
+        "## Request context",
+        "Use surroundingContextHints sparingly. Put the purpose in reason. For kind, choose enclosing_symbol for a named body, call_site for callers of the callee named in symbol, test for a test or line_range for exact lines. Use packet_context to attach context now or tool_lookup for later inspection.",
         renderLensList(lenses),
         projection.text ? "Available skill summaries:\n" + projection.text : "",
         dossierBlock,
-        "Finish by calling submit_plan exactly once with object arguments matching the schema, for example {\"diffUnderstanding\": {...}, \"coverage\": [...]}. Do not pass a JSON string, do not wrap the object in a plan field, do not split the plan across multiple submit_plan calls, and do not answer in plain text."
+        "## Submit",
+        "Call submit_plan once with object arguments matching the schema, for example {\"diffUnderstanding\": {...}, \"coverage\": [...]}. No JSON string, plan wrapper, split calls or plain text."
       ], projection, 1);
     },
     buildPacketReviewPrompt: ({ packet, skills, changeDirectory }) => {
@@ -806,7 +807,7 @@ function renderLensList(lenses: LensDescriptor[]): string {
   const lines = lenses
     .map((lens) => `- ${lens.id} (${lens.enabled ? "enabled" : "disabled"}): ${lens.description}`)
     .sort();
-  return `Available lenses:\n${lines.join("\n") || "- none"}`;
+  return `Available checks by ID:\n${lines.join("\n") || "- none"}`;
 }
 
 function renderPacket(packet: ReviewPacket, hasDependentLeads: boolean): string {
