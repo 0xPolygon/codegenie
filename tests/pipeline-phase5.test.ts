@@ -331,12 +331,12 @@ describe("phase 5 pipeline regressions", () => {
           expect(request.prompt).toContain("attention-reconciliation");
           expect(request.prompt).toContain("policy-question/assumptions/0");
           expect(request.prompt).toContain("Write a short diagnosis-only summary covering each conclusion once, scope and remaining uncertainty.");
-          expect(request.prompt).toContain("Partial inspection cannot prove repository-wide absence.");
+          expect(request.prompt).toContain("Limit test claims throughout the review to the inspected revision, configuration and search scope.");
           expect(request.prompt).toContain("A test does not prove deployment.");
           expect(request.prompt).toContain("Apply evidenceContexts by candidateId, including verdict, proofStatus and assumptions.");
           expect(request.prompt).toContain("Use narrowed only for a partial answer.");
-          expect(request.prompt).toContain("Preserve every unanswered condition in remainingQuestion.");
-          expect(request.prompt).toContain("Check branch conditions, revisions and scope.");
+          expect(request.prompt).toContain("Keep every unanswered or disputed condition in remainingQuestion.");
+          expect(request.prompt).toContain("Compare base and head for each operation. Preserve branch conditions and call order.");
           expect(request.prompt).toContain("Scope each test to its assessed alternative.");
           expect(request.prompt).toContain("Never edit assessments, invent, combine or strengthen remedies, or pin rejected behavior.");
           if (mode === "assessment") {
@@ -453,7 +453,7 @@ describe("phase 5 pipeline regressions", () => {
     const result = await dedupeRankAndComposeReview({ verified: fixture.findings, verdicts: [] }, fakePlan(),
       { mode: "branch", repoRoot: "/repo", commits: [], rawDiff: "" }, fakeCoverage(), config(), telemetry, {
         promptBuilder: createPromptBuilder(fakeLensRegistry()), runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-          expect(request.prompt).toContain("Stop calling it open.");
+          expect(request.prompt).toContain("When supplied caller evidence settles a disagreement, state the conclusion in the summary and stop calling it open.");
           expect(request.prompt).toContain("Keep limitations visible in both summary and findings.");
           const response = { summary, composedFindings: [{ findingIds: fixture.findings.map(finding => finding.id),
             sections: fixture.sections, evidenceRefs: fixture.evidenceRefs, ...fixture.presentation, publication: "summary-only" }] };

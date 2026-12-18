@@ -529,7 +529,7 @@ export function createAttentionResolutionRepair(schema: TSchema, original: Submi
   const baseline = structuredClone(cleaned.arguments) as Record<string, unknown>;
   return {
     schema: patchSchema, baseline, paths: ["attentionResolutions"], diagnostics: focusedRepairDiagnostics(schema, cleaned.arguments),
-    prompt: `## Replace only attentionResolutions\n\nAssess every concern once against independent evidence and published findings. Use resolved or narrowed with supportingRefs. Preserve unanswered conditions in remainingQuestion when narrowing. Otherwise use unresolved with supportingRefs=[]. Give rationale for each. Keep all findings and sources unchanged.\n${errors.join("\n")}`,
+    prompt: `## Replace only attentionResolutions\n\nReassess every concern once against independent evidence and published findings. Use unresolved with supportingRefs=[] if nothing is settled. After a rejected citation, check the answer again. Use resolved or narrowed only for what the replacement evidence proves. Cite exact IDs in supportingRefs. Keep unanswered conditions in remainingQuestion when narrowing. Give rationale for each. Keep all findings and sources unchanged.\n${errors.join("\n")}`,
     merge(values) {
       const cleaned = cleanupSubmitShape(patchSchema, values);
       const issues = submissionIssues(patchSchema, cleaned.arguments);

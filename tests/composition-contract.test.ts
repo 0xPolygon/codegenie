@@ -64,7 +64,7 @@ describe("contract-aware concise composition", () => {
     expect(renderRetainedComposition([finding])).toBe(before);
   });
 
-  it("pins the p10.28 composer prompt bytes for a test-file finding", () => {
+  it("pins the p10.29 composer prompt bytes for a test-file finding", () => {
     const finding = authorizationComposition().findings[0]!;
     finding.category = "testing";
     finding.path = "documents_test.go";
@@ -74,12 +74,12 @@ describe("contract-aware concise composition", () => {
       sourceComponents: compositionSources([finding]) }], null, 2);
     const coverage = { totalHunks: 1, reviewedHunks: 1, skippedHunks: 0, failedHunks: 0, partial: false, reasons: [] } as unknown as RunCoverageStatus;
     const prompt = createPromptBuilder({} as LensRegistry).buildComposerPrompt({ groupedFindingsJson, intent: "Review", coverage });
-    expect(prompt.templateVersion).toBe("p10.28");
+    expect(prompt.templateVersion).toBe("p10.29");
     expect(prompt.prompt).toContain("Each finding must directly share a supplied group with the destination, or have a valid inline anchor overlapping its valid inline anchor in the same file and on the same diff side. Verified duplicate IDs are restored automatically.");
     expect(prompt.prompt).toContain("Without direct membership, separate missing anchors, different files or sides and disjoint ranges.");
     expect(prompt.prompt).toContain("Separate different contracts and independent corrections.");
     expect(prompt.prompt).not.toContain("even at different helper/caller lines or inline/summary-only locations");
-    expect(createHash("sha256").update(prompt.prompt).digest("hex")).toBe("6ce252cca808e40343f633d8d269f2be78a5d2fd3b56ceb815e7278468debade");
+    expect(createHash("sha256").update(prompt.prompt).digest("hex")).toMatchInlineSnapshot(`"ea2b0e9be25b8828874ca02d05a8c88df48cd0fbeba6aa83a1786a7dcb26ab50"`);
   });
 
   it("uses each source owner's category and path in a mixed finding group", () => {

@@ -43,8 +43,8 @@ const PROMOTED_SHAPE_PLACEMENT = " Placement alone cannot complete a promoted in
 const ATTENTION_RECONCILIATION_BLOCK = [
   "## Resolve open questions",
   "In attentionResolutions assess every supplied concernId exactly once. Use exact IDs and give rationale. Compare the entire original question against independent observations in the inventory and published findings, including evidence, proof and assessments. Never cite omitted material unless fully present there. Check the source body and header. Apply evidenceContexts by candidateId, including verdict, proofStatus and assumptions. Follow sourceRef to the finding component and sourceField=suggestionAssessment to its assessment. Other observations appear inline.",
-  "Match revision, configuration, deployment and caller scope. reviewRevision alone proves no excerpt revision. A test does not prove deployment. Intent does not establish a contract. Observations from rejected candidates and unsupported proposals can help. Labels, shared words, votes and chronology cannot. Exclude the concern's own candidate.",
-  "- Use resolved only for a complete answer.\n- Use narrowed only for a partial answer. Explain the answered part. Preserve every unanswered condition in remainingQuestion. Never add questions or reopen answered parts.\n- Both require independent evidence IDs in supportingRefs. For ambiguity or conflict that leaves no part settled, use unresolved with supportingRefs=[] and retain the original.",
+  "Match the exact question, revision, configuration, deployment and caller scope. Keep uncertainty where scope is unclear. reviewRevision alone proves no excerpt revision. Bound test claims to inspected scope. A test does not prove deployment. Using a value does not establish who can set it. Current behavior and same-change intent cannot settle a disputed contract. Use inspected observations even from rejected candidates. Verdicts, proposals, labels, shared words, votes and recency alone prove nothing. Never cite the concern's own candidate, even through another reference.",
+  "- Use resolved only if independent evidence settles every part, including any conflict. Check that the findings agree.\n- Use narrowed only for a partial answer. Explain the answered part. Keep every unanswered or disputed condition in remainingQuestion. Never add or reopen questions.\n- For both, copy exact independent evidence IDs into supportingRefs. If nothing is settled, use unresolved with supportingRefs=[] and retain the original.",
   "These decisions affect open questions only. Leave finding sources, verdicts, essential assumptions and review completeness unchanged."
 ].join("\n\n");
 
@@ -637,6 +637,7 @@ describe("prompt batch 1 conditional omissions", () => {
       expect(captured!.templateVersion).toBe(PROMPT_TEMPLATE_VERSIONS[10]);
       const requiredFields = (captured!.schema as { required?: string[] }).required ?? [];
 
+      expect(captured!.prompt).toContain("Limit test claims throughout the review to the inspected revision, configuration and search scope.");
       if (withConcerns) {
         expect(captured!.prompt).toContain(ATTENTION_RECONCILIATION_BLOCK);
         expect(captured!.prompt).toContain("label=attention-reconciliation");

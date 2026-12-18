@@ -183,7 +183,7 @@ describe("evidence-backed attention reconciliation", () => {
     const repair = createAttentionResolutionRepair(schema, original, input)!;
     expect(repair.paths).toEqual(["attentionResolutions"]);
     expect(repair.prompt).toContain("## Replace only attentionResolutions");
-    expect(repair.prompt).toContain("Assess every concern once against independent evidence and published findings.");
+    expect(repair.prompt?.split("\n", 4).slice(0, 3).join("\n")).toBe("## Replace only attentionResolutions\n\nReassess every concern once against independent evidence and published findings. Use unresolved with supportingRefs=[] if nothing is settled. After a rejected citation, check the answer again. Use resolved or narrowed only for what the replacement evidence proves. Cite exact IDs in supportingRefs. Keep unanswered conditions in remainingQuestion when narrowing. Give rationale for each. Keep all findings and sources unchanged.");
     const values = { attentionResolutions: [f.proposal, { concernId: input.inventory.concerns[1]!.id,
       disposition: "unresolved" as const, supportingRefs: [], rationale: "Deployment cannot be established." }] };
     const merged = repair.merge(values);
