@@ -17436,6 +17436,45 @@ describe("Stage 10 merge guard (#599)", () => {
     ]));
   });
 
+  it("keeps each accepted mechanism visible when a rejected edge forces a template body", async () => {
+    const representative: CandidateFinding = {
+      ...fakeFinding(), id: "overwrite", path: "editor.ts", severity: "high",
+      failureMode: "Renumbering in document order overwrites a still-live entry.",
+      whyThisMatters: "The wrong paste contents are submitted.",
+      anchor: { path: "editor.ts", line: 10, side: "RIGHT", hunkId: "renumber" }
+    };
+    const distinct: CandidateFinding = {
+      ...representative, id: "duplicate-marker", severity: "medium",
+      failureMode: "A repeated marker reads a deleted entry and stores literal marker text.",
+      whyThisMatters: "The user submits marker text instead of the paste."
+    };
+    const duplicate: CandidateFinding = { ...representative, id: "overwrite-copy", severity: "medium" };
+    const rejected: CandidateFinding = {
+      ...representative, id: "cursor", severity: "medium",
+      failureMode: "After editing a line, cursor restoration uses the old width.",
+      anchor: { path: "editor.ts", line: 40, side: "RIGHT", hunkId: "cursor" }
+    };
+    const diff = diffFor([
+      { path: "editor.ts", hunkId: "renumber", lines: [10] },
+      { path: "editor.ts", hunkId: "cursor", lines: [40] }
+    ]);
+
+    const { result, events } = await runProposedMerge([representative, distinct, duplicate, rejected], diff);
+
+    expect(events).toContainEqual(expect.objectContaining({
+      message: "composer_merge_rejected",
+      data: expect.objectContaining({ sourceFindingId: rejected.id, destinationFindingId: representative.id })
+    }));
+    expect(result.findings).toHaveLength(2);
+    const merged = result.findings.find(finding => finding.id === representative.id)!;
+    expect(merged.mergedCandidateIds).toEqual(expect.arrayContaining([representative.id, distinct.id, duplicate.id]));
+    expect(merged.finalBody.split(representative.failureMode)).toHaveLength(2);
+    expect(merged.finalBody).toContain(distinct.failureMode);
+    expect(merged.finalBody).toContain(distinct.whyThisMatters);
+    expect(merged.finalBody).not.toContain(rejected.failureMode);
+    expect(result.findings.find(finding => finding.id === rejected.id)?.finalBody).toContain(rejected.failureMode);
+  });
+
   it("accepts a merge when findings share a Stage 8 dedup cluster", async () => {
     const rep: CandidateFinding = {
       ...fakeFinding(), id: "cluster-rep", clusterId: "cluster-rep", severity: "high", path: "a.ts",
