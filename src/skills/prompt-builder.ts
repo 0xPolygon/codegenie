@@ -83,13 +83,13 @@ export type PromptBuilder = {
 
 export const PROMPT_TEMPLATE_VERSIONS: Record<5 | 7 | 9 | 10, string> = {
   5: "p5.10",
-  7: "p7.28",
+  7: "p7.30",
   9: "p9.33",
   10: "p10.27"
 };
 
 const SIX_STAGE7_PROMPT_VERSION = "p7.26-six.1";
-const SHORTENED_PATCH_PROMPT_VERSION = "p7.29";
+const SHORTENED_PATCH_PROMPT_VERSION = "p7.31";
 const SIX_SHORTENED_PATCH_PROMPT_VERSION = "p7.27-six.1";
 export const TEST_COVERAGE_GUIDANCE = "A missing test for a new branch alone is not a finding. Establish a material behavioral requirement from callers, boundary tests or an explicit contract, identify a concrete violating regression, and show why inspected relevant tests would accept it. A currently correct production guard may still need an important rejection test; no existing production bug or executed mutation is required. Inspect likely sister tests and transport validation where relevant. Scope absence claims to inspected evidence: a bounded or unsuccessful search cannot prove repository-wide absence. Neither neighboring test style, a commit title, nor an unsupported client-visible label establishes material consequence. Omit optional extra coverage rather than turning it into human-attention noise. A proposed regression test must exercise a reachable boundary, reject weakened requirements, and accept valid remedies.";
 
@@ -439,7 +439,7 @@ function stage7Checklist(six: boolean, hasTools: boolean): string {
     ? "No repository tools are available. Use the supplied evidence and flag what you cannot confirm."
     : six
       ? "Use read_change for hunks and read_range for base or head. Trace callers with find_usages or search_files. Inspect definitions with read_definition."
-      : "Use read_change for hunks and read_range for base or head. Trace callers with find_usages or search_files. Inspect definitions with read_symbol or find_definition.";
+      : "Use read_change for hunks and read_range for base or head. Trace callers of a named symbol with find_usages first. Fall back to search_files for text patterns, string keys, config or languages find_usages cannot parse. Inspect definitions with read_symbol or find_definition.";
   return `Review the supplied diff hunks from one file in this pull request. Follow their effects across files. Find every defect this change causes or makes reachable. Exclude pre-existing defects unless this change makes them reachable.
 
 ${injectionInstruction()}

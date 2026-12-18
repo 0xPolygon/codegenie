@@ -6,7 +6,7 @@ exports[`phase 5 pipeline regressions > builds the current Stage 7 request with 
 sibling.ts h2
 Omitted 3 change entries.",
   "discovery": "No repository tools are available. Use the supplied evidence and flag what you cannot confirm.",
-  "templateVersion": "p7.28",
+  "templateVersion": "p7.30",
   "tools": [],
 }
 `;
@@ -16,8 +16,8 @@ exports[`phase 5 pipeline regressions > builds the current Stage 7 request with 
   "directory": "app.ts h1 [assigned]
 sibling.ts h2
 Omitted 3 change entries; use read_change without a selector to page through the directory.",
-  "discovery": "Use read_change for hunks and read_range for base or head. Trace callers with find_usages or search_files. Inspect definitions with read_symbol or find_definition.",
-  "templateVersion": "p7.28",
+  "discovery": "Use read_change for hunks and read_range for base or head. Trace callers of a named symbol with find_usages first. Fall back to search_files for text patterns, string keys, config or languages find_usages cannot parse. Inspect definitions with read_symbol or find_definition.",
+  "templateVersion": "p7.30",
   "tools": [
     "read_change",
     "read_range",
