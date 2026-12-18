@@ -361,7 +361,7 @@ export function validateCompositionSubmission(
 
 export type CompositionMetrics = ReturnType<typeof composePresentation>["metrics"];
 
-export function renderRetainedComposition(findings: CandidateFinding[], link?: (path: string, line?: number) => string | undefined, normalizeProse: (text: string) => string = text => text, onMetrics?: (metrics: CompositionMetrics) => void, assessmentFindings = findings, showChangedAnchorLines = false): string {
+export function renderRetainedComposition(findings: CandidateFinding[], link?: (path: string, line?: number) => string | undefined, normalizeProse: (text: string) => string = text => text, onMetrics?: (metrics: CompositionMetrics) => void, assessmentFindings = findings, showChangedAnchorLines = false, includeMemberImpacts = true): string {
   const sources = compositionSources(findings, assessmentFindings);
   const sections: CompositionSection[] = [];
   const retainedSourceRefs: string[] = [];
@@ -379,7 +379,9 @@ export function renderRetainedComposition(findings: CandidateFinding[], link?: (
     }
     const chosen = eligible[0];
     if (!chosen) { retainedSourceRefs.push(...matching.map(source => source.id)); continue; }
-    const selected = kind === "impact" ? eligible.filter(source => source.findingId === chosen.findingId)
+    // A merge or shared anchor does not establish that the representative's
+    // diagnosis covers the other members. Preserve their distinct impact text.
+    const selected = kind === "impact" ? eligible.filter(source => includeMemberImpacts || source.findingId === chosen.findingId)
       : kind === "verification" ? eligible.filter(source => source === chosen || findings.some(finding =>
         source.id === finding.id + "/proofAssessment" && finding.proofAssessment &&
         (finding.proofAssessment.status === "unresolved" || finding.proofAssessment.assumptions.length > 0))) : [chosen];

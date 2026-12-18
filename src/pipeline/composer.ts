@@ -2274,7 +2274,11 @@ function evidenceLinker(resolved: ResolvedReviewInput): EvidenceLinker {
 }
 
 function templateBody(finding: CandidateFinding, groupedFindings: CandidateFinding[] = [finding], link?: EvidenceLinker, onMetrics?: (metrics: CompositionMetrics) => void, assessmentFindings = groupedFindings, fallbackGrouping?: FallbackGrouping): string {
-  const body = renderRetainedComposition([finding, ...groupedFindings.filter(member => member.id !== finding.id)], link, text => normalizeUnsupportedIntentFraming(text, finding), onMetrics, assessmentFindings, fallbackGrouping === "same_cause");
+  const body = renderRetainedComposition(
+    [finding, ...groupedFindings.filter(member => member.id !== finding.id)], link,
+    text => normalizeUnsupportedIntentFraming(text, finding), onMetrics, assessmentFindings,
+    fallbackGrouping === "same_cause", fallbackGrouping !== "colocated"
+  );
   if (fallbackGrouping !== "colocated") return body;
   const reports = groupedFindings.filter(member => member.id !== finding.id).map((member, index) => {
     const consequence = member.whyThisMatters === member.failureMode ? "" : `\n\n${safeReportProse(member.whyThisMatters)}`;
