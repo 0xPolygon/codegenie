@@ -35,7 +35,7 @@ export function makeDefinitionPage(name: string, options: DefinitionPageOptions,
     }
     offset = position.index;
   }
-  const backendNote = result.meta.lookupNote && findUsagesLookupNote(result.meta.lookupNote)
+  const backendNote = result.meta.lookupNote && definitionDiscoveryNote(result.meta.lookupNote, "find_usages")
     .replaceAll(". Narrow pathGlob; this occurrence", ". Narrow the path; this occurrence");
   const directoryNote = scope
     ? `Path ${JSON.stringify(scope.directory)} is a directory at ${sourceUsed}. Searched that directory and its descendants.`
@@ -45,9 +45,8 @@ export function makeDefinitionPage(name: string, options: DefinitionPageOptions,
   return { name, ...(options.path !== undefined ? { path: options.path } : {}), requestedSource, sourceUsed, hits, meta, offset, binding };
 }
 
-export function findUsagesLookupNote(note: string): string {
-  return note.replaceAll("; use read_range or find_symbol_mentions.", "; use read_range or find_usages.")
-    .replaceAll("; use find_symbol_mentions.", "; use find_usages.");
+export function definitionDiscoveryNote(note: string, tool: "find_usages" | "search_files"): string {
+  return note.replaceAll(/(; use (?:read_range or )?)find_symbol_mentions\./gu, `$1${tool}.`);
 }
 
 export function definitionCursor(page: DefinitionPage, index: number): string {

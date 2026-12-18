@@ -78,7 +78,7 @@ describe("pinned usage search", () => {
     } finally { fixture.dispose(); }
   });
 
-  it("pages current Stage 7 usage results without resolving same-name imports", async () => {
+  it("pages six-surface Stage 7 usage results without resolving same-name imports", async () => {
     const fixture = await textRepository({
       "src/a.ts": "export function run() { return 1; }\n",
       "src/b.ts": "export function run() { return 2; }\n",
@@ -87,7 +87,7 @@ describe("pinned usage search", () => {
       "docs/notes.md": "run appears here\n"
     });
     try {
-      const tools = buildRepositoryToolDefinitions(fixture.tools, { stage: 7 });
+      const tools = buildRepositoryToolDefinitions(fixture.tools, { stage: 7, toolSurface: "six" });
       const tool = tools.find(tool => tool.name === "find_usages")!;
       const signal = new AbortController().signal;
       const args = { name: "run" };

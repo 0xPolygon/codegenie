@@ -430,7 +430,7 @@ describe("Phase 4 schemas and repository tool definitions", () => {
     ]);
   });
 
-  it("points only current Stage 7 definition fallback notes at the installed usage tool", async () => {
+  it("points only current Stage 7 definition fallback notes at search_files", async () => {
     const lookupNotes = [
       "Could not verify declarations in src/a.custom; use read_range or find_symbol_mentions.",
       "Text mentions occurred in unparsed files; use find_symbol_mentions."
@@ -448,7 +448,7 @@ describe("Phase 4 schemas and repository tool definitions", () => {
       const review = await lookup(7);
       const verifier = await lookup(9);
       expect(verifier.meta?.lookupNote).toBe(lookupNote);
-      const expected = lookupNote.replace("find_symbol_mentions", "find_usages");
+      const expected = lookupNote.replace("find_symbol_mentions", "search_files");
       expect(review.meta?.lookupNote).toBe(expected);
       expect(review).toEqual({ ...verifier, text: verifier.text.replace(lookupNote, expected),
         meta: { ...verifier.meta, lookupNote: expected } });
@@ -458,10 +458,10 @@ describe("Phase 4 schemas and repository tool definitions", () => {
       [
         "[]
 
-      [tool meta: lookup: unavailable; Could not verify declarations in src/a.custom; use read_range or find_usages.; delivery: empty; degraded]",
+      [tool meta: lookup: unavailable; Could not verify declarations in src/a.custom; use read_range or search_files.; delivery: empty; degraded]",
         "[]
 
-      [tool meta: lookup: unavailable; Text mentions occurred in unparsed files; use find_usages.; delivery: empty; degraded]",
+      [tool meta: lookup: unavailable; Text mentions occurred in unparsed files; use search_files.; delivery: empty; degraded]",
       ]
     `);
   });
@@ -6798,8 +6798,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     for (const [index, stage] of stages.entries()) {
       const messages = JSON.parse(adapter.contexts[2 * index + 1]!);
       const output = messages.find((message: { role: string }) => message.role === "toolResult").content[0].text;
-      expect(output).toContain(stage === 7 ? "use find_usages." : "use find_symbol_mentions.");
-      expect(output).not.toContain(stage === 7 ? "use find_symbol_mentions." : "use find_usages.");
+      expect(output).toContain(stage === 7 ? "use search_files." : "use find_symbol_mentions.");
+      expect(output).not.toContain(stage === 7 ? "use find_symbol_mentions." : "use search_files.");
     }
     expect(telemetry.toolCalls.map(({ cacheStatus, backendExecuted }) => [cacheStatus, backendExecuted])).toEqual([
       ["write", true], ["write", true], ["hit", false], ["hit", false]
