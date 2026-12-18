@@ -430,6 +430,42 @@ describe("Phase 4 schemas and repository tool definitions", () => {
     ]);
   });
 
+  it("points only current Stage 7 definition fallback notes at the installed usage tool", async () => {
+    const lookupNotes = [
+      "Could not verify declarations in src/a.custom; use read_range or find_symbol_mentions.",
+      "Text mentions occurred in unparsed files; use find_symbol_mentions."
+    ];
+    const results = [];
+    for (const lookupNote of lookupNotes) {
+      const tools: RepositoryTools = {
+        ...fakeRepositoryTools(),
+        findDefinition: async () => ({ definitions: [], meta: {
+          backend: "text", precision: "text", degraded: true, lookupStatus: "unavailable", deliveryStatus: "empty", lookupNote
+        } })
+      };
+      const lookup = (stage: 7 | 9) => buildRepositoryToolDefinitions(tools, { stage })
+        .find(tool => tool.name === "find_definition")!.execute({ symbolName: "run" }, new AbortController().signal);
+      const review = await lookup(7);
+      const verifier = await lookup(9);
+      expect(verifier.meta?.lookupNote).toBe(lookupNote);
+      const expected = lookupNote.replace("find_symbol_mentions", "find_usages");
+      expect(review.meta?.lookupNote).toBe(expected);
+      expect(review).toEqual({ ...verifier, text: verifier.text.replace(lookupNote, expected),
+        meta: { ...verifier.meta, lookupNote: expected } });
+      results.push(review.text);
+    }
+    expect(results).toMatchInlineSnapshot(`
+      [
+        "[]
+
+      [tool meta: lookup: unavailable; Could not verify declarations in src/a.custom; use read_range or find_usages.; delivery: empty; degraded]",
+        "[]
+
+      [tool meta: lookup: unavailable; Text mentions occurred in unparsed files; use find_usages.; delivery: empty; degraded]",
+      ]
+    `);
+  });
+
   it("allows auto source for model-facing symbol lookups and renders fallback metadata", async () => {
     const tools: RepositoryTools = {
       ...fakeRepositoryTools(),
@@ -6731,6 +6767,43 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       expect(verifierRead!.deliveredLineRange?.[0]).toBe(1);
       expect(verifierRead!.deliveredLineRange?.[1]).toBeLessThan(7);
     } finally { fixture.dispose(); }
+  });
+
+  it.each([[7, 9], [9, 7]] as const)("isolates definition hints in the shared cache for Stage %i then Stage %i", async (first, second) => {
+    const tools: RepositoryTools = {
+      ...fakeRepositoryTools(),
+      findDefinition: async () => ({ definitions: [], meta: {
+        backend: "text", precision: "text", degraded: true, lookupStatus: "unavailable", deliveryStatus: "empty",
+        lookupNote: "Text mentions occurred in unparsed files; use find_symbol_mentions."
+      } })
+    };
+    const stages = [first, second, first, second];
+    const adapter = scriptedAdapter(stages.flatMap((stage, index) => [
+      assistant([{ type: "toolCall", id: `lookup-${index}`, name: "find_definition", arguments: { symbolName: "demo" } }]),
+      assistant([stage === 7 ? validSubmitReviewCall(`submit-${index}`) : validSubmitVerdictCall(`submit-${index}`)])
+    ]));
+    const telemetry = fakeTelemetry();
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    const toolBudget = { maxInvestigationRounds: 2, maxResultChars: 4000 };
+
+    for (const [index, stage] of stages.entries()) {
+      if (stage === 7) await runner.runStructured({ ...submitReviewRequest(`definition-${index}`),
+        tools: buildRepositoryToolDefinitions(tools, { stage }), toolBudget });
+      else await runner.runStructured({ stage: 9, prompt: "Verify", templateVersion: "test", schema: SubmitVerificationVerdictSchema,
+        tools: buildRepositoryToolDefinitions(tools), toolBudget, timeoutMs: 1000 });
+    }
+
+    for (const [index, stage] of stages.entries()) {
+      const messages = JSON.parse(adapter.contexts[2 * index + 1]!);
+      const output = messages.find((message: { role: string }) => message.role === "toolResult").content[0].text;
+      expect(output).toContain(stage === 7 ? "use find_usages." : "use find_symbol_mentions.");
+      expect(output).not.toContain(stage === 7 ? "use find_symbol_mentions." : "use find_usages.");
+    }
+    expect(telemetry.toolCalls.map(({ cacheStatus, backendExecuted }) => [cacheStatus, backendExecuted])).toEqual([
+      ["write", true], ["write", true], ["hit", false], ["hit", false]
+    ]);
   });
 
   it("keeps whole records through the runner and repacks cached results for a smaller budget", async () => {

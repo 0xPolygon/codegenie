@@ -8,6 +8,7 @@ import { findUsages } from "../src/repo/usage-search.js";
 import { packUsagePage } from "../src/llm/usage-result-packing.js";
 import { packUsageToolResult } from "../src/llm/usage-result-packing.js";
 import { buildFindUsagesTool } from "../src/llm/usage-tool.js";
+import { buildRepositoryToolDefinitions } from "../src/llm/tool-definitions.js";
 import { createToolResultCache } from "../src/llm/tool-result-cache.js";
 import type { RepositoryTools } from "../src/types.js";
 
@@ -74,6 +75,51 @@ describe("pinned usage search", () => {
       expect(page.rows.find(row => row.path === "src/module.ts" && row.line === 8)?.enclosing.name).toBe("Svc.field");
       const dotted = (await fixture.tools.findUsages("sessions.load")).page;
       expect(dotted.rows.filter(row => row.path === "src/module.ts").map(row => row.line)).toEqual([4, 7, 8]);
+    } finally { fixture.dispose(); }
+  });
+
+  it("pages current Stage 7 usage results without resolving same-name imports", async () => {
+    const fixture = await textRepository({
+      "src/a.ts": "export function run() { return 1; }\n",
+      "src/b.ts": "export function run() { return 2; }\n",
+      "src/caller-a.ts": 'import { run } from "./a";\nexport function callA() { run(); }\n',
+      "src/caller-b.ts": 'import { run } from "./b";\nexport function callB() { run(); }\n',
+      "docs/notes.md": "run appears here\n"
+    });
+    try {
+      const tools = buildRepositoryToolDefinitions(fixture.tools, { stage: 7 });
+      const tool = tools.find(tool => tool.name === "find_usages")!;
+      const signal = new AbortController().signal;
+      const args = { name: "run" };
+      const result = await tool.execute(args, signal);
+      const page = result.usagePage!.page;
+      expect(page.rows.filter(row => row.role === "call").map(row => ({ path: row.path,
+        candidate: row.bindingEvidence?.candidateModulePath, binding: row.bindingEvidence?.binding
+      }))).toEqual([
+        { path: "src/caller-a.ts", candidate: "src/a.ts", binding: "unresolved" },
+        { path: "src/caller-b.ts", candidate: "src/b.ts", binding: "unresolved" }
+      ]);
+      expect(page.textMatches.map(row => row.path)).toContain("docs/notes.md");
+      expect(result.text).toContain("Bindings are not resolved");
+
+      const delivery = packUsagePage(page, args.name, 820);
+      expect(delivery.deliveredCount).toBeGreaterThan(0);
+      expect(delivery.deliveredCount).toBeLessThan(page.entries.length);
+      const unread = page.entries[delivery.deliveredCount]!;
+      expect(delivery.nextCursor).toBe(unread.cursor);
+      const next = await tool.execute({ ...args, cursor: delivery.nextCursor }, signal);
+      expect(next.usagePage?.page.entries[0]?.row).toEqual(unread.row);
+      const wrongName = await tool.execute({ name: "other", cursor: delivery.nextCursor }, signal);
+      expect(wrongName).toMatchObject({ isError: true, errorCode: "invalid_args" });
+      expect(delivery.text.replace(delivery.nextCursor!, "<cursor>")).toMatchInlineSnapshot(`
+        "find_usages "run" @head; scope all; delivered 1 of 7 discovered rows; visited through candidate file 5 of 5 (last may be partial); parsed 4 on this page.
+        Columns are 1-based UTF-16 code units. Bindings are not resolved; aliases and re-exports are lexical evidence. Renamed re-exports in other files may be missed. Binary files are excluded.
+        "src/a.ts"@head: 1 lines; delivered hit lines 1.
+        In "run" (lines 1-1):
+        1:17 declaration; spelling="run"
+        1	export function run() { return 1; }
+        Result budget stopped delivery. Next row "src/b.ts"@head:1:17. Continue with cursor <cursor>."
+      `);
     } finally { fixture.dispose(); }
   });
 
