@@ -49,7 +49,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "26"
+          node-version: "26.15.1"
 
       - name: Build codegenie from trusted source
         # --ignore-scripts: the build is plain tsc and tree-sitter runs from
