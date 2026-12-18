@@ -164,14 +164,25 @@ describe("Authorization header redaction (#639)", () => {
     ["JSON escaped pre-redacted", '"Authorization: Bearer [redacted:pattern]\\n  content-type: text/plain"', '"Authorization: Bearer [redacted:pattern]\\n  content-type: text/plain"'],
     ["curl -H Bearer", 'curl -H "Authorization: Bearer my-secret-token" -X POST https://api.example.com/v1/boxes', 'curl -H "Authorization: Bearer [redacted:pattern]" -X POST https://api.example.com/v1/boxes'],
     ["curl -H Basic", "curl -H 'Authorization: Basic dXNlcjpwYXNz' https://api.example.com", "curl -H 'Authorization: Basic [redacted:pattern]' https://api.example.com"],
-    ["stderr trailing text", "HTTP 401 Authorization: Bearer super-secret-token while calling /v1/run", "HTTP 401 Authorization: Bearer [redacted:pattern] while calling /v1/run"],
+    ["stderr multi-word unquoted Bearer", "HTTP 401 Authorization: Bearer super-secret-token while calling /v1/run", "HTTP 401 Authorization: Bearer [redacted:pattern]"],
+    ["multi-part unquoted Bearer", "Authorization: Bearer secret-part-1 secret-part-2", "Authorization: Bearer [redacted:pattern]"],
     ["short Bearer token", "Authorization: Bearer k", "Authorization: Bearer [redacted:pattern]"],
     ["TS template literal", 'const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) });', 'const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) });'],
     ["TS string concat", 'headers: { Authorization: "Bearer " + apiKey, "X-Trace": traceId }', 'headers: { Authorization: "Bearer " + apiKey, "X-Trace": traceId }'],
     ["Shell curl $TOKEN", 'curl -sS -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" "$URL/v1/boxes"', 'curl -sS -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" "$URL/v1/boxes"'],
     ["Shell curl ${TOKEN}", 'curl -H "Authorization: Bearer ${TOKEN}" --max-time 10 "$ENDPOINT"', 'curl -H "Authorization: Bearer ${TOKEN}" --max-time 10 "$ENDPOINT"'],
     ["Doc placeholder", "Pass `Authorization: Bearer <token>` and `Content-Type: application/json`.", "Pass `Authorization: Bearer <token>` and `Content-Type: application/json`."],
-    ["Already registered secret", "Authorization: Bearer [redacted:secret] extra text", "Authorization: Bearer [redacted:secret] extra text"],
+    ["Already registered secret exact", "Authorization: Bearer [redacted:secret]", "Authorization: Bearer [redacted:secret]"],
+    ["Already registered secret + trailing material", "Authorization: Bearer [redacted:secret] extra-secret-value", "Authorization: Bearer [redacted:secret] [redacted:pattern]"],
+    ["Unschemed marker + trailing material", "Authorization: [redacted:secret] leaked-secret-value", "Authorization: [redacted:secret] [redacted:pattern]"],
+    ["Unschemed $TOKEN + leaked secret", "Authorization: $TOKEN leaked-secret-value", "Authorization: [redacted:pattern]"],
+    ["Scheme-prefixed $TOKEN + leaked secret", "Authorization: Bearer $TOKEN leaked-secret-value", "Authorization: Bearer [redacted:pattern]"],
+    ["Scheme-prefixed ${TOKEN} + leaked secret", "Authorization: Bearer ${TOKEN} leaked-secret-value", "Authorization: Bearer [redacted:pattern]"],
+    ["Scheme-prefixed <token> + leaked secret", "Authorization: Bearer <token> leaked-secret-value", "Authorization: Bearer [redacted:pattern]"],
+    ["Exact unschemed $TOKEN", "Authorization: $TOKEN", "Authorization: $TOKEN"],
+    ["Exact unschemed $TOKEN before delimiter", 'headers: { Authorization: $TOKEN, "content-type": "application/json" }', 'headers: { Authorization: $TOKEN, "content-type": "application/json" }'],
+    ["Exact scheme-prefixed $TOKEN", "Authorization: Bearer $TOKEN", "Authorization: Bearer $TOKEN"],
+    ["Folded continuation after $TOKEN", "Authorization: Bearer $TOKEN\n  leaked-folded-secret\nHost: example.com", "Authorization: Bearer [redacted:pattern]\nHost: example.com"],
     ["JS quoted literal + trailing", 'fetch(u, { headers: { Authorization: "Bearer test-token" }, method: "POST", body: "{}" })', 'fetch(u, { headers: { Authorization: "Bearer [redacted:pattern]" }, method: "POST", body: "{}" })'],
     ["TS unquoted id + trailing", 'headers: { Authorization: authHeader, "content-type": "application/json" }, body', 'headers: { Authorization: [redacted:pattern], "content-type": "application/json" }, body'],
     ["TS type req", "type Req = { Authorization: string; body: unknown };", "type Req = { Authorization: [redacted:pattern]; body: unknown };"],
@@ -251,5 +262,66 @@ describe("Authorization header redaction (#639)", () => {
       expect(parsed[0]!.text).toContain(payload.keep);
       if (payload.secret) expect(parsed[0]!.text).not.toContain(payload.secret);
     }
+  });
+
+  it("preserves compact JSON objects with following siblings across both model-facing and sink passes", () => {
+    const alreadyMasked = {
+      body: "line 1\nAuthorization: Digest [redacted:pattern]",
+      path: "file.ts",
+      startLine: 12
+    };
+    const compactMasked = JSON.stringify(alreadyMasked);
+    expect(stripCredentials(compactMasked)).toBe(compactMasked);
+    expect(stripCredentialsAtSink(compactMasked)).toBe(compactMasked);
+    expect(JSON.parse(stripCredentials(compactMasked))).toEqual(alreadyMasked);
+    expect(JSON.parse(stripCredentialsAtSink(compactMasked))).toEqual(alreadyMasked);
+
+    const compactCases = [
+      {
+        input: { body: 'line 1\nAuthorization: Digest username="Mufasa", response="6629fae4"', path: "file.ts", startLine: 12 },
+        expected: { body: "line 1\nAuthorization: Digest [redacted:pattern]", path: "file.ts", startLine: 12 }
+      },
+      {
+        input: { body: "prefix Authorization: Negotiate YIIFeg==", path: "auth.ts", ok: true },
+        expected: { body: "prefix Authorization: Negotiate [redacted:pattern]", path: "auth.ts", ok: true }
+      },
+      {
+        input: {
+          body: "line 1\nAuthorization: AWS4-HMAC-SHA256\n  Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,\n  Signature=deadbeef1234",
+          path: "s3.ts",
+          startLine: 4
+        },
+        expected: { body: "line 1\nAuthorization: [redacted:pattern]", path: "s3.ts", startLine: 4 }
+      },
+      {
+        input: { body: 'HTTP 401 Authorization: Hawk id="dh37", mac="6R4rV5iE"', next: "keep-me", count: 2 },
+        expected: { body: "HTTP 401 Authorization: Hawk [redacted:pattern]", next: "keep-me", count: 2 }
+      },
+      {
+        input: { body: "line 1\nAuthorization: CustomScheme a=1 b=2", path: "custom.ts" },
+        expected: { body: "line 1\nAuthorization: [redacted:pattern]", path: "custom.ts" }
+      }
+    ];
+    for (const { input, expected } of compactCases) {
+      const compact = JSON.stringify(input);
+      const modelOut = stripCredentials(compact);
+      const sinkOut = stripCredentialsAtSink(compact);
+      expect(JSON.parse(modelOut)).toEqual(expected);
+      expect(JSON.parse(sinkOut)).toEqual(expected);
+      // Idempotency on the already-masked compact JSON.
+      expect(stripCredentials(modelOut)).toBe(modelOut);
+      expect(stripCredentialsAtSink(sinkOut)).toBe(sinkOut);
+    }
+  });
+
+  it("scans many Authorization headers on one line in linear time", () => {
+    const repeatedCompactJson = '{"h":"Authorization: Bearer [redacted:secret]"},'.repeat(5_000);
+    const repeatedDelimited = "Authorization: Bearer [redacted:secret], ".repeat(5_000);
+    const repeatedTokens = "Authorization: Bearer tok123, ".repeat(5_000);
+    const started = Date.now();
+    expect(stripCredentials(repeatedCompactJson)).toBe(repeatedCompactJson);
+    expect(stripCredentials(repeatedDelimited)).toBe(repeatedDelimited);
+    expect(stripCredentials(repeatedTokens)).toBe("Authorization: Bearer [redacted:pattern], ".repeat(5_000));
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });
