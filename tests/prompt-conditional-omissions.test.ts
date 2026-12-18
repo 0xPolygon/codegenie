@@ -25,11 +25,11 @@ import { nullTelemetry } from "./helpers/git.js";
 const PROMOTED_COMPLETION_PARAGRAPH =
   "For a confirmed promoted investigation (provenance.source=uncertainty_promotion), explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence via findingUpdates or complete finalFinding, even when retaining a provisional value. Turn the question into a concrete issue; reason is not a patch. Existing evidence need not be repeated. Add revisedAnchor only for proven placement; summary-only is valid. Calibrate confidence from proof, not tool pressure on secondary checks. If the decisive predicate remains unconfirmed, reject with unresolved proof rather than completing a speculative finding.";
 
-const COLLECTED_EVIDENCE_FULL_PARAGRAPH =
-  "The collected-source-evidence block contains bounded, complete tool deliveries from completed review packets, with revision and tool provenance. Reuse relevant source before searching again; a complete range is not necessarily a complete function or file. Check whether the excerpt actually contains the decisive branch. Search hits and function locations alone do not establish a function body or absent checks.";
+const COLLECTED_EVIDENCE_INTRO =
+  "The collected-source-evidence block contains bounded, complete tool deliveries from completed review packets, with revision and tool provenance. Reuse relevant source before searching again.";
 
 const GENERAL_EVIDENCE_PARAGRAPH =
-  "A complete range is not necessarily a complete function or file. Check whether the excerpt actually contains the decisive branch. Search hits and function locations alone do not establish a function body or absent checks.";
+  "A complete range can omit the decisive branch. A search hit or location cannot prove a body or an absent check. Search within the relevant paths and use small read_range windows around hits. Recover missing lines instead of rereading a clipped prefix.";
 
 const PROMOTED_PREDICATE_PARAGRAPH =
   "For candidates promoted from a follow-up hint or uncertainty, verify the concrete predicate preserved in provenance, failureMode, and verification text. Do not reject a runtime/design/correctness predicate solely because the original question also mentioned tests or coverage.";
@@ -217,8 +217,8 @@ function normalizeCandidateBlock(prompt: string): string {
 }
 
 describe("prompt batch 1 conditional omissions", () => {
-  it("renders Stage 9 verifier prompts accurately across all four promotion/evidence combinations", () => {
-    const builder = createPromptBuilder(fakeLensRegistry());
+  it.each(["current", "six"] as const)("renders all four Stage 9 promotion/evidence combinations on %s", (toolSurface) => {
+    const builder = createPromptBuilder(fakeLensRegistry(), { toolSurface });
     const hunkId = sampleDiff().diff.files[0]!.hunks[0]!.id;
     const packet = makePacket(hunkId);
     const hunksText = packet.hunks[0]!.contentWithLineNumbers;
@@ -263,11 +263,28 @@ describe("prompt batch 1 conditional omissions", () => {
     for (const built of [pTrueTrue, pTrueFalse, pTrueEmpty, pFalseTrue, pFalseFalse]) {
       expect(built.templateVersion).toBe(PROMPT_TEMPLATE_VERSIONS[9]);
       expect(built.prompt).toContain(TEST_COVERAGE_GUIDANCE);
-      expect(built.prompt).toContain("For documentation findings, identify the specific instruction or decision");
-      expect(built.prompt).toContain('For category:"testing" candidates, production code does not need to change.');
-      expect(built.prompt).toContain("For a demonstrated test weakness, state the concrete behavior change");
-      expect(built.prompt).toContain("Check whether the excerpt actually contains the decisive branch.");
-      expect(built.prompt).toContain("Search hits and function locations alone do not establish a function body or absent checks.");
+      expect(built.prompt).toContain("For docs, read examples and corrective steps.");
+      expect(built.prompt).toContain("A test-only rewrite can lose protection. Compare base and head.");
+      expect(built.prompt).toContain("A named test can fail to catch it even if another test would.");
+      expect(built.prompt).toContain("A narrow or zero-hit search cannot rule out another guard, caller or test.");
+      expect(built.prompt).toContain("Separate observed behavior from proposed fixes and tests.");
+      expect(built.prompt).toContain("A proposal, label or rejection verdict alone proves nothing.");
+      expect(built.prompt).toContain("Limit claims to the inspected revision, configuration and callers.");
+      expect(built.prompt).toContain("On rejection, cite what you observed and leave unproved conditions open.");
+      expect(built.prompt).toContain("Do not infer downstream failure without observed caller or precondition evidence.");
+      expect(built.prompt).toContain("Resolve conflicting observations from inspected code or state the conflict.");
+      expect(built.prompt).toContain("Use intentional_needs_confirmation for mixed intent unless the evidence settles it.");
+      expect(built.prompt).toContain("Reject with status refuted only when inspected evidence disproves the claim.");
+      expect(built.prompt).toContain("Reject with status unresolved and requiredEvidencePresent=false when decisive proof is missing.");
+      expect(built.prompt).toContain("Report tests as executed only if you ran them.");
+      expect(built.prompt).toContain(GENERAL_EVIDENCE_PARAGRAPH);
+      if (toolSurface === "six") {
+        expect(built.prompt).toContain("Follow read_definition with read_range. Continue a clipped read_change with its cursor, selector and context or read that range at the stated revision.");
+        expect(built.prompt).not.toContain("For truncated read_symbol or find_definition");
+      } else {
+        expect(built.prompt).toContain("For truncated read_symbol or find_definition results, follow the recovery hint with read_range.");
+        expect(built.prompt).not.toContain("Follow read_definition with read_range.");
+      }
       expect(built.prompt).toContain("label=candidate-finding");
       expect(built.prompt).toContain("label=origin-context");
       expect(built.prompt).toContain("label=diff-hunks");
@@ -278,7 +295,7 @@ describe("prompt batch 1 conditional omissions", () => {
 
     // (promoted=true, evidence=present): exact verbatim paragraphs and relative order.
     expect(pTrueTrue.prompt).toContain(PROMOTED_COMPLETION_PARAGRAPH);
-    expect(pTrueTrue.prompt).toContain(COLLECTED_EVIDENCE_FULL_PARAGRAPH);
+    expect(pTrueTrue.prompt).toContain(COLLECTED_EVIDENCE_INTRO);
     expect(pTrueTrue.prompt).toContain(PROMOTED_PREDICATE_PARAGRAPH);
     expect(pTrueTrue.prompt).toContain(PROMOTED_LOSSY_TRANSFORM_PARAGRAPH);
     expect(pTrueTrue.prompt).toContain(PROMOTED_SHAPE_FIELDS);
@@ -286,16 +303,15 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(pTrueTrue.prompt).toContain("label=collected-source-evidence");
     expect(pTrueTrue.prompt).toContain(evidence[0]!.text);
     const iCompletion = pTrueTrue.prompt.indexOf(PROMOTED_COMPLETION_PARAGRAPH);
-    const iCollected = pTrueTrue.prompt.indexOf(COLLECTED_EVIDENCE_FULL_PARAGRAPH);
+    const iCollected = pTrueTrue.prompt.indexOf(COLLECTED_EVIDENCE_INTRO);
     const iPredicate = pTrueTrue.prompt.indexOf(PROMOTED_PREDICATE_PARAGRAPH);
     const iLossy = pTrueTrue.prompt.indexOf(PROMOTED_LOSSY_TRANSFORM_PARAGRAPH);
-    expect(iCompletion).toBeGreaterThan(pTrueTrue.prompt.indexOf("The diff-hunks block follows the candidate location"));
-    expect(iCompletion).toBeLessThan(pTrueTrue.prompt.indexOf("Assess the defect independently from its remedy."));
-    expect(iCompletion).toBeLessThan(iCollected);
-    expect(iCollected).toBeLessThan(iPredicate);
-    expect(iPredicate).toBeLessThan(iLossy);
-    expect(iPredicate).toBeGreaterThan(pTrueTrue.prompt.indexOf("Severity calibration:"));
-    expect(iLossy).toBeLessThan(pTrueTrue.prompt.indexOf("Commit titles, PR text, and intent signals are context, not proof."));
+    expect(iCollected).toBeLessThan(pTrueTrue.prompt.indexOf(GENERAL_EVIDENCE_PARAGRAPH));
+    expect(iPredicate).toBeGreaterThan(pTrueTrue.prompt.indexOf("## Resolve the open question"));
+    expect(iLossy).toBeGreaterThan(iPredicate);
+    expect(iLossy).toBeLessThan(pTrueTrue.prompt.indexOf("## Decide"));
+    expect(iCompletion).toBeGreaterThan(pTrueTrue.prompt.indexOf("## Decide"));
+    expect(iCompletion).toBeLessThan(pTrueTrue.prompt.indexOf("## Assess advice separately"));
 
     // (promoted=true, evidence=absent): keeps all 3 promotion paragraphs and general evidence rules; removes only the collected-evidence intro + block.
     expect(pTrueFalse.prompt).toContain(PROMOTED_COMPLETION_PARAGRAPH);
@@ -305,7 +321,7 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(pTrueFalse.prompt).not.toContain("The collected-source-evidence block contains");
     expect(pTrueFalse.prompt).not.toContain("label=collected-source-evidence");
     const derivedTrueFalse = stripUntrustedBlock(
-      pTrueTrue.prompt.replace(COLLECTED_EVIDENCE_FULL_PARAGRAPH, GENERAL_EVIDENCE_PARAGRAPH),
+      pTrueTrue.prompt.replace(`\n\n${COLLECTED_EVIDENCE_INTRO}`, ""),
       "collected-source-evidence"
     );
     expect(pTrueFalse.prompt).toBe(derivedTrueFalse);
@@ -314,9 +330,10 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(pFalseTrue.prompt).not.toContain(PROMOTED_COMPLETION_PARAGRAPH);
     expect(pFalseTrue.prompt).not.toContain(PROMOTED_PREDICATE_PARAGRAPH);
     expect(pFalseTrue.prompt).not.toContain(PROMOTED_LOSSY_TRANSFORM_PARAGRAPH);
-    expect(pFalseTrue.prompt).toContain(COLLECTED_EVIDENCE_FULL_PARAGRAPH);
+    expect(pFalseTrue.prompt).toContain(COLLECTED_EVIDENCE_INTRO);
     expect(pFalseTrue.prompt).toContain("label=collected-source-evidence");
     const derivedFalseTrue = normalizeCandidateBlock(pTrueTrue.prompt)
+      .replace("\n\n## Resolve the open question", "")
       .replace(`\n\n${PROMOTED_COMPLETION_PARAGRAPH}`, "")
       .replace(`\n\n${PROMOTED_PREDICATE_PARAGRAPH}`, "")
       .replace(`\n\n${PROMOTED_LOSSY_TRANSFORM_PARAGRAPH}`, "")
@@ -332,7 +349,7 @@ describe("prompt batch 1 conditional omissions", () => {
     expect(pFalseFalse.prompt).not.toContain("label=collected-source-evidence");
     expect(pFalseFalse.prompt).toContain(GENERAL_EVIDENCE_PARAGRAPH);
     const derivedFalseFalse = stripUntrustedBlock(
-      derivedFalseTrue.replace(COLLECTED_EVIDENCE_FULL_PARAGRAPH, GENERAL_EVIDENCE_PARAGRAPH),
+      derivedFalseTrue.replace(`\n\n${COLLECTED_EVIDENCE_INTRO}`, ""),
       "collected-source-evidence"
     );
     expect(normalizeCandidateBlock(pFalseFalse.prompt)).toBe(derivedFalseFalse);
@@ -485,7 +502,7 @@ describe("prompt batch 1 conditional omissions", () => {
       }
 
       if (withEvidence) {
-        expect(captured!.prompt).toContain(COLLECTED_EVIDENCE_FULL_PARAGRAPH);
+        expect(captured!.prompt).toContain(COLLECTED_EVIDENCE_INTRO);
         expect(captured!.prompt).toContain("label=collected-source-evidence");
       } else {
         expect(captured!.prompt).toContain(GENERAL_EVIDENCE_PARAGRAPH);

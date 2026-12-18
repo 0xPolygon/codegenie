@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"ce634cb60d0c8a1752d0c8d262980a85a2da08f89819affbcc6208bedad33d92"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"3785c956412a4d453cdd26cc88bf051ae13665bf065eacb5e1f17f169f4a9a91"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -8045,7 +8045,7 @@ describe("phase 5 pipeline regressions", () => {
       skills: []
     });
     expect(extractPromptJson(verifierPrompt.prompt, "intent-signals")).toMatchObject({ behaviorChangeLike: true });
-    expect(verifierPrompt.prompt).toContain("Do not use accidental-regression framing");
+    expect(verifierPrompt.prompt).toContain("Use accidental_regression only with evidence of preservation intent and a concrete regression");
   });
 
   it("names active six-surface tools in both stages while explicit current matches the default", () => {
@@ -8065,8 +8065,8 @@ describe("phase 5 pipeline regressions", () => {
     expect(discovery).toContain("Trace callers with find_usages or search_files.");
     expect(discovery).toContain("untrusted-data label=change-directory");
     expect(discovery).toContain("Pinned hunk h1");
-    expect(verification).toContain("Follow read_definition body locations with read_range");
-    expect(verification).toContain("use its cursor with the same selector and context");
+    expect(verification).toContain("Follow read_definition with read_range");
+    expect(verification).toContain("with its cursor, selector and context");
     for (const prompt of [discovery, verification]) {
       expect(prompt).not.toMatch(/\b(?:read_symbol|find_definition|read_diff_blocks|find_symbol_mentions|read_file_outline|find_likely_tests)\b/u);
     }
@@ -9748,8 +9748,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(repairPrompt).toContain("\"whyThisMatters\": \"matters\"");
     expect(repairPrompt).toContain("\"verification\": \"verified\"");
     expect(repairPrompt).toContain("- class: xml_parameter_bleed");
-    expect(repairPrompt).toContain("Do not output XML.");
-    expect(repairPrompt).toContain("Do not write `<parameter>` tags.");
+    expect(repairPrompt).toContain("No XML, `<parameter>` tags, schema descriptions or plain text.");
     expect(repairPrompt).toContain("Call `submit_verdict` exactly once");
     expect(repairPrompt).not.toContain("BAD_PRIOR_XML_BODY");
     expect(verified.verified).toHaveLength(1);
@@ -10098,7 +10097,7 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     expect(repairPrompt).toContain("- class: revise_without_revision_payload");
-    expect(repairPrompt).toContain("Prefer a small findingUpdates object");
+    expect(repairPrompt).toContain("Prefer findingUpdates: a small JSON object with only changed fields");
     expect(repairPrompt).toContain("at most 2,000 characters");
     expect(verified.verdicts[0]).toMatchObject({ verdict: "revise", revisedAnchor: { path: "app.ts", line: 1 } });
     expect(verified.verified).toHaveLength(1);
@@ -16845,7 +16844,7 @@ describe("full-diff finding locations", () => {
       } }, lensRegistry: fakeLensRegistry(), diff
     });
     expect(verified.verified[0]?.anchor).toEqual(anchor);
-    expect(verifierInput).toMatchObject({ hunksText: expect.stringContaining("return productionConversion(amount);"), originContext: expect.stringContaining("Discovery packet packet-1 (app.ts)") });
+    expect(verifierInput).toMatchObject({ hunksText: expect.stringContaining("return productionConversion(amount);"), originContext: expect.stringContaining("Discovery review packet-1 (app.ts)") });
   });
 
   it.each(["located", "unavailable"] as const)("preserves cross-file path without an anchor through clarification: %s", async (mode) => {

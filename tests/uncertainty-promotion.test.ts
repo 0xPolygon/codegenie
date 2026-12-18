@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { promoteUncertaintiesForVerification } from "../src/pipeline/uncertainty-promotion.js";
+import { projectPromotedUncertainty, promoteUncertaintiesForVerification } from "../src/pipeline/uncertainty-promotion.js";
 import type { PacketReviewResult, ReviewPacket } from "../src/types.js";
 import type { TelemetryRecorder } from "../src/telemetry/telemetry-recorder.js";
 
@@ -55,6 +55,15 @@ describe("uncertainty promotion", () => {
     expect(promoted?.anchor).toBeUndefined();
     expect(promoted?.title).toBe("Verify deleted coverage still exercises BalanceReader through the production billing path");
     expect(promoted?.evidence.changedCode).toContain("fetchBalance");
+    expect(promoted?.provenance?.reason).toBe("packet reviewer reported an unresolved uncertainty");
+    const projected = projectPromotedUncertainty(promoted!);
+    expect(projected).toEqual({
+      ...promoted,
+      failureMode: promoted!.failureMode.replace("packet reviewer reported an unresolved uncertainty", "The hunk review left this question open."),
+      provenance: { ...promoted!.provenance, reason: "The hunk review left this question open." }
+    });
+    expect(projectPromotedUncertainty({ ...promoted!, failureMode: "An inspected regression." }).failureMode)
+      .toBe("An inspected regression.");
     expect(telemetry.artifacts.get("uncertainty-promotion.json")).toMatchObject({
       promoted: 1,
       decisions: [expect.objectContaining({ promoted: true, reason: "promoted_for_verification" })]
@@ -107,6 +116,12 @@ describe("uncertainty promotion", () => {
     });
     expect(promoted?.failureMode).toContain("truncates toward zero");
     expect(promoted?.failureMode).toContain("under-report");
+    expect(projectPromotedUncertainty(promoted!)).toBe(promoted);
+    const sameTextHint = {
+      ...promoted!,
+      provenance: { ...promoted!.provenance!, reason: "packet reviewer reported an unresolved uncertainty" }
+    };
+    expect(projectPromotedUncertainty(sameTextHint)).toBe(sameTextHint);
   });
 
   it("keeps promotion bounded and explains dropped sources", async () => {

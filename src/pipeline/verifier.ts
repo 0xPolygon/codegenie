@@ -37,6 +37,7 @@ import {
   validateAnchorForDiff
 } from "./pipeline-utils.js";
 import { applySeverityPolicy } from "./severity-policy.js";
+import { projectPromotedUncertainty } from "./uncertainty-promotion.js";
 import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import { scaleBudgetValue, scaleToolBudget } from "../util/budget.js";
 
@@ -614,7 +615,7 @@ async function verifyCandidate(
     }
   });
   const prompt = opts.promptBuilder.buildVerifierPrompt({
-    candidate,
+    candidate: projectPromotedUncertainty(candidate),
     originContext: verificationOriginContext(packet),
     collectedSourceEvidence: selectVerifierSourceEvidence(candidate, packetResults),
     hunksText: findingDiffContext(opts.diff, [candidate.anchor?.path ?? candidate.path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
@@ -719,7 +720,7 @@ function verificationOriginContext(packet: ReviewPacket | undefined): string {
   if (!packet) {
     return "";
   }
-  return `${packet.contextText}\n\nDiscovery packet ${packet.id} (${packet.path}); this is origin evidence, not a finding location.\n${packet.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n")}`;
+  return `${packet.contextText}\n\nDiscovery review ${packet.id} (${packet.path}); this is origin evidence, not a finding location.\n${packet.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n")}`;
 }
 
 // Bind only newly submitted assessments, after applying this verdict's updates.
@@ -1085,12 +1086,12 @@ function buildVerifierSchemaRepairPrompt(
   input: LlmSchemaRepairInput,
   attempt: VerifierRepairAttempt
 ): string {
-  const candidateSummary = fenceUntrusted(stableJson(verifierRepairCandidateProjection(candidate)), "verifier-repair-candidate-summary");
+  const candidateSummary = fenceUntrusted(stableJson(verifierRepairCandidateProjection(projectPromotedUncertainty(candidate))), "verifier-repair-candidate-summary");
   const unreadable = !input.submitCalls.length || Boolean(input.untrustedSubmitCalls?.length);
   return [
     unreadable
-      ? "Generate a new complete Stage 9 verifier submission from the retained investigation evidence. The previous verdict was unreadable or absent."
-      : "Repair only the structured shape of the Stage 9 verifier response for codegenie.",
+      ? "## Submit a new verdict from retained evidence\n\nThe earlier verdict is missing or unreadable."
+      : "## Correct only the verdict format",
     "",
     candidateSummary,
     "",
@@ -1101,10 +1102,7 @@ function buildVerifierSchemaRepairPrompt(
     "",
     "Required action:",
     `- Call \`${input.submitTool}\` exactly once with schema-valid arguments.`,
-    "- Do not output XML.",
-    "- Do not write `<parameter>` tags.",
-    "- Do not describe the schema.",
-    "- Do not answer in plain text.",
+    "- No XML, `<parameter>` tags, schema descriptions or plain text.",
     "- Do not call repository tools or ask for more context.",
     "",
     "Repair constraints:",
@@ -1116,9 +1114,8 @@ function buildVerifierSchemaRepairPrompt(
       "- Preserve the verdict and substantive conclusions of the retained readable submission. Do not reopen the investigation or downgrade a confirmed result because evidence is absent from the candidate summary.",
       "- Correct serialization and schema shape only. Never invent missing evidence, severity, confidence, locations, or conclusions. Recover unfinished fields only when their content is explicitly present in the retained conversation."
     ]),
-    "- Prefer a small findingUpdates object with only changed fields; use revisedAnchor for placement. Never encode an object as a JSON string. Do not repeat unchanged evidence. Do not combine findingUpdates and finalFinding.",
     `- Keep reason concise and at most ${VERIFIER_REASON_TARGET_CHARS.toLocaleString("en-US")} characters.`,
-    "- If missing substantive content cannot be recovered from the retained evidence, do not manufacture a valid verdict; report that repair is impossible. The harness will mark verification incomplete.",
+    "- If the retained evidence cannot recover missing substance, report that repair is impossible. Verification stays incomplete.",
     VERIFIER_SUBMIT_SHAPE_GUIDANCE
   ].join("\n");
 }

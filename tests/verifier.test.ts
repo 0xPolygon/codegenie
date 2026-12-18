@@ -93,9 +93,9 @@ describe("stage 9 evidence-aware verification", () => {
     const finding = candidate("test-contract", packet, { category: "testing", title });
     const result = await verifyFindings({ packetResults: [packetResult(packet.id, [finding])], packets: [packet] }, fakeTools(), config(), nullTelemetry(), {
       runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        expect(request.prompt).toContain("A missing test for a new branch alone is not a finding");
-        expect(request.prompt).toContain("no existing production bug or executed mutation is required");
-        expect(request.prompt).toContain("accept valid remedies");
+        expect(request.prompt).toContain("Skip optional coverage based on style or a new branch alone");
+        expect(request.prompt).toContain("No live production bug or executed mutation is needed");
+        expect(request.prompt).toContain("A universal test must accept every valid alternative");
         return { verdict: actionable ? "keep" : "reject", reason: evidence, requiredEvidencePresent: actionable,
           falsePositiveRisk: actionable ? "low" : "high", proofAssessment: { status: actionable ? "established" : "refuted", evidence, assumptions: [] } } as T;
       } }, promptBuilder: createPromptBuilder(fakeLensRegistry()), lensRegistry: fakeLensRegistry(), diff: fixture.diff
@@ -682,13 +682,14 @@ describe("stage 9 evidence-aware verification", () => {
           const input = { stage: 9 as const, submitTool: "submit_verdict", error: "Invalid JSON", submitCalls: [],
             untrustedSubmitCalls: [{ id: "bad", name: "submit_verdict", state: "invalid" as const, errorKind: "invalid_syntax" as const }], extraToolNames: [] };
           const unreadable = request.schemaRepair!.buildPrompt!(input);
-          expect(unreadable).toContain("Generate a new complete Stage 9 verifier submission");
+          expect(unreadable).toContain("## Submit a new verdict from retained evidence");
           expect(unreadable).toContain("not available as a trusted verdict");
           expect(unreadable).toContain("repository-tool evidence are retained");
           expect(unreadable).not.toContain("Preserve the verdict and substantive conclusions");
           const readable = request.schemaRepair!.buildPrompt!({ ...input, untrustedSubmitCalls: [], submitCalls: [{ id: "readable", arguments: { verdict: "keep" } }] });
+          expect(readable).toContain("## Correct only the verdict format");
           expect(readable).toContain("Preserve the verdict and substantive conclusions of the retained readable submission");
-          expect(readable).not.toContain("Generate a new complete");
+          expect(readable).not.toContain("## Submit a new verdict");
           checked = true;
           return { verdict: "keep", reason: "Confirmed", requiredEvidencePresent: true, falsePositiveRisk: "low" } as T;
         } }, promptBuilder: createPromptBuilder(fakeLensRegistry()), lensRegistry: fakeLensRegistry(), diff: fixture.diff
@@ -773,14 +774,27 @@ describe("stage 9 evidence-aware verification", () => {
       config(),
       telemetry.recorder,
       {
-        runner: verifierRunner(() => ({
-          verdict: "keep",
-          reason: "The verifier confirmed the promoted predicate.",
-          requiredEvidencePresent: true,
-          falsePositiveRisk: "low",
-          findingUpdates: { title: finding.title, failureMode: finding.failureMode, whyThisMatters: finding.whyThisMatters,
-            verification: finding.verification, category: finding.category, severity: finding.severity, confidence: finding.confidence }
-        })),
+        runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+          expect(request.prompt).toContain("The hunk review left this question open.");
+          expect(request.prompt).not.toContain("packet reviewer reported an unresolved uncertainty");
+          const repairPrompt = request.schemaRepair!.buildPrompt!({
+            stage: 9,
+            submitTool: "submit_verdict",
+            error: "Missing verdict",
+            submitCalls: [],
+            extraToolNames: []
+          });
+          expect(repairPrompt).toContain("The hunk review left this question open.");
+          expect(repairPrompt).not.toContain("packet reviewer reported an unresolved uncertainty");
+          return {
+            verdict: "keep",
+            reason: "The verifier confirmed the promoted predicate.",
+            requiredEvidencePresent: true,
+            falsePositiveRisk: "low",
+            findingUpdates: { title: finding.title, failureMode: finding.failureMode, whyThisMatters: finding.whyThisMatters,
+              verification: finding.verification, category: finding.category, severity: finding.severity, confidence: finding.confidence }
+          } as T;
+        } },
         promptBuilder: createPromptBuilder(fakeLensRegistry()),
         lensRegistry: fakeLensRegistry(),
         diff: fixture.diff
@@ -793,7 +807,8 @@ describe("stage 9 evidence-aware verification", () => {
         candidateProvenance: expect.objectContaining({
           source: "uncertainty_promotion",
           sourceKind: "uncertainty",
-          sourcePacketId: fixture.packets[0]!.id
+          sourcePacketId: fixture.packets[0]!.id,
+          reason: "packet reviewer reported an unresolved uncertainty"
         }),
         verdict: expect.objectContaining({ verdict: "revise" })
       })
@@ -1037,36 +1052,27 @@ describe("stage 9 eval diagnostics and prompts", () => {
 
     expect(packetPrompt).toContain("Use high confidence for proven failures, medium for one unchecked fact and low for unclear intent or reachability.");
     expect(packetPrompt).toContain("For docs, show how following the changed text gives a wrong or unsafe result.");
-    expect(verifierPrompt).toContain("As a final verification decision, assess each final suggestion");
-    expect(verifierPrompt).toContain("Select one concrete supported remedy");
-    expect(verifierPrompt).toContain("findingUpdates.suggestedFix containing only the supported branch");
-    expect(verifierPrompt).toContain("A caveat to confirm compatibility cannot authorize a weaker guarantee");
-    expect(verifierPrompt).toContain("Omit suggestionText to bind it automatically");
-    expect(verifierPrompt).toContain("accept other requirement-preserving fixes");
-    expect(verifierPrompt).toContain("specific symptom-hiding remedy, and the legitimate remedies");
-    expect(verifierPrompt).toContain("original input and authoritative contract");
-    expect(verifierPrompt).toContain("explain the result in the existing assessment rationale");
-    expect(verifierPrompt).toContain("Checking two values against their separate expected values");
-    expect(verifierPrompt).toContain("A remedy-specific test may cover one explicitly identified alternative");
-    expect(verifierPrompt).toContain("specific instruction or decision the reader would get wrong");
-    expect(verifierPrompt).toContain("hypothetical monitoring/implementation mistake alone does not establish material impact");
-    expect(verifierPrompt).toContain("Read the surrounding example and corrective instructions");
-    expect(verifierPrompt).toContain("do not assert downstream failure without support");
-    expect(verifierPrompt).toContain("A supported fix does not make its test supported");
-    expect(verifierPrompt).toContain("otherwise leave the test unverified");
-    expect(verifierPrompt).toContain("Do not invent tolerances or weaken the original requirement");
-    expect(verifierPrompt).toContain("Rejecting an extreme workaround alone is insufficient");
-    expect(verifierPrompt).toContain("test advice in either suggestedFix or suggestedTest");
-    expect(verifierPrompt).toContain("Treat rejection as an alternative only when the contract permits it");
-    expect(verifierPrompt).toContain("Source inspection does not mean tests were executed");
-    expect(verifierPrompt).toContain("Same-PR tests that assert new behavior prove the behavior changed");
-    expect(verifierPrompt).toContain("refactor, cleanup, consolidation, behavior-preserving");
-    expect(verifierPrompt).toContain("cite the exact helper/callee branch that proves the failure mode");
-    expect(verifierPrompt).toContain("For category:\"testing\" candidates, production code does not need to change");
-    expect(verifierPrompt).toContain("old/base tests covered a named behavior boundary");
-    expect(verifierPrompt).toContain("reject generic add-more-tests comments");
+    expect(verifierPrompt).toContain("Assess final suggestedFix and suggestedTest independently under suggestionAssessments");
+    expect(verifierPrompt).toContain("revise suggestedFix to just the supported choice and assess that text");
+    expect(verifierPrompt).toContain("Do not qualify an incompatible option into acceptance");
+    expect(verifierPrompt).toContain("Omit suggestionText or copy the exact final text");
+    expect(verifierPrompt).toContain("Prioritize proof of the defect");
+    expect(verifierPrompt).toContain("Agreement among revised outputs cannot justify weakening the contract");
+    expect(verifierPrompt).toContain("For test advice in either field, explain in rationale how the actual inputs reach the branch");
+    expect(verifierPrompt).toContain("the assertions reject both the defect and a symptom-hiding fix while accepting the chosen remedy");
+    expect(verifierPrompt).toContain("Rejecting deny-all can still allow denying one authorized class");
+    expect(verifierPrompt).toContain("Separate value checks cannot prove a relation");
+    expect(verifierPrompt).toContain("Scope a remedy-specific test explicitly");
+    expect(verifierPrompt).toContain("A universal test must accept every valid alternative");
+    expect(verifierPrompt).toContain("Rejection counts only if allowed and does not test success");
+    expect(verifierPrompt).toContain("Invent no tolerances");
+    expect(verifierPrompt).toContain("For docs, read examples and corrective steps. Show the wrong decision or unsafe action and its concrete consequence");
+    expect(verifierPrompt).toContain("Skip isolated wording errors and speculative misunderstandings");
+    expect(verifierPrompt).toContain("Read and cite the entire decisive helper branch");
+    expect(verifierPrompt).toContain("Trace replacement guards before claiming lost protection");
+    expect(verifierPrompt).toContain("Show a live boundary the old tests covered and the new tests miss or check only through a narrower helper");
+    expect(verifierPrompt).toContain("New tests show behavior, not safety or intent");
     expect(verifierPrompt).not.toContain("verify the concrete predicate preserved in provenance");
-    expect(verifierPrompt).toContain("Commit titles, PR text, and intent signals are context, not proof");
     // Issue 73: caller-visible guarantee / deliverability nudges
     expect(packetPrompt).toContain("identify the trigger and reachable wrong outcome from code you read");
     expect(verifierPrompt).not.toContain("promoted lossy-transform");
@@ -1079,13 +1085,11 @@ describe("stage 9 eval diagnostics and prompts", () => {
     expect(promotedVerifierPrompt).toContain("original source value");
     expect(promotedVerifierPrompt).toContain("Calibrate confidence from proof, not tool pressure on secondary checks");
     expect(promotedVerifierPrompt).toContain("explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence");
-    expect(verifierPrompt).toContain("A bare keep means");
-    expect(verifierPrompt).toContain("a revision must include findingUpdates or revisedAnchor");
-    expect(verifierPrompt).toContain("weakening the caller's original requirement");
-    expect(verifierPrompt).toContain("plausible answer to an open question eliminates the defect");
-    expect(verifierPrompt).toContain("low means bounded or localized impact");
-    expect(verifierPrompt).toContain("Measure magnitude and reach");
-    expect(verifierPrompt).toContain("changing severity by more than one level");
+    expect(verifierPrompt).toContain("Use keep for an established finding ready unchanged");
+    expect(verifierPrompt).toContain("Supply findingUpdates, revisedAnchor or a complete finalFinding");
+    expect(verifierPrompt).toContain("Mark an assumption essential if a plausible answer could eliminate the defect");
+    expect(verifierPrompt).toContain("Rate severity by impact and reach");
+    expect(verifierPrompt).toContain("For a move of more than one level quantify the impact bound in findingUpdates.verification");
   });
 });
 

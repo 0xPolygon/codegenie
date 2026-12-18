@@ -19,6 +19,7 @@ const MAX_EVIDENCE_CHARS = 2400;
 const MAX_RELATED_CONTEXT_EVIDENCE = 3;
 const MAX_RELATED_CONTEXT_EVIDENCE_CHARS = 1200;
 const MAX_RELATED_PROMOTION_SIGNALS = 8;
+const GENERATED_UNCERTAINTY_REASON = "packet reviewer reported an unresolved uncertainty";
 
 type PromotionInput = {
   packetResults: PacketReviewResult[];
@@ -213,7 +214,7 @@ function promotionSources(result: PacketReviewResult, packetsById: Map<string, R
       files: cleanStrings(uncertainty.files),
       symbols: cleanStrings(uncertainty.symbols),
       projectedSkillIds: [...uncertainty.projectedSkillIds],
-      reason: "packet reviewer reported an unresolved uncertainty"
+      reason: GENERATED_UNCERTAINTY_REASON
     })),
     ...result.followUpHints.map((hint): PromotionSource => ({
       packetResult: result,
@@ -333,7 +334,7 @@ function promotedCandidate(
       changedCode: truncate(referencedChangedCode(source), MAX_EVIDENCE_CHARS),
       ...(relatedCode.length > 0 ? { relatedCode } : {})
     },
-    failureMode: promotedFailureMode(source, risk.category),
+    failureMode: promotedFailureMode(source.question, source.reason, risk.category),
     whyThisMatters: promotedImpact(source, risk.category),
     suggestedTest: risk.category === "testing"
       ? "Verify the affected behavior through a production-path test or restore equivalent deleted coverage."
@@ -480,12 +481,32 @@ function promotedTitle(source: PromotionSource, _category: FindingCategory): str
   return truncate(source.question.trim().replace(/\s+/gu, " "), 140);
 }
 
-function promotedFailureMode(source: PromotionSource, category: FindingCategory): string {
-  const predicate = promotedPredicateText(source);
+function promotedFailureMode(question: string, reason: string, category: FindingCategory): string {
+  const predicate = promotedPredicateText(question, reason);
   if (category === "testing") {
     return `${predicate} — if the changed or deleted test coverage no longer exercises the production path, a regression in that path can ship undetected.`;
   }
   return `${predicate} — if this predicate holds, the changed path produces incorrect caller-visible behavior.`;
+}
+
+// Project the display label after scheduling and exact-text clustering. The
+// generated predicate is regenerated only if it still matches in full.
+export function projectPromotedUncertainty(candidate: CandidateFinding): CandidateFinding {
+  const provenance = candidate.provenance;
+  if (provenance?.source !== "uncertainty_promotion" ||
+      provenance.sourceKind !== "uncertainty" ||
+      provenance.reason !== GENERATED_UNCERTAINTY_REASON) {
+    return candidate;
+  }
+  const reason = "The hunk review left this question open.";
+  const generatedFailureMode = promotedFailureMode(provenance.question, provenance.reason, candidate.category);
+  return {
+    ...candidate,
+    provenance: { ...provenance, reason },
+    failureMode: candidate.failureMode === generatedFailureMode
+      ? promotedFailureMode(provenance.question, reason, candidate.category)
+      : candidate.failureMode
+  };
 }
 
 function promotedImpact(source: PromotionSource, category: FindingCategory): string {
@@ -499,9 +520,9 @@ function promotedImpact(source: PromotionSource, category: FindingCategory): str
   return `The affected scope (${scope}) is tied to changed code, so a confirmed predicate would be a real correctness regression.`;
 }
 
-function promotedPredicateText(source: PromotionSource): string {
-  const question = source.question.trim().replace(/\s+/gu, " ");
-  const reason = source.reason.trim().replace(/\s+/gu, " ");
+function promotedPredicateText(questionText: string, reasonText: string): string {
+  const question = questionText.trim().replace(/\s+/gu, " ");
+  const reason = reasonText.trim().replace(/\s+/gu, " ");
   if (reason.length === 0 || normalize(question).includes(normalize(reason)) || normalize(reason).includes(normalize(question))) {
     return question;
   }

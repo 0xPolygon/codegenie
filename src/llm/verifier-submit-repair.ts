@@ -32,7 +32,7 @@ function buildVerifierSubmitShapeGuidance(includePromoted: boolean): string {
   const promotedPlacement = includePromoted ? " Placement alone cannot complete a promoted investigation." : "";
   return [
     `Prefer findingUpdates: a small JSON object with only changed fields${promotedFields}. Other omitted fields are preserved from the candidate. Never JSON-encode the object. Replace evidence only when it changed, supplying changedCode and any relatedCode to retain. Keep evidence concise.`,
-    "Set behaviorChange and intentEvidence only at the verdict top level, never inside findingUpdates. The harness applies them automatically to kept or revised findings; metadata-only updates may use keep.",
+    "Set behaviorChange and intentEvidence at the verdict top level only. Both apply automatically on keep and revise. Metadata alone can use keep.",
     "Shape-only example (replace with actual verified values; do not copy this example as evidence):",
     JSON.stringify({ verdict: "revise", reason: "The empty-input trigger is confirmed; clarify the title.", requiredEvidencePresent: true, falsePositiveRisk: "low", findingUpdates: { title: "Empty input causes an out-of-bounds access" } } satisfies SubmitVerificationVerdict),
     `For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding.${promotedPlacement} Do not combine findingUpdates with finalFinding.`
