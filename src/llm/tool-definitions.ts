@@ -148,6 +148,12 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     return SIX_TOOL_NAMES.map(name => sixToolFactories[name]!(tools, options));
   }
   const currentStage7 = options.stage === 7;
+  const defaultSearchContext = <T>(args: T) =>
+    args && typeof args === "object" && !Array.isArray(args) && !Object.hasOwn(args, "contextMode")
+      ? { ...args, contextMode: "symbols" } : args;
+  const searchContextGuidance = currentStage7
+    ? "contextMode defaults to symbols for enclosing names and line ranges when available. Use lines for up to two neighboring lines on each side or none for matches only. Use enclosing ranges as read_range hints."
+    : "contextMode defaults to none; lines adds up to two neighboring lines; symbols adds an enclosing symbol when available.";
   const searchParameters = Type.Object({
     query: Type.String({ minLength: 1, maxLength: MAX_QUERY_CHARS }),
     pathGlob: Type.Optional(Type.String({ minLength: 1 })),
@@ -314,14 +320,21 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     },
     {
       name: "search_files",
-      description: "Search committed text at head (default) or base with case-sensitive POSIX ERE: name|other, [0-9], [[:space:]]. Escape literal punctuation, for example name\\( or return \\{. No lookarounds or Perl digit classes. Set caseSensitive=false to ignore case. pathGlob uses list_files glob semantics, including {api,data}/** alternatives. Results include 1-based line/column locations for read_range. contextMode defaults to none; lines adds up to two neighboring lines; symbols adds an enclosing symbol when available. Works without syntax support. Defaults to 50 matches, at most 200, also bounded by output budgets. Invalid syntax is an error; empty or truncated results do not prove repository-wide absence."
+      description: "Search committed text at head (default) or base with case-sensitive POSIX ERE: name|other, [0-9], [[:space:]]. Escape literal punctuation, for example name\\( or return \\{. No lookarounds or Perl digit classes. Set caseSensitive=false to ignore case. pathGlob uses list_files glob semantics, including {api,data}/** alternatives. Results include 1-based line/column locations for read_range. " + searchContextGuidance + " Works without syntax support. Defaults to 50 matches, at most 200, also bounded by output budgets. Invalid syntax is an error; empty or truncated results do not prove repository-wide absence."
         + (tools.searchFilesPage ? " Continue with the returned cursor and the same search arguments." : ""),
       parameters: searchParameters,
+      ...(currentStage7 ? {
+        normalizeArguments: defaultSearchContext,
+        resultCacheScope: (args: Record<string, unknown>) => args.contextMode === "symbols" ? "innermost-search-symbol" : undefined
+      } : {}),
       execute: (args, signal) => wrapTool(signal, async () => {
-        const input = args as SearchPageOptions & { query: string };
+        const input = (currentStage7 ? defaultSearchContext(args) : args) as SearchPageOptions & { query: string };
         if (tools.searchFilesPage) {
           const { query, ...options } = input;
-          const page = await runWithoutFacadeRecording(tools, () => tools.searchFilesPage!(query, options));
+          const page = await runWithoutFacadeRecording(tools, () => tools.searchFilesPage!(query, {
+            ...options,
+            ...(currentStage7 && options.contextMode === "symbols" ? { innermostSymbol: true } : {})
+          }));
           return renderSearchPage(page, options.source?.kind ?? "head");
         }
         const result = await runWithoutFacadeRecording(tools, () => tools.searchFiles(input.query, optionalOptions({

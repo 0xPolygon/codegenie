@@ -85,6 +85,107 @@ describe("six-tool discovery on pinned Git snapshots", () => {
     }
   });
 
+  it.each(["ts", "tsx", "js"])("gives only current Stage 7 the smallest callable range at each pinned %s hit", async extension => {
+    const path = `src/context.${extension}`;
+    const body = (name: string) => [
+      "export function outer() {",
+      `  function ${name}() {`,
+      "    knownTarget();",
+      "  }",
+      "  consume(() => {",
+      "    callbackTarget();",
+      "  });",
+      '  const label = "é🦆🦆🦆🦆🦆🦆🦆🦆"; const first = () => leftTarget(); const second = () => rightTarget();',
+      "}",
+      "moduleTarget();",
+      "consume(() => {",
+      "  topCallbackTarget();",
+      "});",
+      ""
+    ].join("\n");
+    const fixture = await textRepository({ [path]: body("baseInner"), "notes.txt": "plainTarget()\n",
+      "bad.ts": "export function broken() {\n  function nested() { badTarget(); }\n  const invalid = ;\n}\n"
+    }, { [path]: body("headInner") });
+    try {
+      const search = (stage: 7 | 9, toolSurface: "current" | "six" = "current") =>
+        buildRepositoryToolDefinitions(fixture.tools, { stage, toolSurface }).find(tool => tool.name === "search_files")!;
+      const current = search(7);
+      const verifier = search(9);
+      const signal = new AbortController().signal;
+      const args = { query: "knownTarget", pathGlob: path };
+      const omitted = normalizeRepositoryToolArguments(current, args);
+      expect(omitted).toEqual({ ...args, contextMode: "symbols" });
+      expect(args).not.toHaveProperty("contextMode");
+      expect(normalizeRepositoryToolArguments(current, { ...args, contextMode: "invalid" })).toMatchObject({ contextMode: "invalid" });
+      expect(() => assertRepositoryToolArguments(current, { ...omitted, innermostSymbol: true })).toThrow("unknown");
+      expect(verifier.description.replace(
+        "contextMode defaults to none; lines adds up to two neighboring lines; symbols adds an enclosing symbol when available.",
+        "contextMode defaults to symbols for enclosing names and line ranges when available. Use lines for up to two neighboring lines on each side or none for matches only. Use enclosing ranges as read_range hints."
+      )).toBe(current.description);
+      expect((await current.execute(args, signal)).searchResults?.[0]?.enclosingSymbol)
+        .toMatchObject({ name: "headInner", lineRange: [2, 4] });
+      const explicit = await current.execute(omitted, signal);
+      expect(explicit).toEqual(await current.execute(args, signal));
+      expect((await current.execute({ ...args, source: { kind: "base" } }, signal)).searchResults?.[0]?.enclosingSymbol)
+        .toMatchObject({ name: "baseInner", lineRange: [2, 4] });
+      expect((await current.execute({ ...args, query: "callbackTarget" }, signal)).searchResults?.[0]?.enclosingSymbol)
+        .toMatchObject({ name: "<anonymous>", lineRange: [5, 7] });
+      const topArgs = { ...args, query: "topCallbackTarget", contextMode: "symbols" };
+      expect((await verifier.execute(topArgs, signal)).searchResults?.[0]?.enclosingSymbol).toBeUndefined();
+      expect((await current.execute(topArgs, signal)).searchResults?.[0]?.enclosingSymbol)
+        .toMatchObject({ name: "<anonymous>", lineRange: [11, 13] });
+      for (const [query, name] of [["leftTarget", "first"], ["rightTarget", "second"]] as const) {
+        const hit = (await current.execute({ ...args, query }, signal)).searchResults?.[0];
+        expect(hit?.column).toBe(Buffer.byteLength(body("headInner").split("\n")[7]!.split(query)[0]!) + 1);
+        expect(hit?.enclosingSymbol).toMatchObject({ name, lineRange: [8, 8] });
+      }
+      for (const query of ["moduleTarget", "plainTarget", "badTarget"]) {
+        const opts = { query, contextMode: "symbols" };
+        expect(await current.execute(opts, signal)).toEqual(await verifier.execute(opts, signal));
+      }
+      for (const tool of [verifier, search(7, "six"), search(9, "six")]) {
+        expect(normalizeRepositoryToolArguments(tool, args)).toBe(args);
+        expect((await tool.execute(args, signal)).searchResults?.[0]?.enclosingSymbol).toBeUndefined();
+        expect((await tool.execute(omitted, signal)).searchResults?.[0]?.enclosingSymbol)
+          .toMatchObject({ name: "outer", lineRange: [1, 9] });
+      }
+      for (const contextMode of ["none", "lines"]) {
+        const override = { ...args, contextMode };
+        expect(normalizeRepositoryToolArguments(current, override)).toBe(override);
+        expect(await current.execute(override, signal)).toEqual(await verifier.execute(override, signal));
+      }
+    } finally { fixture.dispose(); }
+  });
+
+  it("drops symbol hints before cutting rows and resumes the first unread match in the same mode", async () => {
+    const path = "src/many.ts";
+    const contents = ["export function outer() {", ...Array.from({ length: 45 }, (_, i) =>
+      `  function caller${i}() {\n    target(${i});\n  }`), "}", ""].join("\n");
+    const fixture = await textRepository({ [path]: contents });
+    try {
+      const current = buildRepositoryToolDefinitions(fixture.tools, { stage: 7 }).find(tool => tool.name === "search_files")!;
+      const signal = new AbortController().signal;
+      const args = { query: "target", pathGlob: path };
+      const full = await current.execute(args, signal);
+      expect(full.searchResults).toHaveLength(45);
+      expect(full.searchResults?.filter(hit => hit.enclosingSymbol)).toHaveLength(25);
+      const clipped = packTextToolResult(full, full.budgetFallback!.text.length - 1);
+      const delivered = clipped.meta!.searchDelivery!.deliveredCount;
+      expect(delivered).toBeGreaterThan(0);
+      expect(delivered).toBeLessThan(45);
+      expect(clipped.meta?.searchDelivery?.budgetContextStripped).toBe(true);
+      expect(clipped.text).not.toContain("Enclosing");
+      expect(clipped.packable?.recordRanges?.flat()).toEqual(full.searchResults!.slice(0, delivered)
+        .map(({ line }) => ({ path, side: "head", lineRange: [line, line] })));
+      const cursor = nextCursor(clipped.text);
+      const resumed = await current.execute({ ...args, cursor }, signal);
+      expect(resumed.searchResults?.[0]?.line).toBe(full.searchResults?.[delivered]?.line);
+      expect(resumed.searchResults?.map(hit => hit.line)).toEqual(full.searchResults?.slice(delivered).map(hit => hit.line));
+      expect(await current.execute({ ...args, cursor, contextMode: "none" }, signal))
+        .toMatchObject({ isError: true, errorCode: "invalid_args" });
+    } finally { fixture.dispose(); }
+  });
+
   it("separates literal and regex modes and renders each context line at its pinned position", async () => {
     const fixture = await textRepository({
       "src/example.ts": "const before = 1;\n\ttrack(before);\n// after\ntrack(2);\n"

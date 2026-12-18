@@ -758,6 +758,8 @@ export type SourceFileMap = {
 export type SearchPageOptions = SearchOptions & {
   mode?: "regex" | "literal";
   cursor?: string;
+  /** Internal navigation hint for current Stage 7. Does not affect cursor position. */
+  innermostSymbol?: true;
 };
 
 export type SearchPage = {
