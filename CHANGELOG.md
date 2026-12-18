@@ -13,6 +13,7 @@
 - A published finding's `suggestedFix` and `suggestedTest` now carry only the advice its composed body publishes. Advice the composer withheld no longer reappears in those fields. [#635](https://github.com/0xPolygon/codegenie/issues/635)
 - When a guarded merge falls back to a template body, each accepted member's distinct verified impact now stays in the published finding. Before this, only the representative's impact was published. [#636](https://github.com/0xPolygon/codegenie/issues/636)
 - Stage 7 packets marked `incomplete` now always record an `incompleteReason` (derived from forced finalization or tool availability when the model omits `noFindingReason`) in `packet_review_incomplete` telemetry, packet results, and `coverage.unreviewedHunksByPath`. [#634](https://github.com/0xPolygon/codegenie/issues/634)
+- Credential redaction for `Authorization:` headers now bounds masking to the header value where the value boundary is clear (preserving trailing source code and exact placeholders; ambiguous escaped source is still masked to the end of the line). Embedded JSON and CLI JSON output are scrubbed structurally before serialization. [#639](https://github.com/0xPolygon/codegenie/issues/639)
 
 ## 0.14.0
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultConfig } from "../src/config/schema.js";
 import { parseDiff } from "../src/git/diff-parser.js";
-import { sanitizeGitHubCommentBody } from "../src/github/comment-sanitizer.js";
+import { sanitizeGitHubCommentBody, scrubGitHubSecrets } from "../src/github/comment-sanitizer.js";
 import { maybePublishToGitHub } from "../src/github/publisher.js";
 import type {
   ExistingReviewThread,
@@ -65,6 +65,38 @@ describe("GitHub publisher", () => {
         "hello @team <!-- forged --> token = abcdefghijklmnop AKIA1234567890ABCDEF"
       )
     ).toBe("hello `@team`  token = [redacted:secret] [redacted:pattern]");
+  });
+
+  it("preserves repeated object and array references while masking real cycles in scrubGitHubSecrets (#639)", () => {
+    const anchor = { path: "app.ts", line: 1, side: "RIGHT", hunkId: "h1" };
+    const sharedList = [anchor];
+    const cyclicObj: Record<string, unknown> = { note: "Authorization: Bearer secret-value" };
+    cyclicObj.self = cyclicObj;
+    const cyclicArr: unknown[] = ["ok"];
+    cyclicArr.push(cyclicArr);
+
+    const scrubbed = scrubGitHubSecrets({
+      anchor,
+      mergedAnchors: [anchor],
+      listA: sharedList,
+      listB: sharedList,
+      cyclicObj,
+      cyclicArr
+    }) as {
+      anchor: typeof anchor;
+      mergedAnchors: Array<typeof anchor>;
+      listA: Array<typeof anchor>;
+      listB: Array<typeof anchor>;
+      cyclicObj: { note: string; self: string };
+      cyclicArr: unknown[];
+    };
+
+    expect(scrubbed.anchor).toEqual(anchor);
+    expect(scrubbed.mergedAnchors).toEqual([anchor]);
+    expect(scrubbed.listA).toEqual([anchor]);
+    expect(scrubbed.listB).toEqual([anchor]);
+    expect(scrubbed.cyclicObj).toEqual({ note: "Authorization: [redacted:secret]", self: "[redacted:circular]" });
+    expect(scrubbed.cyclicArr).toEqual(["ok", "[redacted:circular]"]);
   });
 
   it("posts one sanitized COMMENT review and records the posting outcome", async () => {

@@ -3,9 +3,24 @@ const registeredSecrets = new Set<string>();
 const sinkOnlySecrets = new Set<string>();
 
 const URL_USERINFO_PATTERN = /(\b[a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi;
-const AUTH_HEADER_PATTERN = /\b(Authorization\s*:\s*)([^\r\n]+)/gi;
+const AUTH_HEADER_START_PATTERN = /\bAuthorization(?:\\?['"])?[ \t]*:[ \t]*/gi;
+const AUTH_PLACEHOLDER_CORE =
+  String.raw`(?:\$\{[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\}|\$[A-Za-z_][A-Za-z0-9_]*|<[A-Za-z_][A-Za-z0-9_.-]*>|\[redacted(?::[a-z0-9_-]+)?\])`;
+const AUTH_PRESERVED_VALUE_RE = new RegExp(
+  String.raw`^(?:[A-Za-z][A-Za-z0-9_-]*[ \t]+)?${AUTH_PLACEHOLDER_CORE}$`,
+  "i"
+);
+const AUTH_PRESERVED_UNQUOTED_Y = new RegExp(
+  String.raw`(?:[A-Za-z][A-Za-z0-9_-]*[ \t]+)?${AUTH_PLACEHOLDER_CORE}`,
+  "iy"
+);
+const AUTH_SCHEME_CONCAT_RE = /^[A-Za-z][A-Za-z0-9_-]*[ \t]+$/;
+const AUTH_SIBLING_FIELD_Y =
+  /[ \t]*(?:,[ \t]*(?:['"][^'"\r\n]+['"]|[A-Za-z_$][\w$]*)[ \t]*:|,[ \t]*\.\.\.[A-Za-z_$][\w$]*|\})/y;
+const AUTH_OBJECT_KEY_RE = /^authorization$/i;
+const DATA_FENCE_OPEN_RE = /(^|\r?\n)(`{4,})untrusted-data label=([^\r\n]+)\r?\n/g;
 const TOKEN_ASSIGNMENT_PATTERN =
-  /\b(api[_-]?key|apikey|secret|token|password|passwd|authorization)\b(\s*[:=]\s*['"]?)([^\s'",}]{6,})/gi;
+  /\b(?:(api[_-]?key|apikey|secret|token|password|passwd)(\s*[:=]\s*['"]?)|(authorization)(\s*=\s*['"]?))(?!\[redacted(?::[a-z0-9_-]+)?\])([^\s'",}]{6,})/gi;
 const GITHUB_TOKEN_PATTERN = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b/g;
 const GITHUB_PAT_PATTERN = /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g;
 const OPENAI_STYLE_TOKEN_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}\b/g;
@@ -13,8 +28,8 @@ const AWS_ACCESS_KEY_PATTERN = /\bAKIA[0-9A-Z]{16}\b/g;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
 const BEARER_VALUE_PATTERN = /\b(Bearer\s+)[A-Za-z0-9._~+/-]{20,}={0,2}\b/gi;
 const CREDENTIAL_RULES: Array<[RegExp, string]> = [
-  [URL_USERINFO_PATTERN, "$1[redacted]@"], [AUTH_HEADER_PATTERN, "$1[redacted:pattern]"],
-  [TOKEN_ASSIGNMENT_PATTERN, "$1$2[redacted:pattern]"], [GITHUB_TOKEN_PATTERN, "[redacted:pattern]"],
+  [URL_USERINFO_PATTERN, "$1[redacted]@"],
+  [TOKEN_ASSIGNMENT_PATTERN, "$1$3$2$4[redacted:pattern]"], [GITHUB_TOKEN_PATTERN, "[redacted:pattern]"],
   [GITHUB_PAT_PATTERN, "[redacted:pattern]"], [OPENAI_STYLE_TOKEN_PATTERN, "[redacted:pattern]"],
   [AWS_ACCESS_KEY_PATTERN, "[redacted:pattern]"], [JWT_PATTERN, "[redacted:pattern]"],
   [BEARER_VALUE_PATTERN, "$1[redacted:pattern]"]
@@ -72,6 +87,10 @@ export function credentialSafeCut(text: string, index: number): number {
     for (let start = text.indexOf(secret); start >= 0 && start < index; start = text.indexOf(secret, start + 1)) {
       spans.push([start, start + secret.length]);
     }
+  }
+  for (const span of findAuthHeaderSpans(text)) {
+    if (span.start >= index) break;
+    spans.push([span.start, span.end]);
   }
   // Run patterns on the original text to preserve word boundaries and detect
   // values that extend beyond a fixed lookaround window.
@@ -153,9 +172,9 @@ export function stripCredentialsWithSummary<T>(input: T): { value: T; summary: R
   };
 }
 
-function stripValue(input: unknown, active: WeakSet<object>, sink: boolean): unknown {
+function stripValue(input: unknown, active: WeakSet<object>, sink: boolean, allowStructured = true): unknown {
   if (typeof input === "string") {
-    return stripString(input, sink);
+    return stripString(input, sink, active, allowStructured);
   }
 
   if (Array.isArray(input)) {
@@ -164,7 +183,7 @@ function stripValue(input: unknown, active: WeakSet<object>, sink: boolean): unk
     }
     active.add(input);
     try {
-      return input.map((item) => stripValue(item, active, sink));
+      return input.map((item) => stripValue(item, active, sink, allowStructured));
     } finally {
       active.delete(input);
     }
@@ -182,16 +201,25 @@ function stripValue(input: unknown, active: WeakSet<object>, sink: boolean): unk
       }
 
       const entries = Object.entries(input);
+      const scrubEntryValue = (key: string, value: unknown): unknown => {
+        if (typeof value === "string" && AUTH_OBJECT_KEY_RE.test(key)) {
+          const scrubbed = stripPlainString(value, sink);
+          return scrubbed.trim().length > 0 && !AUTH_PRESERVED_VALUE_RE.test(scrubbed.trim())
+            ? "[redacted:pattern]"
+            : scrubbed;
+        }
+        return stripValue(value, active, sink, allowStructured);
+      };
       if (sink) {
         const names = redactSinkKeys(entries);
         return Object.fromEntries(entries.map(([key, value]) => [
-          names.get(key) ?? key, stripValue(value, active, true)
+          names.get(key) ?? key, scrubEntryValue(key, value)
         ]));
       }
 
       const output: Record<string, unknown> = {};
       for (const [key, value] of entries) {
-        output[key] = stripValue(value, active, false);
+        output[key] = scrubEntryValue(key, value);
       }
       return output;
     } finally {
@@ -206,7 +234,7 @@ function redactSinkKeys(entries: Array<[string, unknown]>): Map<string, string> 
   const used = new Set<string>();
   const changed = new Map<string, string>();
   for (const [key] of entries) {
-    const redacted = stripString(key, true);
+    const redacted = stripPlainString(key, true);
     if (redacted === key) used.add(key);
     else changed.set(key, redacted);
   }
@@ -230,10 +258,21 @@ function redactSinkKeys(entries: Array<[string, unknown]>): Map<string, string> 
   return changed;
 }
 
-function stripString(input: string, sink: boolean): string {
+function stripString(input: string, sink: boolean, active: WeakSet<object>, allowStructured: boolean): string {
+  if (allowStructured) {
+    const fenced = scrubFencedString(input, active, sink);
+    if (fenced !== null) return fenced;
+    const json = scrubJsonPayload(input, active, sink);
+    if (json !== null) return json;
+  }
+  return stripPlainString(input, sink);
+}
+
+function stripPlainString(input: string, sink: boolean): string {
   if (!sink) {
     let output = input;
     for (const secret of registeredSecrets) output = output.split(secret).join("[redacted:secret]");
+    output = redactAuthHeaders(output);
     for (const [pattern, replacement] of CREDENTIAL_RULES) output = output.replace(pattern, replacement);
     return output;
   }
@@ -254,8 +293,157 @@ function stripString(input: string, sink: boolean): string {
   }
   output += input.slice(offset);
 
+  output = redactAuthHeaders(output);
   for (const [pattern, replacement] of CREDENTIAL_RULES) output = output.replace(pattern, replacement);
   return output;
+}
+
+function scrubJsonPayload(raw: string, active: WeakSet<object>, sink: boolean): string | null {
+  const trimmed = raw.trim();
+  if (!((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]")))) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!parsed || typeof parsed !== "object") return null;
+  const before = JSON.stringify(parsed);
+  const scrubbed = stripValue(parsed, active, sink, false);
+  if (JSON.stringify(scrubbed) === before) return raw;
+  const indent = /^\s*[\[{]\r?\n([ \t]+)/.exec(raw)?.[1];
+  const lead = raw.slice(0, raw.length - raw.trimStart().length);
+  const trail = raw.slice(raw.trimEnd().length);
+  return lead + (indent ? JSON.stringify(scrubbed, null, indent) : JSON.stringify(scrubbed)) + trail;
+}
+
+function scrubFencedString(input: string, active: WeakSet<object>, sink: boolean): string | null {
+  if (!input.includes("untrusted-data label=")) return null;
+  DATA_FENCE_OPEN_RE.lastIndex = 0;
+  let out = "", cursor = 0, found = false, match: RegExpExecArray | null;
+  while ((match = DATA_FENCE_OPEN_RE.exec(input)) !== null) {
+    const bodyStart = match.index + match[0].length;
+    const closeRe = new RegExp(`\\r?\\n${match[2]!}(?=\\r?\\n|$)`, "g");
+    closeRe.lastIndex = Math.max(0, bodyStart - 1);
+    const closeMatch = closeRe.exec(input);
+    if (!closeMatch) break;
+    found = true;
+    out += stripPlainString(input.slice(cursor, bodyStart), sink);
+    const body = closeMatch.index >= bodyStart ? input.slice(bodyStart, closeMatch.index) : "";
+    out += scrubJsonPayload(body, active, sink) ?? stripPlainString(body, sink);
+    const closeStart = Math.max(bodyStart, closeMatch.index);
+    cursor = closeMatch.index + closeMatch[0].length;
+    out += input.slice(closeStart, cursor);
+    DATA_FENCE_OPEN_RE.lastIndex = cursor;
+  }
+  return found ? out + stripPlainString(input.slice(cursor), sink) : null;
+}
+
+type AuthHeaderSpan = { start: number; redactFrom: number; end: number };
+
+function scanQuotedEnd(text: string, start: number, quote: string): { end: number; closed: boolean } {
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote !== "`" && (ch === "\r" || ch === "\n")) return { end: i, closed: false };
+    if (ch === "\\") { i++; continue; }
+    if (ch === quote) return { end: i, closed: true };
+  }
+  return { end: text.length, closed: false };
+}
+
+function scanLineEnd(text: string, start: number): number {
+  let i = start;
+  while (i < text.length && text[i] !== "\r" && text[i] !== "\n") i++;
+  return i;
+}
+
+function isFoldedContinuation(line: string): boolean {
+  if (!/^[ \t]+\S/.test(line)) return false;
+  const trimmed = line.trim();
+  return !/^(?:[}\])]|\/\/|\/\*|\.\.\.|['"]?[A-Za-z0-9_$-]+['"]?\s*:|(?:return|const|let|var|if|for|while|function|async|await|import|export|throw|try|catch)\b)/.test(trimmed);
+}
+
+function extendFoldedLines(text: string, lineEnd: number): number {
+  let end = lineEnd;
+  while (end < text.length) {
+    const nl = text[end] === "\r" && text[end + 1] === "\n" ? 2 : (text[end] === "\n" || text[end] === "\r") ? 1 : 0;
+    if (nl === 0) break;
+    const nextStart = end + nl;
+    const nextEnd = scanLineEnd(text, nextStart);
+    if (!isFoldedContinuation(text.slice(nextStart, nextEnd))) break;
+    end = nextEnd;
+  }
+  return end;
+}
+
+function findAuthHeaderSpans(text: string): AuthHeaderSpan[] {
+  const spans: AuthHeaderSpan[] = [];
+  AUTH_HEADER_START_PATTERN.lastIndex = 0;
+  let cachedLineEnd = -1;
+  const getLineEnd = (pos: number): number => (pos < cachedLineEnd ? cachedLineEnd : (cachedLineEnd = scanLineEnd(text, pos)));
+
+  let match: RegExpExecArray | null;
+  while ((match = AUTH_HEADER_START_PATTERN.exec(text)) !== null) {
+    const start = match.index;
+    const valueStart = start + match[0].length;
+    const prev = start > 0 ? text[start - 1]! : "";
+    let prevBs = 0;
+    while (start - 2 - prevBs >= 0 && text[start - 2 - prevBs] === "\\") prevBs++;
+    const prevEscaped = prevBs % 2 === 1 && (prev === '"' || prev === "'");
+    const hasEscapedKeyQuote = /\\['"]/.test(match[0]);
+    const enclosingQuote = !/['"]/.test(match[0]) && !prevEscaped && (prev === '"' || prev === "'" || prev === "`") ? prev : null;
+    const next = text[valueStart] ?? "";
+    const valueQuote = !enclosingQuote && !hasEscapedKeyQuote && !prevEscaped && (next === '"' || next === "'" || next === "`") ? next : null;
+    const quote = enclosingQuote ?? valueQuote;
+
+    if (quote) {
+      const contentStart = valueQuote ? valueStart + 1 : valueStart;
+      const { end, closed } = scanQuotedEnd(text, contentStart, quote);
+      if (closed) {
+        const raw = text.slice(contentStart, end);
+        const afterQuote = end + 1;
+        const isConcat = AUTH_SCHEME_CONCAT_RE.test(raw) && /^[ \t]*\+/.test(text.slice(afterQuote, afterQuote + 16));
+        if (raw.trim().length > 0 && !isConcat && !AUTH_PRESERVED_VALUE_RE.test(raw)) {
+          spans.push({ start, redactFrom: contentStart, end });
+        }
+        AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, afterQuote);
+        continue;
+      }
+    }
+
+    const lineEnd = getLineEnd(valueStart);
+    AUTH_PRESERVED_UNQUOTED_Y.lastIndex = valueStart;
+    const preserved = AUTH_PRESERVED_UNQUOTED_Y.exec(text);
+    if (preserved && preserved.index + preserved[0].length <= lineEnd) {
+      const afterPreserved = preserved.index + preserved[0].length;
+      AUTH_SIBLING_FIELD_Y.lastIndex = afterPreserved;
+      const sibling = AUTH_SIBLING_FIELD_Y.exec(text);
+      if (sibling && sibling.index + sibling[0].length <= lineEnd) {
+        AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, afterPreserved);
+        continue;
+      }
+      let wsEnd = afterPreserved;
+      while (wsEnd < lineEnd && (text[wsEnd] === " " || text[wsEnd] === "\t")) wsEnd++;
+      if (wsEnd === lineEnd && extendFoldedLines(text, lineEnd) === lineEnd) {
+        AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, lineEnd);
+        continue;
+      }
+    }
+
+    let wsEnd = valueStart;
+    while (wsEnd < lineEnd && (text[wsEnd] === " " || text[wsEnd] === "\t")) wsEnd++;
+    const foldedEnd = extendFoldedLines(text, lineEnd);
+    if (wsEnd < lineEnd || foldedEnd > lineEnd) spans.push({ start, redactFrom: valueStart, end: foldedEnd });
+    AUTH_HEADER_START_PATTERN.lastIndex = Math.max(AUTH_HEADER_START_PATTERN.lastIndex, foldedEnd);
+  }
+  return spans;
+}
+
+function redactAuthHeaders(text: string): string {
+  const spans = findAuthHeaderSpans(text);
+  if (spans.length === 0) return text;
+  let out = "", offset = 0;
+  for (const span of spans) {
+    out += text.slice(offset, span.redactFrom) + "[redacted:pattern]";
+    offset = span.end;
+  }
+  return out + text.slice(offset);
 }
 
 function stableInspectableText(input: unknown): string {
