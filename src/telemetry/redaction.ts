@@ -337,23 +337,14 @@ function scrubFencedString(input: string, active: WeakSet<object>, sink: boolean
 
 type AuthHeaderSpan = { start: number; redactFrom: number; end: number };
 
-function scanQuotedEnd(text: string, start: number, quote: string): { end: number; closed: boolean; closeLen: number } {
-  const escaped = quote.length === 2;
-  const qChar = escaped ? quote[1]! : quote;
+function scanQuotedEnd(text: string, start: number, quote: string): { end: number; closed: boolean } {
   for (let i = start; i < text.length; i++) {
     const ch = text[i]!;
-    if (quote !== "`" && (ch === "\r" || ch === "\n")) return { end: i, closed: false, closeLen: 0 };
-    if (ch === "\\") {
-      if (!escaped) { i++; continue; }
-      let bs = 0;
-      while (i + bs < text.length && text[i + bs] === "\\") bs++;
-      if (text[i + bs] === qChar && bs % 4 === 1) return { end: i + bs - 1, closed: true, closeLen: 2 };
-      i += bs + (bs % 2 === 1 && i + bs < text.length ? 1 : 0) - 1;
-      continue;
-    }
-    if (ch === qChar) return escaped ? { end: i, closed: false, closeLen: 0 } : { end: i, closed: true, closeLen: 1 };
+    if (quote !== "`" && (ch === "\r" || ch === "\n")) return { end: i, closed: false };
+    if (ch === "\\") { i++; continue; }
+    if (ch === quote) return { end: i, closed: true };
   }
-  return { end: text.length, closed: false, closeLen: 0 };
+  return { end: text.length, closed: false };
 }
 
 function scanLineEnd(text: string, start: number): number {
@@ -395,22 +386,18 @@ function findAuthHeaderSpans(text: string): AuthHeaderSpan[] {
     let prevBs = 0;
     while (start - 2 - prevBs >= 0 && text[start - 2 - prevBs] === "\\") prevBs++;
     const prevEscaped = prevBs % 2 === 1 && (prev === '"' || prev === "'");
-    const enclosingQuote = !/['"]/.test(match[0])
-      ? (prevEscaped ? `\\${prev}` : (prev === '"' || prev === "'" || prev === "`") ? prev : null)
-      : null;
+    const hasEscapedKeyQuote = /\\['"]/.test(match[0]);
+    const enclosingQuote = !/['"]/.test(match[0]) && !prevEscaped && (prev === '"' || prev === "'" || prev === "`") ? prev : null;
     const next = text[valueStart] ?? "";
-    const nextEscaped = text.startsWith('\\"', valueStart) ? '\\"' : text.startsWith("\\'", valueStart) ? "\\'" : null;
-    const valueQuote = !enclosingQuote
-      ? (nextEscaped ?? ((next === '"' || next === "'" || next === "`") ? next : null))
-      : null;
+    const valueQuote = !enclosingQuote && !hasEscapedKeyQuote && !prevEscaped && (next === '"' || next === "'" || next === "`") ? next : null;
     const quote = enclosingQuote ?? valueQuote;
 
     if (quote) {
-      const contentStart = valueQuote ? valueStart + valueQuote.length : valueStart;
-      const { end, closed, closeLen } = scanQuotedEnd(text, contentStart, quote);
+      const contentStart = valueQuote ? valueStart + 1 : valueStart;
+      const { end, closed } = scanQuotedEnd(text, contentStart, quote);
       if (closed) {
         const raw = text.slice(contentStart, end);
-        const afterQuote = end + closeLen;
+        const afterQuote = end + 1;
         const isConcat = AUTH_SCHEME_CONCAT_RE.test(raw) && /^[ \t]*\+/.test(text.slice(afterQuote, afterQuote + 16));
         if (raw.trim().length > 0 && !isConcat && !AUTH_PRESERVED_VALUE_RE.test(raw)) {
           spans.push({ start, redactFrom: contentStart, end });
