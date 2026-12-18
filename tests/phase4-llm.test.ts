@@ -5986,6 +5986,36 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.events.some(event => event.message === "post_tool_close_nudge")).toBe(false);
   });
 
+  it.each(["current", "six"] as const)("serializes the batch find_usages schema on the %s wire", async toolSurface => {
+    const definitions = buildRepositoryToolDefinitions(fakeRepositoryTools(), { stage: 7, toolSurface });
+    const submit = validSubmitReviewCall("done");
+    const wireTools: unknown[] = [];
+    vi.stubEnv("OPENROUTER_API_KEY", "synthetic-key");
+    try {
+      const runner = await createPiRunner({
+        llmConfig: { provider: "openrouter", model: "openai/gpt-6-luna", reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: fakeTelemetry().recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
+        fetchForCall: () => ({ fetch: async (input, init) => {
+          const { tools } = await new Request(input, init).json() as { tools: Array<{ function: { name: string } }> };
+          wireTools.push(...tools.filter(tool => tool.function.name === "find_usages"));
+          const chunk = { id: "chatcmpl-usages", object: "chat.completion.chunk", created: 1, model: "openai/gpt-6-luna" };
+          const turn = { ...chunk, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: submit.id,
+            type: "function", function: { name: submit.name, arguments: JSON.stringify(submit.arguments) } }] }, finish_reason: "tool_calls" }] };
+          const usage = { ...chunk, choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: 0.0001 } };
+          return new Response(`data: ${JSON.stringify(turn)}\n\ndata: ${JSON.stringify(usage)}\n\ndata: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } });
+        } }),
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+      await runner.runStructured({
+        ...submitReviewRequest("find-usages-wire"), tools: definitions, timeoutMs: 5_000,
+        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 4_000 }
+      });
+      expect(wireTools).toHaveLength(1);
+      expect(wireTools[0]).toMatchSnapshot();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it.each([7, 9] as const)("sends no budget notice on the Stage %i wire before the hard stop", async stage => {
     const telemetry = fakeTelemetry();
     const requests: Array<Array<{ role: string; content: unknown }>> = [];
@@ -6318,8 +6348,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       corrected: { symbolName: "runGit", pathGlob: "src/**", source: { kind: "auto" } } },
     { surface: "current", name: "find_likely_tests", input: { path: "src/git.ts", source: "base" },
       corrected: { path: "src/git.ts", source: { kind: "base" } } },
-    { surface: "six", name: "find_usages", input: { name: "runGit", source: { kind: "head", scope: "tests", pathGlob: "src/**" } },
-      corrected: { name: "runGit", source: { kind: "head" }, scope: "tests", pathGlob: "src/**" } },
+    { surface: "six", name: "find_usages", input: { symbols: ["runGit"], source: { kind: "head", scope: "tests", pathGlob: "src/**" } },
+      corrected: { symbols: ["runGit"], source: { kind: "head" }, scope: "tests", pathGlob: "src/**" } },
     { surface: "six", name: "search_files", input: { query: "runGit(", source: { kind: "base", pathGlob: "src/**", mode: "literal", contextMode: "lines" } },
       corrected: { query: "runGit(", source: { kind: "base" }, pathGlob: "src/**", mode: "literal", contextMode: "lines" } }
   ] as const)("echoes a valid corrected $surface $name call and rejects the original before execution", async ({ surface, name, input, corrected }) => {
@@ -7239,7 +7269,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       };
       const adapter = scriptedAdapter([
         assistant([
-          { type: "toolCall", id: "broad-usages", name: "find_usages", arguments: { name: "sharedHelper", pathGlob: "src/callers.ts" } },
+          { type: "toolCall", id: "broad-usages", name: "find_usages", arguments: { symbols: ["sharedHelper"], pathGlob: "src/callers.ts" } },
           { type: "toolCall", id: "broad-search", name: "search_files", arguments: { query: "sharedHelper" } },
           { type: "toolCall", id: "dir-change", name: "read_change", arguments: {} },
           { type: "toolCall", id: "hunk-change", name: "read_change", arguments: { hunkId: "h1" } },
@@ -10458,7 +10488,7 @@ it("delivers positioned usage rows through the runner with a resumable caller-bu
   try {
     const tool = buildFindUsagesTool(fixture.tools);
     const adapter = scriptedAdapter([
-      assistant([{ type: "toolCall", id: "usages-1", name: "find_usages", arguments: { name: "run", pathGlob: "src/worker.ts" } }]),
+      assistant([{ type: "toolCall", id: "usages-1", name: "find_usages", arguments: { symbols: ["run"], pathGlob: "src/worker.ts" } }]),
       assistant([validSubmitReviewCall("done")])
     ]);
     const telemetry = fakeTelemetry();
@@ -10469,7 +10499,7 @@ it("delivers positioned usage rows through the runner with a resumable caller-bu
       toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2_600, maxDiscoveryResultChars: 1_300 } });
     expect(adapter.contexts[1]).toContain("find_usages");
     expect(adapter.contexts[1]).toContain("Continue with cursor");
-    expect(telemetry.toolCalls[0]).toMatchObject({ tool: "find_usages", args: { name: "run", pathGlob: "src/worker.ts" }, truncated: true });
+    expect(telemetry.toolCalls[0]).toMatchObject({ tool: "find_usages", args: { symbols: ["run"], pathGlob: "src/worker.ts" }, truncated: true });
     const delivery = telemetry.toolCalls[0]?.usageDelivery;
     expect(delivery?.discoveredRows).toBeGreaterThan(delivery?.deliveredRows ?? 0);
   } finally { fixture.dispose(); }
@@ -10480,7 +10510,7 @@ it("records an empty usage scan frontier as a scan limit, not a result-character
     candidateFiles: 501, filesScanned: 500, filesParsed: 500, candidateProgress: 500, scanComplete: false, coverageComplete: false,
     nextCursor: "opaque-next", omissions: [], omittedDiagnostics: 0 };
   const tool: ToolDefinition = { name: "find_usages", description: "test", parameters: Type.Object({ name: Type.String() }),
-    execute: async () => ({ text: "scan limit", usagePage: { name: "run", page }, meta: { backend: "tree-sitter", precision: "syntactic", degraded: false } }) };
+    execute: async () => ({ text: "scan limit", usagePages: [{ name: "run", page }], meta: { backend: "tree-sitter", precision: "syntactic", degraded: false } }) };
   const adapter = scriptedAdapter([
     assistant([{ type: "toolCall", id: "usages-limit", name: tool.name, arguments: { name: "run" } }]),
     assistant([validSubmitReviewCall("done")])

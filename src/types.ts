@@ -1854,6 +1854,7 @@ export type ToolCallRecord = {
   rawArgumentsSource?: "tool_call" | "parse_error";
   args: {
     name?: string;
+    symbols?: string[];
     scope?: string;
     path?: string;
     packetId?: string;

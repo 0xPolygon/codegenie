@@ -64,8 +64,8 @@ export type ToolResultRecords = {
 export type ToolExecutionResult = {
   deliveredRanges?: DeliveredSourceRange[];
   definitionPage?: import("../repo/definition-page.js").DefinitionPage;
-  /** Six-tool usage results remain canonical until packed for the current caller. */
-  usagePage?: { name: string; page: import("../repo/usage-search.js").UsagePage };
+  /** Named usage pages remain canonical until packed for the current caller. */
+  usagePages?: Array<{ name: string; page: import("../repo/usage-search.js").UsagePage }>;
   /** Canonical whole records for packing against each caller's result budget. */
   packable?: ToolResultRecords;
   /** Use this result when the preferred complete representation cannot fit. */

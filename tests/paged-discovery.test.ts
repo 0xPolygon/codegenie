@@ -27,7 +27,7 @@ describe("six-tool discovery on pinned Git snapshots", () => {
     try {
       const definitions = buildRepositoryToolDefinitions(fixture.tools, { toolSurface });
       const argsByTool: Record<string, Record<string, unknown>> = {
-        find_usages: { name: "guard" },
+        find_usages: { symbols: ["guard"] },
         list_files: { glob: "**" },
         read_change: {},
         read_definition: { name: "guard", path },

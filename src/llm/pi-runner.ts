@@ -931,13 +931,12 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               if (consumedCall) toolCallsUsed += 1;
               else if (localBudgetReason !== "per_round_tool_call_limit") rejectedToolCalls += 1;
               // Fixed budget-status messages are control information, not source content.
-              if (!budgetRejected && (outcome.result.definitionPage || outcome.result.usagePage || outcome.result.searchResults || outcome.result.filePaths || outcome.result.outline || outcome.result.packable)) {
+              if (!budgetRejected && (outcome.result.definitionPage || outcome.result.usagePages || outcome.result.searchResults || outcome.result.filePaths || outcome.result.outline || outcome.result.packable)) {
                 const canonical = outcome.result;
                 outcome.result = packRepositoryToolResult(canonical, remainingResultChars);
                 if (outcome.result.isError) {
                   outcome.status = "rejected";
-                  const usageScanLimited: boolean = Boolean(canonical.usagePage && canonical.usagePage.page.entries.length === 0
-                    && canonical.usagePage.page.nextCursor);
+                  const usageScanLimited = outcome.result.meta?.degradationReason === "usage_scan_limit";
                   outcome.rejectionReason = usageScanLimited ? "usage_scan_limit" : "tool_result_budget_exhausted";
                   const initialLimit = toolResultCharLimit(sourceRead, budget, budget.maxResultChars);
                   // Scan limits are distinct from spending the result pool.
@@ -2768,7 +2767,7 @@ function isSourceReadTool(toolName: string, args?: Record<string, unknown>): boo
 
 function packRepositoryToolResult(result: ToolExecutionResult, allowance: number): ToolExecutionResult {
   if (result.definitionPage) return packDefinitionToolResult(result, allowance);
-  if (result.usagePage) return packUsageToolResult(result, allowance);
+  if (result.usagePages) return packUsageToolResult(result, allowance);
   if (result.packable) return packTextToolResult(result, allowance);
   if (result.outline) return packOutlineToolResult(result, allowance);
   if (result.filePaths) return packFileListToolResult(result, allowance);
@@ -4784,6 +4783,8 @@ function rawToolArgumentsForRecord(toolCall: PiToolCall): Pick<ToolCallRecord, "
 function toolArgsForRecord(args: Record<string, unknown>): ToolCallRecord["args"] {
   return definedRecord({
     name: typeof args.name === "string" ? redactThenTruncate(args.name, 500) : undefined,
+    symbols: Array.isArray(args.symbols) ? args.symbols.slice(0, 5)
+      .filter((name): name is string => typeof name === "string").map(name => redactThenTruncate(name, 500)) : undefined,
     scope: typeof args.scope === "string" ? args.scope : undefined,
     path: typeof args.path === "string" ? args.path : undefined,
     packetId: typeof args.packetId === "string" ? args.packetId : undefined,

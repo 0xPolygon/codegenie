@@ -81,7 +81,7 @@ describe("text tools: exact range and model-facing argument contracts", () => {
   it.each([
     ["current", "find_definition", { symbolName: "SharedCall" }, true, ""],
     ["current", "find_likely_tests", { path: "src/shared.ts" }, false, ""],
-    ["six", "find_usages", { name: "SharedCall" }, false, "scope and pathGlob at the top level beside source"],
+    ["six", "find_usages", { symbols: ["SharedCall"] }, false, "scope and pathGlob at the top level beside source"],
     ["six", "search_files", { query: "SharedCall" }, false, "pathGlob, mode and contextMode at the top level beside source"]
   ] as const)("describes the accepted source objects for %s %s", (toolSurface, name, args, auto, filters) => {
     const tool = buildRepositoryToolDefinitions(fixture.tools, { toolSurface }).find(item => item.name === name)!;

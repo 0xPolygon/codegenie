@@ -5,18 +5,69 @@ import type { ToolExecutionResult } from "./llm-runner.js";
 export type UsageDelivery = { text: string; deliveredCount: number; nextCursor?: string; isError?: true; errorCode?: "budget_exhausted" };
 
 export function packUsageToolResult(input: ToolExecutionResult, allowance: number): ToolExecutionResult {
-  if (!input.usagePage) return input;
-  const delivery = packUsagePage(input.usagePage.page, input.usagePage.name, allowance);
+  const pages = input.usagePages;
+  if (!pages?.length) return input;
+  const groups = pages.length === 1
+    ? [packUsagePage(pages[0]!.page, pages[0]!.name, allowance)]
+    : packUsageGroups(pages, allowance);
+  const text = groups.map(group => group.text).join("\n\n");
+  const isError = groups.every(group => group.isError);
+  const scanLimited = isError && pages.every(({ page }) => page.entries.length === 0 && page.nextCursor);
+  const deliveredRows = groups.reduce((sum, group) => sum + group.deliveredCount, 0);
+  const discoveredRows = pages.reduce((sum, { page }) => sum + page.entries.length, 0);
+  const clipped = deliveredRows < discoveredRows || groups.some((group, index) =>
+    group.isError && !pages[index]?.page.nextCursor);
+  const truncated = clipped || groups.some(group => group.nextCursor || group.isError);
   const { isError: _previousError, errorCode: _previousCode, ...canonical } = input;
-  const originalMeta = input.meta ?? { backend: "text" as const, precision: "text" as const, degraded: false };
-  const meta = { ...originalMeta, deliveryStatus: delivery.isError ? "budget_rejected" as const
-    : delivery.nextCursor ? "truncated" as const : delivery.deliveredCount ? "full" as const : "empty" as const,
-    ...(originalMeta.usageDelivery ? { usageDelivery: { ...originalMeta.usageDelivery, deliveredRows: delivery.deliveredCount } } : {}),
-    ...(delivery.nextCursor ? { truncated: true, ...(!originalMeta.degraded && delivery.deliveredCount < input.usagePage.page.entries.length
-      ? { degradationReason: "tool_result_budget" } : {}) } : {}) };
-  const deliveredRanges = mergeDeliveredRanges(input.usagePage.page.entries.slice(0, delivery.deliveredCount).flatMap(({ row }) =>
-    row.excerpt !== undefined ? [{ path: row.path, side: row.revision, lineRange: [row.line, row.line] }] : []));
-  return { ...canonical, text: delivery.text, meta, deliveredRanges, ...(delivery.isError ? { isError: true as const, errorCode: "budget_exhausted" as const } : {}) };
+  const { truncated: _previousTruncation, degradationReason, ...originalMeta } = input.meta
+    ?? { backend: "text" as const, precision: "text" as const, degraded: false };
+  const stopReason = pages.some(({ page }) => page.stopReason === "file_scan_limit") ? "file_scan_limit" as const
+    : pages.find(({ page }) => page.stopReason)?.page.stopReason;
+  const deliveryReason = scanLimited ? "usage_scan_limit" : originalMeta.degraded ? degradationReason
+    : clipped ? "tool_result_budget" : truncated ? "usage_page_limit" : undefined;
+  const meta: ToolExecutionResult["meta"] = {
+    ...originalMeta,
+    ...(truncated && originalMeta.lookupStatus === "not_found" ? { lookupStatus: "unavailable" } : {}),
+    deliveryStatus: isError ? "budget_rejected" : truncated ? "truncated" : deliveredRows ? "full" : "empty",
+    ...(truncated ? { truncated: true } : {}),
+    ...(deliveryReason ? { degradationReason: deliveryReason } : {}),
+    usageDelivery: {
+      candidateFiles: pages.reduce((sum, { page }) => sum + page.candidateFiles, 0),
+      filesScanned: pages.reduce((sum, { page }) => sum + page.filesScanned, 0),
+      filesParsed: pages.reduce((sum, { page }) => sum + page.filesParsed, 0),
+      discoveredRows, deliveredRows,
+      scanComplete: pages.every(({ page }) => page.scanComplete),
+      coverageComplete: pages.every(({ page }) => page.coverageComplete),
+      ...(stopReason ? { stopReason } : {})
+    }
+  };
+  const deliveredRanges = mergeDeliveredRanges(groups.flatMap((group, index) =>
+    pages[index]!.page.entries.slice(0, group.deliveredCount).flatMap(({ row }) => row.excerpt !== undefined
+      ? [{ path: row.path, side: row.revision, lineRange: [row.line, row.line] }] : [])));
+  return { ...canonical, text, meta, deliveredRanges, ...(isError ? { isError: true, errorCode: "budget_exhausted" } : {}) };
+}
+
+function packUsageGroups(pages: NonNullable<ToolExecutionResult["usagePages"]>, allowance: number): UsageDelivery[] {
+  let available = allowance - 2 * (pages.length - 1);
+  const retry = "Retry this symbol alone.";
+  const omitted = (index: number) => `Symbol ${index + 1} omitted. ${retry}`;
+  if (Math.floor(available / pages.length) < omitted(0).length) {
+    return [{ text: "Usage groups do not fit the result budget. Retry with one symbol at a time.",
+      deliveredCount: 0, isError: true, errorCode: "budget_exhausted" }];
+  }
+  return pages.map(({ name, page }, index) => {
+    // Reserve equal space for the remaining groups and pass unused space forward.
+    const share = Math.floor(available / (pages.length - index));
+    const delivery = packUsagePage(page, name, share);
+    if (delivery.isError) {
+      const labelled = `find_usages ${JSON.stringify(name)}:`;
+      const detail = `${labelled} ${delivery.text} ${retry}`;
+      const short = `${labelled} Group omitted. ${retry}`;
+      delivery.text = detail.length <= share ? detail : short.length <= share ? short : omitted(index);
+    }
+    available -= delivery.text.length;
+    return delivery;
+  });
 }
 
 /** Render only complete usage rows. A cut resumes with the first unread row's cursor. */

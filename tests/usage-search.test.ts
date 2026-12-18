@@ -1,12 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { textRepository } from "./helpers/text-repository.js";
 import { git } from "./helpers/git.js";
 import { SourceResolver } from "../src/repo/source-resolver.js";
 import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
 import { TreeSitterService } from "../src/repo/tree-sitter/tree-sitter-service.js";
 import { findUsages } from "../src/repo/usage-search.js";
-import { packUsagePage } from "../src/llm/usage-result-packing.js";
-import { packUsageToolResult } from "../src/llm/usage-result-packing.js";
+import { packUsagePage, packUsageToolResult } from "../src/llm/usage-result-packing.js";
 import { buildFindUsagesTool } from "../src/llm/usage-tool.js";
 import { buildRepositoryToolDefinitions } from "../src/llm/tool-definitions.js";
 import { createToolResultCache } from "../src/llm/tool-result-cache.js";
@@ -46,7 +45,7 @@ describe("pinned usage search", () => {
     expect(delivery.text).toContain("file-scan limit");
     expect(delivery.text).toContain('Next candidate file "src/500.ts"@head.');
     const mockTools = { findUsages: async () => ({ page, meta: { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false } }) } as unknown as RepositoryTools;
-    const outcome = await buildFindUsagesTool(mockTools).execute({ name: "run" }, new AbortController().signal);
+    const outcome = await buildFindUsagesTool(mockTools).execute({ symbols: ["run"] }, new AbortController().signal);
     expect(outcome).toMatchObject({ isError: true, errorCode: "budget_exhausted", meta: { deliveryStatus: "budget_rejected", degradationReason: "usage_scan_limit" } });
   });
 
@@ -90,9 +89,9 @@ describe("pinned usage search", () => {
       const tools = buildRepositoryToolDefinitions(fixture.tools, { stage: 7 });
       const tool = tools.find(tool => tool.name === "find_usages")!;
       const signal = new AbortController().signal;
-      const args = { name: "run" };
+      const args = { symbols: ["run"] };
       const result = await tool.execute(args, signal);
-      const page = result.usagePage!.page;
+      const page = result.usagePages![0]!.page;
       expect(page.rows.filter(row => row.role === "call").map(row => ({ path: row.path,
         candidate: row.bindingEvidence?.candidateModulePath, binding: row.bindingEvidence?.binding
       }))).toEqual([
@@ -102,14 +101,17 @@ describe("pinned usage search", () => {
       expect(page.textMatches.map(row => row.path)).toContain("docs/notes.md");
       expect(result.text).toContain("Bindings are not resolved");
 
-      const delivery = packUsagePage(page, args.name, 820);
+      const delivery = packUsagePage(page, "run", 820);
+      expect(packUsageToolResult(result, 820)).toMatchObject({ text: delivery.text, meta: {
+        usageDelivery: { deliveredRows: delivery.deliveredCount }
+      } });
       expect(delivery.deliveredCount).toBeGreaterThan(0);
       expect(delivery.deliveredCount).toBeLessThan(page.entries.length);
       const unread = page.entries[delivery.deliveredCount]!;
       expect(delivery.nextCursor).toBe(unread.cursor);
       const next = await tool.execute({ ...args, cursor: delivery.nextCursor }, signal);
-      expect(next.usagePage?.page.entries[0]?.row).toEqual(unread.row);
-      const wrongName = await tool.execute({ name: "other", cursor: delivery.nextCursor }, signal);
+      expect(next.usagePages?.[0]?.page.entries[0]?.row).toEqual(unread.row);
+      const wrongName = await tool.execute({ symbols: ["other"], cursor: delivery.nextCursor }, signal);
       expect(wrongName).toMatchObject({ isError: true, errorCode: "invalid_args" });
       expect(delivery.text.replace(delivery.nextCursor!, "<cursor>")).toMatchInlineSnapshot(`
         "find_usages "run" @head; scope all; delivered 1 of 7 discovered rows; visited through candidate file 5 of 5 (last may be partial); parsed 4 on this page.
@@ -120,6 +122,112 @@ describe("pinned usage search", () => {
         1	export function run() { return 1; }
         Result budget stopped delivery. Next row "src/b.ts"@head:1:17. Continue with cursor <cursor>."
       `);
+    } finally { fixture.dispose(); }
+  });
+
+  it("validates all names before scanning and collapses normalized repeats in order", async () => {
+    const fixture = await textRepository({ "src/calls.ts": "open();\nStore.save();\n" });
+    try {
+      const findUsages = vi.fn(fixture.tools.findUsages.bind(fixture.tools));
+      const tool = buildFindUsagesTool({ findUsages } as unknown as RepositoryTools);
+      const signal = new AbortController().signal;
+      for (const args of [
+        { name: "open" }, { symbols: "open" }, { symbols: [] }, { symbols: Array(6).fill("open") },
+        ...[" ", "a..b", "a\nb", "a\0b", "x".repeat(501), 1].map(symbol => ({ symbols: ["open", symbol] })),
+        { symbols: ["open", "open"], cursor: "cursor" }
+      ]) {
+        expect(await tool.execute(args, signal)).toMatchObject({ isError: true, errorCode: "invalid_args" });
+      }
+      expect(findUsages).not.toHaveBeenCalled();
+      const result = await tool.execute({ symbols: ["Store.save", "open", "Store . save", "open"] }, signal);
+      expect(findUsages.mock.calls.map(([name]) => name)).toEqual(["Store.save", "open"]);
+      expect(result.usagePages?.map(({ name }) => name)).toEqual(["Store.save", "open"]);
+      expect(result.text.indexOf('find_usages "Store.save"')).toBeLessThan(result.text.indexOf('find_usages "open"'));
+    } finally { fixture.dispose(); }
+  });
+
+  it("fits five ordered groups with mixed results and preserves usable siblings", async () => {
+    const fixture = await textRepository({
+      "src/calls.ts": "one();\ntwo();\ndeferred();\n",
+      "src/wide.ts": `wide(${JSON.stringify("x".repeat(1_700))});\n`
+    });
+    try {
+      const findUsages: RepositoryTools["findUsages"] = (name, options) => fixture.tools.findUsages(name,
+        name === "deferred" ? { ...options, maxFilesScanned: 0 } : options);
+      const tool = buildFindUsagesTool({ findUsages } as RepositoryTools);
+      const symbols = ["one", "missing", "deferred", "wide", "two"];
+      const result = await tool.execute({ symbols }, new AbortController().signal);
+      const fitted = packUsageToolResult(result, 4_000);
+      expect(fitted.text.length).toBeLessThanOrEqual(4_000);
+      expect(fitted.isError).toBeUndefined();
+      expect([...fitted.text.matchAll(/^find_usages "([^"]+)"/gmu)].map(match => match[1])).toEqual(symbols);
+      expect(fitted.text).toContain('find_usages "deferred": Usage search reached its file-scan limit');
+      expect(fitted.text).toContain('find_usages "missing" @head; scope all; delivered 0 of 0');
+      expect(fitted.text).toContain('find_usages "wide": Usage search cannot deliver a complete row');
+      expect(fitted.text).toContain("Retry this symbol alone.");
+      expect(fitted.meta).toMatchObject({ deliveryStatus: "truncated", usageDelivery: {
+        scanComplete: false, coverageComplete: false, stopReason: "file_scan_limit",
+        discoveredRows: 3, deliveredRows: 2
+      } });
+      expect(fitted.deliveredRanges).toEqual([{ path: "src/calls.ts", side: "head", lineRange: [1, 2] }]);
+      const rejected = packUsageToolResult(result, 1);
+      expect(rejected).toMatchObject({ isError: true, errorCode: "budget_exhausted", deliveredRanges: [] });
+      expect(rejected.text).toContain("Retry with one symbol at a time.");
+    } finally { fixture.dispose(); }
+  });
+
+  it("repacks cached groups and resumes each cursor at its own first unread row", async () => {
+    const fixture = await textRepository({
+      "src/first.ts": Array.from({ length: 16 }, (_, index) => `first(${index});`).join("\n"),
+      "src/second.ts": Array.from({ length: 16 }, (_, index) => `second(${index});`).join("\n")
+    });
+    try {
+      const tool = buildFindUsagesTool(fixture.tools);
+      const signal = new AbortController().signal;
+      const filters = { source: { kind: "head" }, scope: "all", pathGlob: "src/**" };
+      const args = { symbols: ["first", "second"], ...filters };
+      const cache = createToolResultCache();
+      const run = vi.fn(() => tool.execute(args, signal));
+      const request = { toolName: tool.name, args, run };
+      const canonical = (await cache.execute(request)).result;
+      const cut = packUsageToolResult(canonical, 2_400);
+      const cached = await cache.execute(request);
+      expect(run).toHaveBeenCalledOnce();
+      expect(cached.status).toBe("hit");
+      expect(packUsageToolResult(cached.result, 2_400)).toEqual(cut);
+      expect(packUsageToolResult(cached.result, 100_000).text).toBe(canonical.text);
+      expect(cut.text.length).toBeLessThanOrEqual(2_400);
+      const continuations = [...cut.text.matchAll(/delivered (\d+) of 16 discovered rows[^]*?Continue with cursor ([\w-]+)/gu)];
+      expect(continuations).toHaveLength(2);
+      for (const [index, [, count, cursor]] of continuations.entries()) {
+        const { name, page } = canonical.usagePages![index]!;
+        const delivered = Number(count);
+        expect(delivered).toBeGreaterThan(0);
+        expect(delivered).toBeLessThan(16);
+        expect(cursor).toBe(page.entries[delivered]!.cursor);
+        const resumed = await tool.execute({ symbols: [name], cursor, ...filters }, signal);
+        expect(resumed.usagePages?.[0]?.page.entries).toEqual(page.entries.slice(delivered));
+        for (const wrong of [{ symbols: ["wrong"] }, { source: { kind: "base" } },
+          { scope: "tests" }, { pathGlob: "elsewhere/**" }]) {
+          expect(await tool.execute({ symbols: [name], cursor, ...filters, ...wrong }, signal))
+            .toMatchObject({ isError: true, errorCode: "invalid_args" });
+        }
+      }
+    } finally { fixture.dispose(); }
+  });
+
+  it("stops the batch when its shared signal aborts", async () => {
+    const fixture = await textRepository({ "src/calls.ts": "first();\n" });
+    try {
+      const controller = new AbortController();
+      const page = await fixture.tools.findUsages("first");
+      const findUsages = vi.fn(async () => {
+        controller.abort();
+        return page;
+      });
+      const tool = buildFindUsagesTool({ findUsages } as unknown as RepositoryTools);
+      await expect(tool.execute({ symbols: ["first", "second"] }, controller.signal)).rejects.toMatchObject({ code: "llm_call_failed" });
+      expect(findUsages).toHaveBeenCalledExactlyOnceWith("first", { signal: controller.signal });
     } finally { fixture.dispose(); }
   });
 
@@ -188,7 +296,7 @@ describe("pinned usage search", () => {
       expect(resumed.entries[0]?.row).toEqual(caller.entries[cut.deliveredCount]?.row);
       expect(packUsagePage(caller, "run", 1)).toMatchObject({ isError: true, errorCode: "budget_exhausted", deliveredCount: 0 });
       const tool = buildFindUsagesTool(fixture.tools);
-      const args = { name: "run", pathGlob: "src/caller.ts" };
+      const args = { symbols: ["run"], pathGlob: "src/caller.ts" };
       const cache = createToolResultCache();
       const execute = () => tool.execute(args, new AbortController().signal);
       const first = await cache.execute({ toolName: tool.name, args, run: execute });

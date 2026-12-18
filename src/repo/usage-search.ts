@@ -30,14 +30,19 @@ const MAX_FILES_PER_PAGE = 500;
 const MAX_ROWS = 100;
 const MAX_EXCERPT_CHARS = 2_000;
 
-/** Bounded pinned-tree traversal. A cursor resumes at the first unreturned occurrence. */
-export async function findUsages(
-  resolver: SourceResolver, registry: LanguageAdapterRegistry, name: string, options: UsageSearchOptions = {}
-): Promise<UsagePage> {
+export function normalizeUsageName(name: string): string {
   const normalizedName = name.replace(/\s+/gu, "");
   if (!normalizedName || name.length > 500 || /[\r\n\0]/u.test(name) || normalizedName.split(".").some(part => part.length === 0)) {
     throw new CodegenieError("invalid_args", "name must be a non-empty single-line name with no empty dotted segment (maximum 500 characters)");
   }
+  return normalizedName;
+}
+
+/** Bounded pinned-tree traversal. A cursor resumes at the first unreturned occurrence. */
+export async function findUsages(
+  resolver: SourceResolver, registry: LanguageAdapterRegistry, name: string, options: UsageSearchOptions = {}
+): Promise<UsagePage> {
+  const normalizedName = normalizeUsageName(name);
   checkAbort(options.signal);
   const source = options.source ?? { kind: "head" };
   const scope = options.scope ?? "all";

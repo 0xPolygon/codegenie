@@ -55,7 +55,7 @@ describe("six-tool result guidance", () => {
     expect(missingDefinition.meta?.lookupStatus).toBe("file_missing");
     expect(missingDefinition.text).toContain("read_definition with name and source and without path");
 
-    const textLead = await run("find_usages", { name: "track", pathGlob: "docs/**" });
+    const textLead = await run("find_usages", { symbols: ["track"], pathGlob: "docs/**" });
     expect(textLead.text).toContain("text-only mention");
 
     const ambiguous = await run("read_definition", { name: "choose" });
@@ -80,7 +80,7 @@ describe("six-tool result guidance", () => {
     { name: "read_change", args: { path: "src/policy.ts" }, pack: packTextToolResult },
     { name: "read_range", args: { path: "src/policy.ts", startLine: 1, endLine: 30 }, pack: packTextToolResult },
     { name: "read_definition", args: { name: "choose" }, pack: packDefinitionToolResult },
-    { name: "find_usages", args: { name: "track" }, pack: packUsageToolResult },
+    { name: "find_usages", args: { symbols: ["track"] }, pack: packUsageToolResult },
     { name: "search_files", args: { query: "track" }, pack: packTextToolResult },
     { name: "list_files", args: { glob: "src/**" }, pack: packTextToolResult }
   ])("preserves a complete typed $name refusal without retired tool names", async ({ name, args, pack }) => {
