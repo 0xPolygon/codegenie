@@ -44,6 +44,7 @@ import { CodegenieError, truncateDiagnostic, type CodegenieErrorCode } from "../
 import {
   roleForStage,
   type CreateRunnerOptions,
+  type ForcedFinalizeReason,
   type LlmInvalidSubmitRecovery,
   type LlmSchemaInvalidSubmitRecoveryInput,
   type LlmSchemaRepairInput,
@@ -1150,6 +1151,7 @@ function queueForcedFinalizePrompt(input: {
         ? `The investigation time budget is exhausted. Any unfinished streamed response was discarded and is not evidence. Use only the supplied context and completed investigation results. Call ${input.submitToolName} now with the best schema-valid result supported by the evidence already gathered. Do not request more repository tools. ${noResultInstruction(input.request)}`
         : `Finish now by calling ${input.submitToolName} with schema-valid arguments. Do not answer in plain text or call other tools. ${noResultInstruction(input.request)}`;
   input.messages.push({ role: "user", content, timestamp: 0 });
+  input.request.onFinalize?.(input.reason);
   recordFinalizeStart(
     input.opts,
     input.request,
@@ -1188,8 +1190,6 @@ function recordFinalizeStart(
     })
   }) as Parameters<CreateRunnerOptions["telemetry"]["event"]>[0]);
 }
-
-type ForcedFinalizeReason = "budget_exhausted" | "tool_budget_exhausted" | "soft_deadline" | "plain_text_or_empty_response";
 
 // Session keys are per WORKER, not per stage: the unit of real prefix reuse
 // is one worker's growing conversation (initial → continuations → finalize).

@@ -126,6 +126,9 @@ function humanizeCoverageReason(reason: string): string {
   if (reason === BUDGET_SKIPPED_REASON) {
     return "budget stopped before dispatch";
   }
+  if (reason.startsWith("incomplete: ")) {
+    return reason;
+  }
   return reason.replaceAll("_", " ");
 }
 

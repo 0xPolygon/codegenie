@@ -3,7 +3,7 @@ import { reviewDiagnostic, unresolvedToolDiagnostic } from "../util/review-healt
 import { clarifyFindingLocations } from "./finding-location.js";
 import { SCHEMA_REPAIR_TIMEOUT_MS } from "../util/budget.js";
 import { buildRepositoryToolDefinitions } from "../llm/tool-definitions.js";
-import type { LlmRunner, LlmToolResultSummary } from "../llm/llm-runner.js";
+import type { ForcedFinalizeReason, LlmRunner, LlmToolResultSummary } from "../llm/llm-runner.js";
 import { SubmitPacketReviewSchema, type SubmitPacketReview } from "../llm/schemas.js";
 import { skillsCompatibleWithLanguage, type LensRegistry } from "../skills/lens-registry.js";
 import { projectedSkillIds, type PromptBuilder } from "../skills/prompt-builder.js";
@@ -223,9 +223,13 @@ async function runPacket(
       ...(opts.diff ? { changedDiff: opts.diff } : {}),
       ...(currentHunks ? { currentHunks } : {}) });
   let toolResults: LlmToolResultSummary[] = [];
+  let finalizeReason: ForcedFinalizeReason | undefined;
   const submitted = await opts.runner.runStructured<SubmitPacketReview>({
     onToolResults: results => {
       toolResults = collect?.(results) ?? results;
+    },
+    onFinalize: reason => {
+      finalizeReason = reason;
     },
     stage: 7,
     prompt: prompt.prompt,
@@ -249,6 +253,9 @@ async function runPacket(
   });
   const findings = submitted.findings.map((finding, index) => stampFinding(packet, finding, index, passSkillIds, workerId, telemetry, opts.diff));
   const reviewStatus = normalizedReviewStatus(submitted, findings.length);
+  const followUpHints = normalizeFollowUpHints(submitted.followUpHints, packet, passSkillIds, projectedIds, telemetry, workerId);
+  const uncertainties = normalizeUncertainties(submitted.uncertainties, packet, passSkillIds, projectedIds, telemetry, workerId);
+  let incompleteReason: string | undefined;
   if (reviewStatus === "no_findings") {
     telemetry.event({
       stage: 7,
@@ -264,6 +271,8 @@ async function runPacket(
       }
     });
   } else if (reviewStatus === "incomplete") {
+    const resolvedIncomplete = resolvePacketIncompleteReason(submitted.noFindingReason, finalizeReason, hasTools);
+    incompleteReason = resolvedIncomplete.reason;
     telemetry.event({
       stage: 7,
       level: "warn",
@@ -271,12 +280,18 @@ async function runPacket(
       packetId: packet.id,
       workerId,
       data: {
-        reason: submitted.noFindingReason
+        reason: resolvedIncomplete.reason,
+        reasonSource: resolvedIncomplete.reasonSource,
+        ...(finalizeReason !== undefined ? { finalizeReason } : {}),
+        findingsCount: findings.length,
+        followUpHintsCount: followUpHints.kept.length,
+        uncertaintiesCount: uncertainties.kept.length,
+        toolBudget: packet.toolBudget,
+        coverage: packet.coverage,
+        reviewProfile: packet.reviewProfile
       }
     });
   }
-  const followUpHints = normalizeFollowUpHints(submitted.followUpHints, packet, passSkillIds, projectedIds, telemetry, workerId);
-  const uncertainties = normalizeUncertainties(submitted.uncertainties, packet, passSkillIds, projectedIds, telemetry, workerId);
   const diagnostic = reviewStatus === "incomplete" || followUpHints.kept.length > 0 || uncertainties.kept.length > 0
     ? unresolvedToolDiagnostic(7, toolResults, packet.id, reviewStatus !== "incomplete") : undefined;
   const result: PacketReviewResult = {
@@ -287,6 +302,7 @@ async function runPacket(
     findings,
     reviewStatus,
     ...(submitted.noFindingReason !== undefined ? { noFindingReason: submitted.noFindingReason } : {}),
+    ...(incompleteReason !== undefined ? { incompleteReason } : {}),
     followUpHints: followUpHints.kept,
     uncertainties: uncertainties.kept,
     status: reviewStatus === "incomplete" ? "incomplete" : "completed"
@@ -565,6 +581,33 @@ function symbolMatches(symbol: string, factValue: string | undefined): boolean {
 
 function stripLocationSuffix(value: string): string {
   return value.trim().replace(/:\d+(?:-\d+)?$/u, "");
+}
+
+function resolvePacketIncompleteReason(
+  modelReason: string | undefined,
+  finalizeReason: ForcedFinalizeReason | undefined,
+  hasTools: boolean
+): { reason: string; reasonSource: "model" | "derived" } {
+  const trimmed = modelReason?.trim();
+  if (trimmed) {
+    return { reason: trimmed, reasonSource: "model" };
+  }
+  if (finalizeReason === "tool_budget_exhausted") {
+    return { reason: "Tool investigation budget exhausted before packet review completed.", reasonSource: "derived" };
+  }
+  if (finalizeReason === "soft_deadline") {
+    return { reason: "Per-packet investigation time budget exhausted before review completed.", reasonSource: "derived" };
+  }
+  if (finalizeReason === "budget_exhausted") {
+    return { reason: "Run LLM budget exhausted before packet review completed.", reasonSource: "derived" };
+  }
+  if (finalizeReason === "plain_text_or_empty_response") {
+    return { reason: "Model required forced finalization after plain text or empty response.", reasonSource: "derived" };
+  }
+  if (!hasTools) {
+    return { reason: "No repository tools were available to resolve open questions.", reasonSource: "derived" };
+  }
+  return { reason: "Model marked reviewStatus incomplete without stating a reason.", reasonSource: "derived" };
 }
 
 function normalizedReviewStatus(submitted: SubmitPacketReview, findingCount: number): NonNullable<PacketReviewResult["reviewStatus"]> {
