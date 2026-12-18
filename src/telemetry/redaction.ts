@@ -313,22 +313,37 @@ function scrubJsonPayload(raw: string, active: WeakSet<object>, sink: boolean): 
   return lead + (indent ? JSON.stringify(scrubbed, null, indent) : JSON.stringify(scrubbed)) + trail;
 }
 
+function findFenceClose(input: string, bodyStart: number, fence: string): { index: number; end: number } | null {
+  const needle = `\n${fence}`;
+  const searchFrom = Math.max(0, bodyStart - 1);
+  let pos = searchFrom;
+  while (pos < input.length) {
+    const nlIndex = input.indexOf(needle, pos);
+    if (nlIndex < 0) return null;
+    const end = nlIndex + needle.length;
+    if (end === input.length || input[end] === "\n" || (input[end] === "\r" && input[end + 1] === "\n")) {
+      const index = nlIndex > searchFrom && input[nlIndex - 1] === "\r" ? nlIndex - 1 : nlIndex;
+      return { index, end };
+    }
+    pos = nlIndex + 1;
+  }
+  return null;
+}
+
 function scrubFencedString(input: string, active: WeakSet<object>, sink: boolean): string | null {
   if (!input.includes("untrusted-data label=")) return null;
   DATA_FENCE_OPEN_RE.lastIndex = 0;
   let out = "", cursor = 0, found = false, match: RegExpExecArray | null;
   while ((match = DATA_FENCE_OPEN_RE.exec(input)) !== null) {
     const bodyStart = match.index + match[0].length;
-    const closeRe = new RegExp(`\\r?\\n${match[2]!}(?=\\r?\\n|$)`, "g");
-    closeRe.lastIndex = Math.max(0, bodyStart - 1);
-    const closeMatch = closeRe.exec(input);
-    if (!closeMatch) break;
+    const close = findFenceClose(input, bodyStart, match[2]!);
+    if (!close) break;
     found = true;
     out += stripPlainString(input.slice(cursor, bodyStart), sink);
-    const body = closeMatch.index >= bodyStart ? input.slice(bodyStart, closeMatch.index) : "";
+    const body = close.index >= bodyStart ? input.slice(bodyStart, close.index) : "";
     out += scrubJsonPayload(body, active, sink) ?? stripPlainString(body, sink);
-    const closeStart = Math.max(bodyStart, closeMatch.index);
-    cursor = closeMatch.index + closeMatch[0].length;
+    const closeStart = Math.max(bodyStart, close.index);
+    cursor = close.end;
     out += input.slice(closeStart, cursor);
     DATA_FENCE_OPEN_RE.lastIndex = cursor;
   }
