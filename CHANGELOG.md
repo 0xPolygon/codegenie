@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 ### Changed
 
 - Stage 7 reviews on the default tool surface get a map of the PR's changed files and trace callers with `search_files`. [PR #627](https://github.com/0xPolygon/codegenie/pull/627)
 - Default-surface Stage 7 `search_files` calls without a `contextMode` return each match's enclosing function and line range. TypeScript and JavaScript use the innermost function or method. [PR #633](https://github.com/0xPolygon/codegenie/pull/633)
+- Removed two Stage 10 publication gates that never fired in stored runs: low-confidence anchorless demotion and the merged-confidence lift. Published output is unchanged. [PR #626](https://github.com/0xPolygon/codegenie/pull/626)
 
 ### Fixed
 
