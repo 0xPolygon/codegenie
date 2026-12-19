@@ -477,9 +477,11 @@ describe("phase 6 live review path", () => {
   });
 
   it.each([
-    ["network_error", "terminated: Too many invalid HTTP/2 frames (ERR_HTTP2_TOO_MANY_INVALID_FRAMES)"],
-    ["stream_error", "Unexpected stream event or serving route"]
-  ])("publishes completed findings when one verifier continuation exhausts retries (%s)", async (retryReason, errorMessage) => {
+    { sibling: "keep", retryReason: "network_error", errorMessage: "terminated: Too many invalid HTTP/2 frames (ERR_HTTP2_TOO_MANY_INVALID_FRAMES)" },
+    { sibling: "keep", retryReason: "stream_error", errorMessage: "Unexpected stream event or serving route" },
+    { sibling: "reject", retryReason: "stream_error", errorMessage: "Unexpected stream event or serving route" },
+    { sibling: "none", retryReason: "network_error", errorMessage: "getaddrinfo ENOTFOUND verifier.example" }
+  ])("classifies exhausted verifier transport retries ($retryReason, sibling=$sibling)", async ({ sibling, retryReason, errorMessage }) => {
     const repo = initRepo();
     writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) {\n  return total / Math.max(1, count);\n}\n");
     const base = commitAll(repo, "base");
@@ -489,6 +491,7 @@ describe("phase 6 live review path", () => {
     const adapter = liveReviewAdapter({ exerciseRecovery: false });
     const complete = adapter.complete;
     const failedTitle = "Division result bypasses the range check";
+    adapter.resolveModel = ({ provider, model }) => ({ provider: provider!, id: model!, raw: { id: model!, api: "faux" } });
     adapter.complete = async (model, context, options) => {
       const prompt = firstPrompt(context);
       if (options.submitToolName === "submit_review") {
@@ -500,42 +503,63 @@ describe("phase 6 live review path", () => {
           failureMode: "The denominator change could cause a range check to reject a formerly accepted result."
         }] })]);
       }
-      if (options.submitToolName === "submit_verdict" && prompt.includes(failedTitle)) {
-        const obtainedSource = context.messages.some(message => (message as { role?: string }).role === "toolResult");
-        if (!obtainedSource) {
-          return assistant([toolCall("read-verifier-source", "read_range", { path: "app.ts", source: { kind: "head" }, startLine: 1, endLine: 3 })]);
+      if (options.submitToolName === "submit_verdict") {
+        expect(model).toMatchObject({ provider: "openrouter", id: "verify" });
+        if (sibling === "none") throw Object.assign(new Error(errorMessage), { code: "ENOTFOUND" });
+        if (prompt.includes(failedTitle)) {
+          const obtainedSource = context.messages.some(message => (message as { role?: string }).role === "toolResult");
+          if (!obtainedSource) {
+            return assistant([toolCall("read-verifier-source", "read_range", { path: "app.ts", source: { kind: "head" }, startLine: 1, endLine: 3 })]);
+          }
+          if (retryReason === "network_error") throw new Error(errorMessage);
+          return { ...assistant([]), stopReason: "error", errorMessage };
         }
-        if (retryReason === "network_error") throw new Error(errorMessage);
-        return { ...assistant([]), stopReason: "error", errorMessage };
+        if (sibling === "reject") {
+          return assistant([toolCall("submit-reject", "submit_verdict", {
+            verdict: "reject", reason: "The relevant caller already guarantees a positive count.",
+            requiredEvidencePresent: true, falsePositiveRisk: "high",
+            proofAssessment: { status: "refuted", evidence: "The caller checks count before dividing.", assumptions: [] }
+          })]);
+        }
       }
       return complete(model, context, options);
     };
 
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     try {
-      const result = await runReview({ mode: "commit_range", startCommit: base, endCommit: head }, liveConfig(runArtifactDir), {
-        repoRoot: repo, runArtifactDir, piAdapter: adapter
-      });
-      expect(result.coverage).toMatchObject({ partial: true, reviewedHunks: 1, verificationIncompleteCount: 1 });
-      expect(result.health).toMatchObject({ status: "incomplete", verificationCandidateCount: 2 });
-      expect([...result.findings, ...result.summaryOnlyFindings].map(finding => finding.title)).toEqual(["Division by zero guard was removed"]);
-      expect(adapter.callsByPrompt.composer).toBe(1);
+      const config = liveConfig(runArtifactDir);
+      const result = await runReview({ mode: "commit_range", startCommit: base, endCommit: head }, {
+        ...config, llm: { ...config.llm, stages: { verify: { model: "openrouter/verify" } } }
+      }, { repoRoot: repo, runArtifactDir, piAdapter: adapter });
+      const allFailed = sibling === "none";
+      const incompleteCount = allFailed ? 2 : 1;
+      expect(result.coverage).toMatchObject({ partial: true, reviewedHunks: 1, verificationIncompleteCount: incompleteCount });
+      expect(result.health).toMatchObject({ status: allFailed ? "failed" : "incomplete", verificationCandidateCount: 2 });
+      expect([...result.findings, ...result.summaryOnlyFindings].map(finding => finding.title))
+        .toEqual(sibling === "keep" ? ["Division by zero guard was removed"] : []);
+      if (sibling === "keep") expect(adapter.callsByPrompt.composer).toBe(1);
 
       const calls = readJsonl<{ stage: number; kind: string; attempt: number; callId: string; promptHash: string }>(
         path.join(runArtifactDir, "model-calls.jsonl")
-      ).filter(call => call.stage === 9 && call.kind === "tool-continuation");
-      expect(calls.map(call => call.attempt)).toEqual([1, 2, 3, 4]);
-      expect(new Set(calls.map(call => call.promptHash)).size).toBe(1);
-      expect(calls[3]).toMatchObject({ retryReason, retryExhausted: true, errorMessage });
-      const diagnostic = { stage: 9, kind: "incomplete", code: "llm_call_failed", callId: calls[3]!.callId,
-        workItem: expect.any(String), reason: expect.stringContaining(errorMessage), recoveryExhausted: true };
-      expect(result.coverage.diagnostics).toContainEqual(expect.objectContaining(diagnostic));
+      ).filter(call => call.stage === 9 && call.kind === (allFailed ? "initial" : "tool-continuation"));
+      const promptHashes = new Set(calls.map(call => call.promptHash));
+      expect(promptHashes.size).toBe(incompleteCount);
       const records = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("verification.json")), "utf8"));
-      expect(records).toContainEqual(expect.objectContaining({ verificationStatus: "incomplete",
-        verdict: expect.objectContaining({ verdict: "incomplete", diagnostic: expect.objectContaining(diagnostic) }) }));
-      expect(readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8")).toContain("Review incomplete.");
+      for (const promptHash of promptHashes) {
+        const attempts = calls.filter(call => call.promptHash === promptHash);
+        expect(attempts.map(call => call.attempt)).toEqual([1, 2, 3, 4]);
+        const terminal = attempts[3]!;
+        expect(terminal).toMatchObject({ retryReason, retryExhausted: true, errorMessage });
+        const diagnostic = { stage: 9, kind: allFailed ? "failure" : "incomplete", code: "llm_call_failed", callId: terminal.callId,
+          workItem: expect.any(String), reason: expect.stringContaining(errorMessage), recoveryExhausted: true };
+        expect(result.coverage.diagnostics).toContainEqual(expect.objectContaining(diagnostic));
+        expect(records).toContainEqual(expect.objectContaining({ verificationStatus: "incomplete",
+          verdict: expect.objectContaining({ verdict: "incomplete", diagnostic: expect.objectContaining(diagnostic) }) }));
+      }
+      expect(readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8"))
+        .toContain(allFailed ? "Review failed." : "Review incomplete.");
       const run = JSON.parse(readFileSync(path.join(runArtifactDir, "run.json"), "utf8"));
-      expect(run.outcome).toMatchObject({ status: "completed_partial", exitCode: 0 });
+      expect(run.outcome).toMatchObject(allFailed ? { status: "failed", exitCode: 1 } : { status: "completed_partial", exitCode: 0 });
     } finally {
       random.mockRestore();
     }

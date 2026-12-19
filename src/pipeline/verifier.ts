@@ -332,6 +332,8 @@ export async function verifyFindings(
   }));
   const outcomes = await workerRunner.schedule(tasks);
   releaseVerifierReservations(scheduling.reservations, opts);
+  const hasCompletedVerification = outcomes.some(({ outcome, value }) =>
+    outcome === "completed" && value !== undefined && value.verdict !== "incomplete" && !value.verificationIncomplete);
   const verdicts: VerificationVerdict[] = [];
   let incompleteCount = 0;
   let verificationCandidateCount = 0;
@@ -389,9 +391,11 @@ export async function verifyFindings(
     const diagnostic = reviewDiagnostic(9, error, candidateId, budgetLimited ? "not_dispatched" : outcome.outcome);
     if (budgetLimited) diagnostic.code = "budget_exhausted";
     const retryReason = isCodegenieError(error) && error.code === "llm_call_failed" ? error.context?.retryReason : undefined;
-    // A transport failure leaves this candidate unverified. Completed
-    // verdicts remain publishable.
-    if (retryReason === "network_error" || retryReason === "stream_error") diagnostic.kind = "incomplete";
+    // Without a completed verdict we cannot distinguish a local transport
+    // failure from an unavailable verifier.
+    if (hasCompletedVerification && (retryReason === "network_error" || retryReason === "stream_error")) {
+      diagnostic.kind = "incomplete";
+    }
     verdict.diagnostic = diagnostic;
     verdicts.push(verdict);
     const meta = {
