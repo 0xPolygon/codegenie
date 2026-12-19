@@ -128,8 +128,7 @@ export function effortWireProtocol(raw: unknown, effort: string | undefined, too
   }
 
   if (model.api === "anthropic-messages") {
-    // Pi sends output_config.effort only for adaptive thinking here. The
-    // forced-submit path omits reasoning for models that can disable thinking.
+    // Pi sends output_config.effort only for adaptive thinking here.
     if (!effort || !model.reasoning || !compat.forceAdaptiveThinking) return { configurationUpdate: false };
     const mapped = model.thinkingLevelMap?.[effort as ModelThinkingLevel];
     return {
@@ -159,31 +158,4 @@ export function modelProviderRouting(raw: unknown): OpenRouterRouting | undefine
 
 function isOpenRouterDeepSeek(model: Model<Api>): boolean {
   return model.provider === "openrouter" && model.api === "openai-completions" && model.id.startsWith("deepseek/");
-}
-
-// V4.1 Flash rejected a named forced tool_choice in run 78. Use automatic
-// choice for this family regardless of the upstream and for Anthropic Messages
-// models that cannot disable thinking. Adaptive Anthropic routes keep the wire
-// tool list fixed to preserve thinking and refuse non-submit calls during
-// finalization; DeepSeek and other routes keep submit-only finalization.
-export function requiresAutomaticSubmitToolChoice(model: Model<Api>): boolean {
-  return isOpenRouterDeepSeek(model) || anthropicThinkingAlwaysOn(model);
-}
-
-// Anthropic forced submit (plan 86 step 3) means a named tool_choice with
-// thinking disabled. A model whose Pi catalog entry cannot turn thinking off
-// (thinkingLevelMap.off === null) cannot run that protocol, and Opus 5.5,
-// Sonnet 5.5 and Fable 5.1/5.2 reject a named or "any" tool_choice outright
-// with HTTP 400 (issue #46). Those models submit with automatic selection,
-// the same path llm.forceSubmitToolChoice = false runs.
-// Known deviation: Fable 5 also has off: null and accepts forced choice; it
-// takes the automatic path too. Models without off: null (e.g. Opus 5,
-// Haiku 5.5) keep forced submit.
-function anthropicThinkingAlwaysOn(model: Model<Api>): boolean {
-  if (model.api !== "anthropic-messages" || model.reasoning !== true) return false;
-  // Pi's Vercel catalog omits the off restriction for these GPT models.
-  // They require reasoning on OpenAI, so keep Pi's normal thinking payload
-  // when the gateway translates Anthropic Messages requests (issue #94).
-  return model.thinkingLevelMap?.off === null || (model.provider === "vercel-ai-gateway" &&
-    /^openai\/(?:gpt-6-astra|gpt-6\.1-sol|gpt-6\.2-(?:astra|sol))(?:-(?:fast|batch))?$/u.test(model.id));
 }

@@ -27,6 +27,25 @@ describe("config loader", () => {
     expect(loaded.sources["review.compositionReasoningStepDown"]).toBe(layer === "user" ? "user-config" : "repo-config");
   });
 
+  it.each([
+    ["user", true],
+    ["user", false],
+    ["repository", true],
+    ["repository", false]
+  ] as const)("ignores the retired llm.forceSubmitToolChoice = %s key in %s config (#665)", (layer, value) => {
+    const repoRoot = tempDir();
+    const homeOverride = tempDir();
+    const file = layer === "user" ? path.join(homeOverride, "config.toml") : path.join(repoRoot, "codegenie.toml");
+    writeFileSync(file, `[llm]\nforceSubmitToolChoice = ${value}\nmaxConcurrentCalls = 4\n`);
+    const loaded = loadConfig({ repoRoot, homeOverride, env: {} });
+    expect(loaded.config.llm).not.toHaveProperty("forceSubmitToolChoice");
+    expect(loaded.sources).not.toHaveProperty(["llm.forceSubmitToolChoice"]);
+    if (layer === "user") expect(loaded.config.llm.maxConcurrentCalls).toBe(4);
+    const snapshot = { llm: { forceSubmitToolChoice: value, maxConcurrentCalls: 4 } };
+    removeRetiredReviewOptions(snapshot);
+    expect(snapshot.llm).toEqual({ maxConcurrentCalls: 4 });
+  });
+
   it.each(["user", "repository"])("names the removed review.assignedEffects key in %s config errors", (layer) => {
     const repoRoot = tempDir();
     const homeOverride = tempDir();
