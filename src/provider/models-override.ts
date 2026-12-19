@@ -84,15 +84,34 @@ type EffortWireProtocol = {
   prefixMismatchBehavior?: typeof ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR;
 };
 
+export function hasDisabledAnthropicBetaHeader(
+  modelHeaders: Record<string, unknown> | undefined,
+  optionsHeaders?: Record<string, unknown>
+): boolean {
+  let configured: unknown;
+  for (const source of [modelHeaders, optionsHeaders]) {
+    if (!source || typeof source !== "object") continue;
+    for (const [name, value] of Object.entries(source)) {
+      if (name.toLowerCase() === "anthropic-beta") configured = value;
+    }
+  }
+  return configured === null;
+}
+
 // Direct Anthropic and OpenRouter Anthropic Messages routes disable Pi's
 // mid-conversation effort beta (#660), which also omitted Pi's default
 // thinking-binding controls. Re-apply explicit drop_block binding whenever
-// adaptive thinking is active so any remaining prefix edit has defined behavior (#661).
-export function anthropicThinkingBindingRequired(model: Model<Api>): boolean {
+// adaptive thinking is active and anthropic-beta is not explicitly disabled
+// with null so any remaining prefix edit has defined behavior (#661).
+export function anthropicThinkingBindingRequired(
+  model: Model<Api>,
+  optionsHeaders?: Record<string, unknown>
+): boolean {
   return model.api === "anthropic-messages"
     && REQUEST_LEVEL_EFFORT_OVERRIDES.has(`${model.provider}/${model.api}`)
     && model.reasoning === true
-    && (model.compat as AnthropicMessagesCompat | undefined)?.forceAdaptiveThinking === true;
+    && (model.compat as AnthropicMessagesCompat | undefined)?.forceAdaptiveThinking === true
+    && !hasDisabledAnthropicBetaHeader(model.headers as Record<string, unknown> | undefined, optionsHeaders);
 }
 
 export function effortWireProtocol(raw: unknown, effort: string | undefined, toolCount: number): EffortWireProtocol | undefined {
@@ -111,7 +130,7 @@ export function effortWireProtocol(raw: unknown, effort: string | undefined, too
     return {
       wireEffort: mapped ?? (effort === "minimal" || effort === "low" ? "low" : effort === "medium" ? "medium" : "high"),
       configurationUpdate: false,
-      prefixMismatchBehavior: ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR
+      ...(anthropicThinkingBindingRequired(model) ? { prefixMismatchBehavior: ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR } : {})
     };
   }
 

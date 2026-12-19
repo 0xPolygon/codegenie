@@ -355,7 +355,7 @@ describe("Anthropic request-level effort", () => {
     const adjusted = (await adapter.resolveModel({ provider: "anthropic", model: id }))!;
     const captured = captureMessages();
     const recordModelCall = vi.fn();
-    const writeDebug = vi.fn(async () => {});
+    const writeDebug = vi.fn(async (_dir: string, _name: string, _data: unknown) => {});
     const get = vi.fn(async (_key: string) => ({ status: "miss", reason: "not_found" }) as const);
     const put = vi.fn(async () => ({ status: "write" }) as const);
     const noop = () => {};
@@ -871,6 +871,74 @@ describe("Stage 7 finalize and mid-session repair wire stability (#661)", () => 
       expect((captures[0]!.body.thinking as Record<string, unknown> | undefined)).not.toHaveProperty("block_binding");
       expect(captures[1]!.betas).not.toContain(ANTHROPIC_THINKING_BINDING_BETA);
       expect((captures[1]!.body.thinking as Record<string, unknown> | undefined)).not.toHaveProperty("block_binding");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("separates cache keys and omits prefixMismatchBehavior telemetry when model-level anthropic-beta is null", async () => {
+    const models = getCodegeniePiModels({
+      read: async provider => provider === "anthropic" ? { type: "api_key", key: "fixture-anthropic-key" } : undefined,
+      list: async () => [],
+      modify: async () => { throw new Error("unexpected auth refresh"); },
+      delete: async () => undefined
+    });
+    const adapter = createRealPiAiAdapter({ models });
+    const enabled = (await adapter.resolveModel({ provider: "anthropic", model: "claude-opus-5-5" }))!;
+    const disabledRaw = {
+      ...(enabled.raw as Record<string, unknown>),
+      headers: { ...((enabled.raw as { headers?: Record<string, unknown> }).headers ?? {}), "anthropic-beta": null }
+    };
+    const disabled = { ...enabled, raw: disabledRaw };
+    expect(effortWireProtocol(enabled.raw, "high", 1)).toEqual({
+      wireEffort: "high", configurationUpdate: false, prefixMismatchBehavior: "drop_block"
+    });
+    expect(effortWireProtocol(disabled.raw, "high", 1)).toEqual({
+      wireEffort: "high", configurationUpdate: false
+    });
+
+    const captures: Array<{ body: Record<string, unknown>; betas: string[] }> = [];
+    vi.stubGlobal("fetch", async (_url: string, request: RequestInit) => {
+      captures.push({
+        body: JSON.parse(request.body as string) as Record<string, unknown>,
+        betas: (new Headers(request.headers).get("anthropic-beta") ?? "").split(",").map(beta => beta.trim()).filter(Boolean)
+      });
+      return new Response("offline capture", { status: 401 });
+    });
+    const recordModelCall = vi.fn();
+    const writeDebug = vi.fn(async (_dir: string, _name: string, _data: unknown) => {});
+    const get = vi.fn(async (_key: string) => ({ status: "miss", reason: "not_found" }) as const);
+    const put = vi.fn(async () => ({ status: "write" }) as const);
+    const noop = () => {};
+    try {
+      for (const ref of [enabled, disabled]) {
+        const runner = createPiRunner({
+          llmConfig: { provider: "anthropic", model: "claude-opus-5-5", maxConcurrentCalls: 1, reasoning: "high" },
+          adapter: { ...adapter, resolveModel: () => ref },
+          logger: { debug: noop, info: noop, warn: noop, error: noop },
+          telemetry: { ...nullTelemetry(), recordModelCall, writeDebug },
+          cache: { runFingerprint: "anthropic-binding-toggle", get, put },
+          runSignal: new AbortController().signal,
+          hooks: { checkpoint: () => "ok", onUsage: noop }
+        });
+        await expect(runner.runStructured({
+          stage: 7, prompt: "Test binding cache separation", schema: Type.Object({}), templateVersion: "test", timeoutMs: 5_000
+        })).rejects.toMatchObject({ code: "llm_call_failed" });
+      }
+      expect(captures).toHaveLength(2);
+      expect(captures[0]!.betas).toContain(ANTHROPIC_THINKING_BINDING_BETA);
+      expect(captures[0]!.body.thinking).toMatchObject({ type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } });
+      expect(captures[1]!.betas).toEqual([]);
+      expect((captures[1]!.body.thinking as Record<string, unknown>)).not.toHaveProperty("block_binding");
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(get.mock.calls[0]).not.toEqual(get.mock.calls[1]);
+      expect(recordModelCall.mock.calls[0]![0]).toMatchObject({ wireEffort: "high", configurationUpdate: false, prefixMismatchBehavior: "drop_block" });
+      expect(recordModelCall.mock.calls[1]![0]).toMatchObject({ wireEffort: "high", configurationUpdate: false });
+      expect(recordModelCall.mock.calls[1]![0]).not.toHaveProperty("prefixMismatchBehavior");
+      const requestDebugCalls = writeDebug.mock.calls.filter((call) => call[0] === "llm-calls" && String(call[1]).endsWith(".request"));
+      expect(requestDebugCalls).toHaveLength(2);
+      expect(requestDebugCalls[0]![2]).toMatchObject({ provider: expect.objectContaining({ prefixMismatchBehavior: "drop_block" }) });
+      expect((requestDebugCalls[1]![2] as { provider: Record<string, unknown> }).provider).not.toHaveProperty("prefixMismatchBehavior");
     } finally {
       vi.unstubAllGlobals();
     }

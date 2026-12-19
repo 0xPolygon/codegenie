@@ -2524,19 +2524,9 @@ function withToolChoicePayload(
   };
 }
 
-function hasDisabledAnthropicBetaHeader(model: Model<Api>, options: Record<string, unknown>): boolean {
-  let configured: unknown;
-  for (const source of [model.headers, options.headers]) {
-    if (!isRecord(source)) continue;
-    for (const [name, value] of Object.entries(source)) {
-      if (name.toLowerCase() === "anthropic-beta") configured = value;
-    }
-  }
-  return configured === null;
-}
-
 function withAnthropicThinkingBinding(model: Model<Api>, options: Record<string, unknown>): Record<string, unknown> {
-  if (!anthropicThinkingBindingRequired(model) || hasDisabledAnthropicBetaHeader(model, options)) {
+  const optionsHeaders = isRecord(options.headers) ? options.headers : undefined;
+  if (!anthropicThinkingBindingRequired(model, optionsHeaders)) {
     return options;
   }
   const existing = options.onPayload;
