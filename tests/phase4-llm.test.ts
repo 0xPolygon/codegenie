@@ -1,6 +1,9 @@
 import { projectShardRow } from "../src/provider/local-models.js";
 import { renderCodegenieError } from "../src/cli/render-error.js";
 import { parseDiff } from "../src/git/diff-parser.js";
+import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
+import { ReadChangeService } from "../src/repo/read-change.js";
+import { TreeSitterService } from "../src/repo/tree-sitter/tree-sitter-service.js";
 import { buildAttentionReconciliation, attentionResolutionErrors, createAttentionResolutionRepair } from "../src/pipeline/attention-reconciliation.js";
 import { assessFinalSuggestions } from "../src/pipeline/suggestion-assessment.js";
 import { defaultConfig } from "../src/config/schema.js";
@@ -6793,6 +6796,43 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(adapter.contexts[1]).toContain('\\"startLine\\":5,\\"endLine\\":5');
     expect(JSON.parse(adapter.contexts[2]!).filter((message: { content: unknown }) => typeof message.content === "string"
       && message.content.startsWith("Read the first unread assigned line"))).toHaveLength(1);
+  });
+
+  it.each([true, false])("offers a smaller read after a clipped read_change (assigned location: %s)", async assigned => {
+    const path = "src/mob_spawning.ts";
+    const source = Array.from({ length: 6 }, (_, index) => `const row${index + 1} = "${"x".repeat(220)}";\n`).join("");
+    const fixture = await textRepository({ "README.md": "base revision\n" }, { [path]: source });
+    try {
+      const { resolver } = fixture;
+      const diff = parseDiff(await resolver.git.diff(resolver.binding.baseCommit, resolver.binding.headCommit));
+      const changes = new ReadChangeService(diff, resolver, new LanguageAdapterRegistry(new TreeSitterService()));
+      const tools = buildRepositoryToolDefinitions({
+        ...fakeRepositoryTools(),
+        readChange: (input, currentHunks) => changes.read(input, currentHunks),
+        readRange: (...args) => fixture.tools.readRange(...args)
+      }).filter(tool => tool.name === "read_change" || tool.name === "read_range");
+      const telemetry = fakeTelemetry();
+      const adapter = scriptedAdapter([
+        assistant([{ type: "toolCall", id: "diff", name: "read_change", arguments: { path } }]),
+        assistant([validSubmitReviewCall("done")])
+      ]);
+      const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+      await runner.runStructured({ ...submitReviewRequest("case-24-clipped-change"), tools,
+        ...(assigned ? { unreadAssignedRanges: [{ path, side: "head", lineRange: [5, 5] }] } : {}),
+        toolBudget: { maxInvestigationRounds: 4, maxResultChars: 4000, maxSingleToolResultChars: 850 } });
+      expect(telemetry.toolCalls[0]).toMatchObject({
+        deliveryStatus: "truncated", deliveredRanges: [{ path, side: "head", lineRange: [1, 1] }]
+      });
+      expect(adapter.contexts[1]).toContain("cursor=");
+      expect(adapter.contexts[1]).not.toContain("The result budget is used up");
+      expect(adapter.contexts[1]).toContain(assigned ? "Read the first unread assigned line" : "continue from its first missing line");
+      const line = assigned ? 5 : 2;
+      expect(adapter.contexts[1]).toContain(`\\"startLine\\":${line},\\"endLine\\":${line}`);
+    } finally {
+      fixture.dispose();
+    }
   });
 
   it.each(["find_definition", "read_symbol", "read_range", "read_diff_blocks", "read_file_outline",

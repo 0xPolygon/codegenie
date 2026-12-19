@@ -937,6 +937,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             let resultPoolExhausted = false;
             let firstBlockedRequest: DeliveredSourceRange | undefined;
             let clippedRequest: DeliveredSourceRange | undefined;
+            let deliveredClippedSource = false;
             let roundCallsAttempted = 0;
             for (const toolCall of toolCalls) {
               const tool = repositoryTools.find((candidate) => candidate.name === toolCall.name);
@@ -978,9 +979,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               if (consumedCall) toolCallsUsed += 1;
               else if (localBudgetReason !== "per_round_tool_call_limit") rejectedToolCalls += 1;
               // Fixed budget-status messages are control information, not source content.
-              const requestedSource = firstRequestedSource(outcome.result);
-              if (!budgetRejected && (outcome.result.definitionPage || outcome.result.usagePage || outcome.result.searchResults || outcome.result.filePaths || outcome.result.outline || outcome.result.packable)) {
-                const canonical = outcome.result;
+              const canonical = outcome.result;
+              const requestedSource = firstRequestedSource(canonical);
+              if (!budgetRejected && (canonical.definitionPage || canonical.usagePage || canonical.searchResults || canonical.filePaths || canonical.outline || canonical.packable)) {
                 outcome.result = packRepositoryToolResult(canonical, remainingResultChars);
                 if (outcome.result.isError) {
                   outcome.status = "rejected";
@@ -1035,8 +1036,12 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 resultCharsUsed += resultText.length;
               }
               const deliveredRanges = deliveredToolRanges(toolCall, outcome);
-              if (requestedSource && outcome.result.meta?.truncated && deliveredRanges.length > 0) {
-                clippedRequest ??= unreadSourceRanges([requestedSource], deliveredRanges)[0];
+              if (outcome.result.meta?.truncated && deliveredRanges.length > 0) {
+                deliveredClippedSource = true;
+                // Diff results have disjoint base/head records, not one requested interval.
+                const requested = toolCall.name === "read_change" ? canonical.packable?.recordRanges?.flat() ?? []
+                  : requestedSource ? [requestedSource] : [];
+                clippedRequest ??= unreadSourceRanges(requested, deliveredRanges)[0];
               }
               recordToolCall(opts, request, providerResult.callId, toolCall, outcome, deliveredRanges);
               toolResultSummaries.push({ ...summarizeToolResult(toolCall, outcome, resultText), deliveredRanges });
@@ -1062,7 +1067,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               toolCallsUsed, investigationRounds, resultCharsUsed, budget, softBudget,
               toolName: "read_range"
             }), rejectedToolCalls, resultPoolExhausted, unreadAssigned[0] ?? firstBlockedRequest,
-            clippedRequest ? { range: readableAssigned[0] ?? readableRequest, isAssigned: readableAssigned.length > 0 } : undefined);
+            deliveredClippedSource ? { range: readableAssigned[0] ?? readableRequest, isAssigned: readableAssigned.length > 0 } : undefined);
             if (feedback.text) messages.push({ role: "user", content: feedback.text, timestamp: 0 });
             opts.telemetry.event(definedRecord({
               stage: request.stage, level: "debug", message: "tool_budget_remaining",
