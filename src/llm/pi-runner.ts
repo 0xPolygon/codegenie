@@ -1,4 +1,5 @@
-import { mergeDeliveredRanges } from "../util/delivered-source.js";
+import { mergeDeliveredRanges, unreadSourceRanges } from "../util/delivered-source.js";
+import type { DeliveredSourceRange } from "../types.js";
 import { assertRepositoryToolArguments, normalizeRepositoryToolArguments } from "./tool-definitions.js";
 import { withMeta } from "./repository-tool-guidance.js";
 import { isTextFallbackHit } from "../repo/repository-index.js";
@@ -934,6 +935,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             investigationRounds += 1;
             const toolResults: ConversationMessage[] = [];
             let resultPoolExhausted = false;
+            let firstBlockedRequest: DeliveredSourceRange | undefined;
+            let clippedRequest: DeliveredSourceRange | undefined;
             let roundCallsAttempted = 0;
             for (const toolCall of toolCalls) {
               const tool = repositoryTools.find((candidate) => candidate.name === toolCall.name);
@@ -960,7 +963,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 budgetRejected
                   ? rejectedToolOutcome(toolCall, localBudgetReason, localBudgetReason === "tool_result_budget_exhausted" &&
                     (resultPoolExhausted || budgetState.remainingResultChars === 0)
-                    ? spentResultBudgetNotice(budgetState.remainingResultChars) +
+                    ? spentResultBudgetNotice(budgetState.remainingResultChars, firstBlockedRequest) +
                       " This tool call was not executed. This is not a zero-match result."
                     : toolRejectionMessage(localBudgetReason), budgetState)
                   : tool
@@ -975,6 +978,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               if (consumedCall) toolCallsUsed += 1;
               else if (localBudgetReason !== "per_round_tool_call_limit") rejectedToolCalls += 1;
               // Fixed budget-status messages are control information, not source content.
+              const requestedSource = firstRequestedSource(outcome.result);
               if (!budgetRejected && (outcome.result.definitionPage || outcome.result.usagePage || outcome.result.searchResults || outcome.result.filePaths || outcome.result.outline || outcome.result.packable)) {
                 const canonical = outcome.result;
                 outcome.result = packRepositoryToolResult(canonical, remainingResultChars);
@@ -988,7 +992,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                   resultPoolExhausted = !usageScanLimited && packedResultExhaustedPool(canonical, remainingResultChars,
                     budgetState.remainingResultChars, initialLimit);
                   if (resultPoolExhausted) {
-                    outcome.result.text = `${spentResultBudgetNotice(budgetState.remainingResultChars)}\nDetails for a later investigation:\n${outcome.result.text}`;
+                    firstBlockedRequest ??= requestedSource;
+                    outcome.result.text = spentResultBudgetNotice(budgetState.remainingResultChars, firstBlockedRequest);
                   } else if (!usageScanLimited && !canonical.isError) {
                     outcome.result.text = `This request has a ${remainingResultChars}-character delivery limit. Hard result characters remaining: ${budgetState.remainingResultChars}.\n${outcome.result.text}`;
                   }
@@ -1009,7 +1014,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                   const initialLimit = toolResultCharLimit(sourceRead, budget, budget.maxResultChars);
                   resultPoolExhausted ||= remainingResultChars === budgetState.remainingResultChars
                     && initialLimit > remainingResultChars && originalLength <= initialLimit;
-                  const reason = resultPoolExhausted ? spentResultBudgetNotice(budgetState.remainingResultChars)
+                  if (resultPoolExhausted) firstBlockedRequest ??= requestedSource;
+                  const reason = resultPoolExhausted ? spentResultBudgetNotice(budgetState.remainingResultChars, firstBlockedRequest)
                     : `This tool result does not fit its ${remainingResultChars}-character delivery limit. Hard result characters remaining: ${budgetState.remainingResultChars}.`;
                   resultText = `${reason} No result was delivered; this is not a zero-match result.`;
                   // A backend continuation can point beyond source that this
@@ -1029,8 +1035,11 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 resultCharsUsed += resultText.length;
               }
               const deliveredRanges = deliveredToolRanges(toolCall, outcome);
+              if (requestedSource && outcome.result.meta?.truncated && deliveredRanges.length > 0) {
+                clippedRequest ??= unreadSourceRanges([requestedSource], deliveredRanges)[0];
+              }
               recordToolCall(opts, request, providerResult.callId, toolCall, outcome, deliveredRanges);
-              toolResultSummaries.push(summarizeToolResult(toolCall, outcome, resultText));
+              toolResultSummaries.push({ ...summarizeToolResult(toolCall, outcome, resultText), deliveredRanges });
               recordedToolResultSummaries.push({
                 ...summarizeToolResult(toolCall, outcome, resultText, true), deliveredRanges
               });
@@ -1044,10 +1053,16 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               });
             }
             messages.push(...toolResults);
+            const delivered = toolResultSummaries.flatMap(result => result.deliveredRanges ?? []);
+            const oversized = toolResultSummaries.flatMap(result => result.oversizedRanges ?? []);
+            const unreadAssigned = unreadSourceRanges(request.unreadAssignedRanges ?? [], delivered);
+            const readableAssigned = unreadSourceRanges(unreadAssigned, oversized);
+            const readableRequest = clippedRequest ? unreadSourceRanges([clippedRequest], [...delivered, ...oversized])[0] : undefined;
             const feedback = remainingToolBudgetFeedback(toolBudgetState({
               toolCallsUsed, investigationRounds, resultCharsUsed, budget, softBudget,
               toolName: "read_range"
-            }), rejectedToolCalls, resultPoolExhausted);
+            }), rejectedToolCalls, resultPoolExhausted, unreadAssigned[0] ?? firstBlockedRequest,
+            clippedRequest ? { range: readableAssigned[0] ?? readableRequest, isAssigned: readableAssigned.length > 0 } : undefined);
             if (feedback.text) messages.push({ role: "user", content: feedback.text, timestamp: 0 });
             opts.telemetry.event(definedRecord({
               stage: request.stage, level: "debug", message: "tool_budget_remaining",
@@ -1375,6 +1390,7 @@ function summarizeToolResult(toolCall: PiToolCall, outcome: ToolRunOutcome, resu
     truncated: meta?.truncated,
     lookupStatus: meta?.lookupStatus,
     deliveryStatus: meta?.deliveryStatus,
+    oversizedRanges: meta?.oversizedRanges,
     recovery: meta?.recovery
   }) as LlmToolResultSummary;
 }
@@ -2643,11 +2659,27 @@ function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool
 
 type LocalToolBudgetState = ToolBudgetState & { softLimits: Pick<ToolBudget, "maxInvestigationRounds"> };
 
-function spentResultBudgetNotice(remaining: number): string {
-  return `The result budget is used up; further calls will be refused. Hard result characters remaining: ${remaining}.`;
+function firstRequestedSource(result: ToolExecutionResult): DeliveredSourceRange | undefined {
+  const meta = result.meta;
+  if (meta?.requestedRange && meta.sourceUsed) {
+    const { path, startLine, endLine } = meta.requestedRange;
+    return { path, side: meta.sourceUsed, lineRange: [startLine, endLine] };
+  }
+  return result.packable?.recordRanges?.find(rows => rows.length)?.[0];
 }
 
-function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false) {
+function rangeLocation(range: DeliveredSourceRange): string {
+  return `${JSON.stringify(range.path)}@${range.side}:${range.lineRange.join("-")}`;
+}
+
+function spentResultBudgetNotice(remaining: number, unread?: DeliveredSourceRange): string {
+  return `The result budget is used up; further calls will be refused. Hard result characters remaining: ${remaining}.`
+    + " Submit your result now and disclose any required source that remains unread."
+    + (unread ? `\nFirst unread source:\n${fenceUntrusted(rangeLocation(unread), "unread-source")}` : "");
+}
+
+function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false,
+  unread?: DeliveredSourceRange, nextRead?: { range: DeliveredSourceRange | undefined; isAssigned: boolean }) {
   const target = state.softLimits;
   const softTargetReached = target.maxInvestigationRounds > 0 && state.investigationRoundsUsed >= target.maxInvestigationRounds;
   const remaining = {
@@ -2666,11 +2698,19 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
     ...(resultPoolExhausted ? { resultPoolExhausted: true } : {})
   };
   if (resultPoolExhausted || remaining.hardRemaining.resultChars === 0) {
-    return { text: spentResultBudgetNotice(remaining.hardRemaining.resultChars) + " Submit your result now.", remaining };
+    return { text: spentResultBudgetNotice(remaining.hardRemaining.resultChars, unread), remaining };
   }
   const exhausted = remaining.hardRemaining.investigationRounds === 0 || rejectedCalls >= remaining.rejectionLimit;
   if (exhausted) {
     return { text: "No further repository tool calls are allowed; submit your result now.", remaining };
+  }
+  if (nextRead?.range) {
+    const { path, side, lineRange: [line] } = nextRead.range;
+    const note = nextRead.isAssigned ? "Read the first unread assigned line before optional context."
+      : "If the unread requested source is still needed, continue from its first missing line.";
+    return { text: `${note} Use a smaller read_range:\n${fenceUntrusted(JSON.stringify({
+      path, source: { kind: side }, startLine: line, endLine: line
+    }), "source-location")}`, remaining };
   }
   return { remaining };
 }

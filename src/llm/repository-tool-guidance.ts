@@ -52,6 +52,9 @@ function renderMeta(text: string, meta: ToolResultMeta, deliveryNotes: string[],
     );
     notes.push(`recovery reason: ${meta.recovery.reason}`);
   }
+  if (meta.requestedRange && meta.oversizedRanges?.length) {
+    notes.push(`oversized line ${meta.oversizedRanges[0]!.lineRange[0]} omitted; inspect a match-centered fragment with a known phrase, or continue with neighboring whole lines`);
+  }
   if (meta.degraded) {
     notes.push(`degraded${meta.degradationReason ? `: ${meta.degradationReason}` : ""}`);
   }
@@ -64,7 +67,7 @@ function renderMeta(text: string, meta: ToolResultMeta, deliveryNotes: string[],
     const target = `${request.path}@${meta.sourceUsed}`;
     const span = `requested lines ${request.startLine}-${request.endLine}`;
     notes.push(`${target} has ${meta.totalLines} lines; ${span}; delivered lines: none`);
-    if (meta.truncated && request.startLine <= meta.totalLines) {
+    if (meta.truncated && request.startLine <= meta.totalLines && !meta.oversizedRanges?.length) {
       notes.push(`next undelivered line: ${request.startLine}`);
     }
   }
@@ -76,7 +79,7 @@ function renderMeta(text: string, meta: ToolResultMeta, deliveryNotes: string[],
     const total = meta.totalLines === undefined ? "" : ` of ${meta.totalLines}`;
     const requestedEnd = request ? `, endLine=${request.endLine}` : "";
     notes.push(`delivered lines ${first}-${last}${total}`);
-    notes.push(`continue with startLine=${last + 1}${requestedEnd}`);
+    if (!meta.oversizedRanges?.length) notes.push(`continue with startLine=${last + 1}${requestedEnd}`);
   }
   return notes.length > 0 ? `${text}\n\n[tool meta: ${notes.join("; ")}]` : text;
 }

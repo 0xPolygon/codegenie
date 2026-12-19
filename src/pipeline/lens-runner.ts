@@ -1,4 +1,5 @@
 import { packetHasRepositoryTools } from "../util/packet-tools.js";
+import { unreadSourceRanges } from "../util/delivered-source.js";
 import { reviewDiagnostic, unresolvedToolDiagnostic } from "../util/review-health.js";
 import { clarifyFindingLocations } from "./finding-location.js";
 import { SCHEMA_REPAIR_TIMEOUT_MS } from "../util/budget.js";
@@ -12,6 +13,7 @@ import type {
   AnchorSource,
   CandidateFinding,
   CodegenieConfig,
+  DeliveredSourceRange,
   PacketReviewResult,
   RepositoryTools,
   RepositoryEvidence,
@@ -213,6 +215,11 @@ async function runPacket(
   const toolSurface = config.review.toolSurface ?? "current";
   const hasTools = packetHasRepositoryTools(packet);
   const currentHunks = packet.hunks.map(hunk => hunk.hunkId);
+  const omittedAssigned: DeliveredSourceRange[] = packet.hunks.flatMap(hunk => [
+    ...(hunk.omittedChangedRanges?.old ?? []).map(lineRange => ({ path: packet.oldPath ?? packet.path, side: "base" as const, lineRange })),
+    ...(hunk.omittedChangedRanges?.new ?? []).map(lineRange => ({ path: packet.path, side: "head" as const, lineRange }))
+  ]);
+  const unreadAssignedRanges = unreadSourceRanges(omittedAssigned, packet.contextDeliveredRanges ?? []);
   const changeDirectory = tools.readChangePromptDirectory?.(currentHunks, hasTools);
   const prompt = opts.promptBuilder.buildPacketReviewPrompt({ packet, skills, ...(changeDirectory ? { changeDirectory } : {}) });
   const projectedIds = projectedSkillIds(prompt.projection);
@@ -220,6 +227,7 @@ async function runPacket(
   const repositoryTools = !hasTools
     ? []
     : buildRepositoryToolDefinitions(tools, { stage: 7, toolSurface, includeLikelyTests: shouldExposeLikelyTestsForPacket(packet),
+      searchScopePaths: { head: [packet.path], base: [packet.oldPath ?? packet.path] },
       ...(opts.diff ? { changedDiff: opts.diff } : {}),
       ...(currentHunks ? { currentHunks } : {}) });
   let toolResults: LlmToolResultSummary[] = [];
@@ -238,6 +246,7 @@ async function runPacket(
     templateVersion: prompt.templateVersion,
     tools: repositoryTools,
     toolBudget: packet.toolBudget,
+    ...(unreadAssignedRanges.length ? { unreadAssignedRanges } : {}),
     timeoutMs: config.review.perPassTimeoutMs,
     telemetryContext: { workerId, packetId: packet.id, toolSurface },
     normalizeSubmit: normalizeStage7Submit,
@@ -252,7 +261,10 @@ async function runPacket(
     }
   });
   const findings = submitted.findings.map((finding, index) => stampFinding(packet, finding, index, passSkillIds, workerId, telemetry, opts.diff));
-  const reviewStatus = normalizedReviewStatus(submitted, findings.length);
+  const stillUnread = unreadSourceRanges(unreadAssignedRanges, toolResults.flatMap(result => result.deliveredRanges ?? []));
+  const blockedRow = toolResults.flatMap(result => result.oversizedRanges ?? []).find(row => stillUnread.some(gap =>
+    gap.path === row.path && gap.side === row.side && gap.lineRange[0] <= row.lineRange[1] && gap.lineRange[1] >= row.lineRange[0]));
+  const reviewStatus = blockedRow ? "incomplete" : normalizedReviewStatus(submitted, findings.length);
   const followUpHints = normalizeFollowUpHints(submitted.followUpHints, packet, passSkillIds, projectedIds, telemetry, workerId);
   const uncertainties = normalizeUncertainties(submitted.uncertainties, packet, passSkillIds, projectedIds, telemetry, workerId);
   let incompleteReason: string | undefined;
@@ -271,7 +283,9 @@ async function runPacket(
       }
     });
   } else if (reviewStatus === "incomplete") {
-    const resolvedIncomplete = resolvePacketIncompleteReason(submitted.noFindingReason, finalizeReason, hasTools);
+    const resolvedIncomplete = blockedRow
+      ? { reason: `Oversized assigned source remains unread at ${blockedRow.path}@${blockedRow.side}:${blockedRow.lineRange[0]}.`, reasonSource: "derived" }
+      : resolvePacketIncompleteReason(submitted.noFindingReason, finalizeReason, hasTools);
     incompleteReason = resolvedIncomplete.reason;
     telemetry.event({
       stage: 7,
@@ -293,7 +307,7 @@ async function runPacket(
     });
   }
   const diagnostic = reviewStatus === "incomplete" || followUpHints.kept.length > 0 || uncertainties.kept.length > 0
-    ? unresolvedToolDiagnostic(7, toolResults, packet.id, reviewStatus !== "incomplete") : undefined;
+    ? unresolvedToolDiagnostic(7, toolResults, packet.id, reviewStatus !== "incomplete", uncertainties.kept.length === 0) : undefined;
   const result: PacketReviewResult = {
     repositoryEvidence: toolResults.flatMap(result => result.repositoryEvidence ?? []),
     ...(diagnostic ? { diagnostics: [diagnostic] } : {}),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { packTextToolResult } from "../src/llm/search-result-packing.js";
+import { packTextToolResult, searchHitRanges } from "../src/llm/search-result-packing.js";
 import {
   assertRepositoryToolArguments,
   buildRepositoryToolDefinitions,
@@ -10,6 +10,10 @@ import {
 import { writeRepoFile } from "./helpers/git.js";
 import { validateToolCall } from "./helpers/pi-validation.js";
 import { textRepository } from "./helpers/text-repository.js";
+import { parseDiff } from "../src/git/diff-parser.js";
+import { ReadChangeService } from "../src/repo/read-change.js";
+import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
+import { TreeSitterService } from "../src/repo/tree-sitter/tree-sitter-service.js";
 
 function nextCursor(text: string): string {
   const cursor = /cursor=([\w-]+)/u.exec(text)?.[1];
@@ -259,17 +263,64 @@ describe("six-tool discovery on pinned Git snapshots", () => {
     }
   });
 
-  it("states the backend omission and its position when another match fits", async () => {
-    const fixture = await textRepository({ "src/oversized.ts": `hit(${"x".repeat(33_000)});\nhit(2);\n` });
+  it("returns a match-centered fragment from case-36's oversized row and pages past it", async () => {
+    const path = "site/index.html";
+    const prefix = "é🦆" + "x".repeat(33_540);
+    const longLine = prefix + "hit(marker);       ";
+    expect(Buffer.byteLength(longLine)).toBe(33_565);
+    const fixture = await textRepository({ [path]: `${longLine}\nhit(2); ${"z".repeat(320)}\n` });
     try {
       const search = buildSixSearchTool(fixture.tools);
-      const result = await search.execute({ query: "hit(", mode: "literal" }, new AbortController().signal);
+      const signal = new AbortController().signal;
+      const args = { query: "hit(", mode: "literal", contextMode: "none", pathGlob: path };
+      const result = await search.execute(args, signal);
       expect(result.meta?.searchDelivery).toMatchObject({
-        deliveredCount: 1, backendOmittedCount: 1, scanIncomplete: false,
-        nextRead: { path: "src/oversized.ts", line: 1 }
+        deliveredCount: 2, backendOmittedCount: 0, scanIncomplete: false, shortenedExcerpts: 1
       });
+      const [fragment] = result.searchResults!;
+      expect(fragment).toMatchObject({ line: 1, column: Buffer.byteLength(prefix) + 1, oversized: true, excerpt: true });
+      expect(fragment!.matchText).toContain("hit(marker)");
+      expect(searchHitRanges(fragment!, "head")).toEqual([]);
+      expect(result.text).toContain("oversized line; match excerpt starts at byte column");
       expect(result.text).toContain("2:1\thit(2);");
-      expect(result.text).toContain('matching lines omitted by the Git output cap: 1; inspect "src/oversized.ts"@head:1');
+      const clipped = packTextToolResult(result, result.text.length - 1);
+      expect(clipped.searchResults?.map(hit => hit.line)).toEqual([1]);
+      const next = await search.execute({ ...args, cursor: nextCursor(clipped.text) }, signal);
+      expect(next.searchResults?.map(hit => hit.line)).toEqual([2]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("skips explicitly omitted diff and source rows without crediting whole-line coverage", async () => {
+    const path = "site/index.html";
+    const line = "x".repeat(33_565);
+    const fixture = await textRepository({ "README.md": "base revision\n" }, { [path]: `${line}\nnext line\n` });
+    try {
+      const { resolver } = fixture;
+      const diff = parseDiff(await resolver.git.diff(resolver.binding.baseCommit, resolver.binding.headCommit));
+      const changes = new ReadChangeService(diff, resolver, new LanguageAdapterRegistry(new TreeSitterService()));
+      const first = await changes.read({ path });
+      expect(first.meta).toMatchObject({
+        deliveryStatus: "budget_rejected", degradationReason: "oversized_diff_row",
+        oversizedRanges: [{ path, side: "head", lineRange: [1, 1] }]
+      });
+      expect(first.packable?.recordRanges).toEqual([]);
+      expect(first.packable?.diffGroups?.oversizedRow).toContain('"site/index.html"@head:1');
+      const cursor = first.packable?.diffGroups?.nextCursor;
+      expect(cursor).toBeDefined();
+      const next = await changes.read({ path, cursor: cursor! });
+      expect(next.packable?.records.join("\n")).toContain("next line");
+      expect(next.packable?.recordRanges?.flat()).toEqual([{ path, side: "head", lineRange: [2, 2] }]);
+
+      const range = await fixture.call("read_range", { path, startLine: 1, endLine: 1 });
+      expect(range.meta).toMatchObject({
+        oversizedRanges: [{ path, side: "head", lineRange: [1, 1] }],
+        recovery: { path, source: "head", startLine: 2, endLine: 2 }
+      });
+      expect(range.meta?.deliveredLineRange).toBeUndefined();
+      expect(range.text).toContain("line 1 omitted");
+      expect(range.text).not.toContain("next undelivered line: 1");
     } finally {
       fixture.dispose();
     }

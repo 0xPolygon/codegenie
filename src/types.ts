@@ -417,6 +417,8 @@ export type ToolResultMeta = {
   totalLines?: number;
   /** Inclusive source lines when each packable record is one consecutive line. */
   deliveredLineRange?: [number, number];
+  /** Rows too large for whole-line delivery. These ranges are omissions, not evidence. */
+  oversizedRanges?: DeliveredSourceRange[];
   requestedRange?: { path: string; startLine: number; endLine: number };
   recovery?: {
     tool: "read_range";
@@ -756,6 +758,8 @@ export type SearchPageOptions = SearchOptions & {
   cursor?: string;
   /** Internal navigation hint for current Stage 7. Does not affect cursor position. */
   innermostSymbol?: true;
+  /** Known packet paths on the requested side, to suggest when a glob is refused. */
+  scopePaths?: readonly string[];
 };
 
 export type SearchPage = {
@@ -1778,6 +1782,7 @@ export type PlannerDossier = {
 export type SearchResult = {
   excerpt?: boolean;
   excerptStartColumn?: number;
+  oversized?: boolean;
   path: string;
   line: number;
   column?: number;
