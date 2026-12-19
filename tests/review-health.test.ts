@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveReviewHealth, reviewDiagnostic } from "../src/util/review-health.js";
+import { deriveReviewHealth, requiredDiagnosticsAfterComposition, reviewDiagnostic, unresolvedToolDiagnostic } from "../src/util/review-health.js";
 import { renderMarkdownReview } from "../src/output/markdown-renderer.js";
 import { renderPostingSummaryForStdout } from "../src/output/stdout-renderer.js";
 import { CodegenieError } from "../src/util/errors.js";
@@ -13,6 +13,18 @@ function result(c: RunCoverageStatus = coverage): ReviewResult {
 }
 
 describe("review health", () => {
+  it("retires only an optional glob refusal on completed work or a fully recovered original scope", () => {
+    const refusal = { id: "wide", tool: "search_files", target: "src/**", requestKey: "wide",
+      status: "error" as const, resultChars: 120, errorCode: "budget_exhausted" as const, degradationReason: "search_scope_limit" };
+    const scopedEmpty = { id: "narrow", tool: "search_files", target: "src/one.ts", requestKey: "narrow",
+      status: "ok" as const, resultChars: 30, deliveryStatus: "empty" as const };
+    const results = [refusal, scopedEmpty];
+    const completed = unresolvedToolDiagnostic(7, results, "case-22", true, true)!;
+    expect(requiredDiagnosticsAfterComposition(completed)).toEqual([]);
+    expect(requiredDiagnosticsAfterComposition(unresolvedToolDiagnostic(7, results, "case-22", true)!)).toHaveLength(1);
+    expect(requiredDiagnosticsAfterComposition(unresolvedToolDiagnostic(7, results, "case-22", false, true)!)).toHaveLength(1);
+    expect(unresolvedToolDiagnostic(7, [...results, { ...scopedEmpty, requestKey: "wide" }], "case-22")).toBeUndefined();
+  });
   it("distinguishes unavailable coverage from a known empty review", () => {
     const empty = { ...coverage, totalHunks: 0, reviewedHunks: 0, skippedHunks: 0,
       coverageByLevel: { deep: 0, normal: 0, light: 0, skip: 0 } };

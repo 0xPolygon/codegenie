@@ -29,3 +29,28 @@ export function diffRowRanges(path: string, oldPath: string | undefined, oldLine
   if (newLine !== undefined) ranges.push({ path, side: "head", lineRange: [newLine, newLine] });
   return ranges;
 }
+
+/** Return the portions of the requested source not present in complete-line deliveries. */
+export function unreadSourceRanges(
+  requested: readonly DeliveredSourceRange[],
+  delivered: readonly DeliveredSourceRange[]
+): DeliveredSourceRange[] {
+  if (!requested.length) return [];
+  const available = mergeDeliveredRanges(delivered);
+  const gaps: DeliveredSourceRange[] = [];
+  for (const range of requested) {
+    let [start] = range.lineRange;
+    const end = range.lineRange[1];
+    for (const read of available) {
+      if (read.path !== range.path || read.side !== range.side || read.lineRange[1] < start) continue;
+      if (read.lineRange[0] > end) break;
+      if (read.lineRange[0] > start) {
+        gaps.push({ ...range, lineRange: [start, read.lineRange[0] - 1] });
+      }
+      start = read.lineRange[1] + 1;
+      if (start > end) break;
+    }
+    if (start <= end) gaps.push({ ...range, lineRange: [start, end] });
+  }
+  return gaps;
+}

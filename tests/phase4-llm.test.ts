@@ -1,6 +1,9 @@
 import { projectShardRow } from "../src/provider/local-models.js";
 import { renderCodegenieError } from "../src/cli/render-error.js";
 import { parseDiff } from "../src/git/diff-parser.js";
+import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
+import { ReadChangeService } from "../src/repo/read-change.js";
+import { TreeSitterService } from "../src/repo/tree-sitter/tree-sitter-service.js";
 import { buildAttentionReconciliation, attentionResolutionErrors, createAttentionResolutionRepair } from "../src/pipeline/attention-reconciliation.js";
 import { assessFinalSuggestions } from "../src/pipeline/suggestion-assessment.js";
 import { defaultConfig } from "../src/config/schema.js";
@@ -6731,7 +6734,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       ? createPackableToolResult({ open: "", records: ["405\t" + "x".repeat(150)], separator: "\n", close: "" }, {
         ...meta, totalLines: 469, requestedRange: { path: args.path, startLine: 405, endLine: 469 }, deliveredLineRange: [405, 405]
       })
-      : { text: "x".repeat(args.path === "src/git/review-input-resolver.ts" ? 12_000 : 11_895) });
+      : { text: "x".repeat(args.path === "src/git/review-input-resolver.ts" ? 12_000 : 11_899) });
     const tool: ToolDefinition = { name: "read_range", description: "read", execute,
       parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }) };
     const read = (id: string, path: string, startLine = 1, endLine = 200) => ({
@@ -6749,16 +6752,87 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       toolBudget: { maxInvestigationRounds: 4, maxResultChars: 24_000 } });
     expect(execute).toHaveBeenCalledTimes(3);
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining")[0]?.data).toMatchObject({
-      hardRemaining: { investigationRounds: 7, resultChars: 105 }
+      hardRemaining: { investigationRounds: 7, resultChars: 101 }
     });
     expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused.");
-    expect(adapter.contexts[2]).toContain("next undelivered line: 405");
+    expect(adapter.contexts[2]).toContain('src/git/git-client.ts\\"@head:405-469');
+    expect(adapter.contexts[2]).toContain("Submit your result now and disclose any required source that remains unread");
+    expect(adapter.contexts[2]).not.toContain("Narrow the request");
     expect(adapter.toolNames[2]).toEqual(["submit_review"]);
     expect(telemetry.toolCalls.at(-1)).toMatchObject({ status: "rejected", backendExecuted: false,
-      degradationReason: "tool_result_budget_exhausted", budgetState: { remainingResultChars: 105 } });
+      degradationReason: "tool_result_budget_exhausted", budgetState: { remainingResultChars: 101 } });
     expect(telemetry.events).toEqual(expect.arrayContaining([expect.objectContaining({
       message: "tool_budget_remaining", data: expect.objectContaining({ resultPoolExhausted: true })
     })]));
+  });
+
+  it("steers the next read to the assigned line after a wide page is clipped with budget remaining", async () => {
+    const path = "src/mob_spawning.ts";
+    const meta = { backend: "text" as const, precision: "exact" as const, degraded: false, sourceUsed: "head" as const,
+      lookupStatus: "found" as const, deliveryStatus: "full" as const };
+    const tool: ToolDefinition = { name: "read_range", description: "read",
+      parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }),
+      execute: async input => {
+        const { startLine, endLine } = input as { startLine: number; endLine: number };
+        const records = Array.from({ length: endLine - startLine + 1 }, (_, i) => `${startLine + i}\t${"x".repeat(180)}`);
+        return createPackableToolResult({ open: "", records, separator: "\n", close: "" }, {
+          ...meta, requestedRange: { path, startLine, endLine }, totalLines: 6, deliveredLineRange: [startLine, endLine]
+        });
+      }
+    };
+    const read = (id: string, startLine: number, endLine: number) => ({
+      type: "toolCall" as const, id, name: tool.name, arguments: { path, startLine, endLine }
+    });
+    const adapter = scriptedAdapter([
+      assistant([read("wide", 1, 6)]), assistant([read("assigned", 5, 5)]), assistant([validSubmitReviewCall("done")])
+    ]);
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: fakeTelemetry().recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    await runner.runStructured({ ...submitReviewRequest("case-24-steer"), tools: [tool],
+      unreadAssignedRanges: [{ path, side: "head", lineRange: [5, 5] }],
+      toolBudget: { maxInvestigationRounds: 4, maxResultChars: 4000, maxSingleToolResultChars: 850 } });
+    expect(adapter.contexts[1]).toContain("Read the first unread assigned line before optional context");
+    expect(adapter.contexts[1]).toContain('\\"startLine\\":5,\\"endLine\\":5');
+    expect(JSON.parse(adapter.contexts[2]!).filter((message: { content: unknown }) => typeof message.content === "string"
+      && message.content.startsWith("Read the first unread assigned line"))).toHaveLength(1);
+  });
+
+  it.each([true, false])("offers a smaller read after a clipped read_change (assigned location: %s)", async assigned => {
+    const path = "src/mob_spawning.ts";
+    const source = Array.from({ length: 6 }, (_, index) => `const row${index + 1} = "${"x".repeat(220)}";\n`).join("");
+    const fixture = await textRepository({ "README.md": "base revision\n" }, { [path]: source });
+    try {
+      const { resolver } = fixture;
+      const diff = parseDiff(await resolver.git.diff(resolver.binding.baseCommit, resolver.binding.headCommit));
+      const changes = new ReadChangeService(diff, resolver, new LanguageAdapterRegistry(new TreeSitterService()));
+      const tools = buildRepositoryToolDefinitions({
+        ...fakeRepositoryTools(),
+        readChange: (input, currentHunks) => changes.read(input, currentHunks),
+        readRange: (...args) => fixture.tools.readRange(...args)
+      }).filter(tool => tool.name === "read_change" || tool.name === "read_range");
+      const telemetry = fakeTelemetry();
+      const adapter = scriptedAdapter([
+        assistant([{ type: "toolCall", id: "diff", name: "read_change", arguments: { path } }]),
+        assistant([validSubmitReviewCall("done")])
+      ]);
+      const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+      await runner.runStructured({ ...submitReviewRequest("case-24-clipped-change"), tools,
+        ...(assigned ? { unreadAssignedRanges: [{ path, side: "head", lineRange: [5, 5] }] } : {}),
+        toolBudget: { maxInvestigationRounds: 4, maxResultChars: 4000, maxSingleToolResultChars: 850 } });
+      expect(telemetry.toolCalls[0]).toMatchObject({
+        deliveryStatus: "truncated", deliveredRanges: [{ path, side: "head", lineRange: [1, 1] }]
+      });
+      expect(adapter.contexts[1]).toContain("cursor=");
+      expect(adapter.contexts[1]).not.toContain("The result budget is used up");
+      expect(adapter.contexts[1]).toContain(assigned ? "Read the first unread assigned line" : "continue from its first missing line");
+      const line = assigned ? 5 : 2;
+      expect(adapter.contexts[1]).toContain(`\\"startLine\\":${line},\\"endLine\\":${line}`);
+    } finally {
+      fixture.dispose();
+    }
   });
 
   it.each(["find_definition", "read_symbol", "read_range", "read_diff_blocks", "read_file_outline",

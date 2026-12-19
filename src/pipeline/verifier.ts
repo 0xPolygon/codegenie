@@ -884,6 +884,8 @@ async function runVerifierStructured(
       ...(opts.signal ? { signal: opts.signal } : {}),
       templateVersion: prompt.templateVersion,
       tools: buildRepositoryToolDefinitions(tools, { toolSurface, includeLikelyTests: candidate.category === "testing",
+        searchScopePaths: { head: [candidate.path, ...(packet ? [packet.path] : [])],
+          base: packet ? [packet.oldPath ?? packet.path, candidate.path] : [candidate.path] },
         ...(toolSurface === "current" && packet ? { currentHunks: packet.hunks.map(hunk => hunk.hunkId) } : {}) }),
       toolBudget: scaleToolBudget(VERIFIER_TOOL_BUDGET, config.review.budgetBoost),
       timeoutMs: config.review.perPassTimeoutMs,

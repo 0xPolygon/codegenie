@@ -7703,6 +7703,33 @@ describe("phase 5 pipeline regressions", () => {
     }));
   });
 
+  it.each([false, true])("requires complete delivery of an oversized assigned row (covered by source: %s)", async recovered => {
+    const original = fakePacket();
+    const packet: ReviewPacket = { ...original, hunks: original.hunks.map(hunk => ({ ...hunk,
+      omittedChangedRanges: { old: [], new: [[24, 24]] }
+    })) };
+    const row = { path: packet.path, side: "head" as const, lineRange: [24, 24] as [number, number] };
+    const cfg = config();
+    const { recorder } = createRunTelemetry({ telemetryConfig: cfg.telemetry });
+    const runner: LlmRunner = {
+      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+        expect(request.unreadAssignedRanges).toEqual([row]);
+        request.onToolResults?.([
+          { id: "search-fragment", tool: "search_files", target: packet.path,
+            status: "ok", resultChars: 500, oversizedRanges: [row], deliveredRanges: [] },
+          ...(recovered ? [{ id: "full-diff", tool: "read_change", target: packet.path,
+            status: "ok" as const, resultChars: 200, deliveredRanges: [row] }] : [])
+        ]);
+        return { reviewStatus: "no_findings", findings: [], followUpHints: [], uncertainties: [] } as T;
+      }
+    };
+    const [result] = await runLensPackets([packet], fakeTools("line 1\n"), cfg, recorder, {
+      runner, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
+    });
+    expect(result?.status).toBe(recovered ? "completed" : "incomplete");
+    if (!recovered) expect(result?.incompleteReason).toContain(`${packet.path}@head:24`);
+  });
+
   it("formats incompleteReason in coverage.unreviewedHunksByPath without mangling underscores and caps long text", () => {
     const packet = fakePacket();
     const symbolReason = "Could not verify err_body_handler across modules.";

@@ -37,6 +37,7 @@ export type DiffRecordGroups = {
   omittedLabels: string[];
   next?: string;
   nextCursor?: string;
+  oversizedRow?: string;
   /** An omission unit is a declaration block, which may cover multiple hunks. */
   groupedHunks?: boolean;
 };
@@ -108,6 +109,7 @@ export interface ToolResultCache {
 
 export type LlmToolResultSummary = {
   deliveredRanges?: DeliveredSourceRange[];
+  oversizedRanges?: DeliveredSourceRange[];
   repositoryEvidence?: import("../types.js").RepositoryEvidence[];
   requestKey?: string;
   id: string;
@@ -158,6 +160,8 @@ export type LlmStructuredRequest<T> = {
   templateVersion: string;
   tools?: ToolDefinition[];
   toolBudget?: ToolBudget;
+  /** Assigned changed lines missing from the opening packet. */
+  unreadAssignedRanges?: readonly DeliveredSourceRange[];
   timeoutMs: number;
   telemetryContext?: {
     /** Runner-owned identity shared by a structured submission and its repairs. */

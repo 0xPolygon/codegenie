@@ -67,6 +67,34 @@ describe("reliable search", () => {
     expect(emptyScope.emptyScope).toBe(true);
   });
 
+  it.each(["current", "six"] as const)("offers a verified one-file retry for case-22's wide glob on %s", async toolSurface => {
+    const { resolver, git } = await fixture();
+    const path = "src/data/a.txt";
+    vi.spyOn(git, "lsTree").mockResolvedValue([
+      path, "src/domain/b.txt", ...Array.from({ length: 20_000 }, (_, i) => `src/other/${i}.txt`)
+    ]);
+    const tools = new RepositoryToolsFacade({ resolver, diff: { files: [] },
+      registry: new LanguageAdapterRegistry(new TreeSitterService()), telemetry: nullTelemetry() });
+    const search = buildRepositoryToolDefinitions(tools, { toolSurface, searchScopePaths: {
+      base: ["missing.txt", path], head: ["src/domain/b.txt"]
+    } }).find(tool => tool.name === "search_files")!;
+    const signal = new AbortController().signal;
+    const args = { query: "Statuses", source: { kind: "base" }, pathGlob: "src/**" };
+    const failure = await search.execute(args, signal);
+    expect(failure).toMatchObject({ errorCode: "budget_exhausted", meta: { degradationReason: "search_scope_limit" } });
+    expect(failure.text).toContain("No files searched at base");
+    expect(failure.text).toContain(`pathGlob="${path}" and no cursor`);
+    expect(failure.text).toContain("A zero-match result applies only to that file");
+    expect(failure.text).not.toContain("src/domain/b.txt");
+    const retry = await search.execute({ ...args, pathGlob: path }, signal);
+    expect(retry.searchResults).toMatchObject([{ path, matchText: "Statuses" }]);
+    const absence = await search.execute({ ...args, query: "func List", pathGlob: path }, signal);
+    expect(absence.searchResults).toHaveLength(0);
+    expect(absence.text).toContain(`in "${path}"`);
+    expect((await search.execute({ ...args, query: "func List", pathGlob: "src/domain/b.txt" }, signal)).searchResults)
+      .toMatchObject([{ path: "src/domain/b.txt" }]);
+  });
+
   it("lists literal non-ASCII paths from the selected revision with or without a glob", async () => {
     const { resolver, repo } = await fixture();
     git(repo, ["config", "core.quotePath", "true"]);

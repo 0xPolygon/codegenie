@@ -1,7 +1,7 @@
 import type { ParsedFile, SymbolRef, SearchDelivery, SearchOptions, SearchPage, SearchPageOptions, SearchResult, SourceSelector, SymbolMentionOptions, ToolBackend, ToolPrecision, ToolResultMeta } from "../types.js";
 import { invalidEreMessage, type GrepPosition } from "../git/git-client.js";
 import { CodegenieError } from "../util/errors.js";
-import { containGlob, containPath } from "./path-guard.js";
+import { containGlob, containPath, matchRepositoryGlob } from "./path-guard.js";
 import type { SourceResolver } from "./source-resolver.js";
 import { treeFromParsed, type LanguageAdapterRegistry } from "./language-adapter.js";
 import { enclosingDeclaration } from "./usage-syntax.js";
@@ -80,6 +80,12 @@ export class SearchBudgetError extends CodegenieError {
   }
 }
 
+export class SearchScopeError extends CodegenieError {
+  constructor(message: string) {
+    super("budget_exhausted", message, { context: { reason: "search_scope_limit" } });
+  }
+}
+
 type RawSearchOptions = SearchOptions & {
   fixedString?: boolean;
   word?: boolean;
@@ -117,19 +123,45 @@ export class SearchService {
     const startAt = options.cursor === undefined ? undefined : this.searchPosition(decodeToolCursor(options.cursor, binding));
     if (mode === "regex") precheckEreGroups(query, options.mode === "regex");
     const raw = await this.limit(() => this.resolver.grep(query, {
-      source, positioned: true, fixedString: mode === "literal", maxResults: maxResults + 1, caseSensitive,
+      source, positioned: true, includeOversizedMatches: true, fixedString: mode === "literal", maxResults: maxResults + 1, caseSensitive,
       ...(pathGlob === undefined ? {} : { glob: pathGlob }),
       ...(startAt ? { startAt } : {})
-    })).catch(error => {
+    })).catch(async error => {
+      if (error instanceof CodegenieError && error.context?.reason === "search_scope_limit" && pathGlob !== undefined) {
+        const inScope = matchRepositoryGlob(pathGlob);
+        const candidates = options.scopePaths ?? [];
+        for (const path of [...candidates.filter(path => inScope(path)), ...candidates.filter(path => !inScope(path))]) {
+          // A literal path must be a valid one-file glob in the model's tool.
+          if (/[\\*?\[\]{}()!]/u.test(path) || !(await this.resolver.listFiles(path, source)).includes(path)) continue;
+          const scope = inScope(path) ? "" : " This packet file is outside the original glob.";
+          throw new SearchScopeError(`No files searched at ${source.kind}: pathGlob exceeds the path limit. Retry the same query and filters at ${source.kind} with pathGlob=${JSON.stringify(path)} and no cursor.${scope} A zero-match result applies only to that file.`);
+        }
+        throw new SearchScopeError(`${error.message}. Retry with a known file or directory at ${source.kind}, without the old cursor. A zero-match result applies only to the selected scope.`);
+      }
       if (error instanceof CodegenieError && error.code === "invalid_args" && options.mode === "regex") {
         throw new CodegenieError("invalid_args", error.message + " Use mode=literal to search for source text.", { cause: error, ...(error.context ? { context: error.context } : {}) });
       }
       throw error;
     });
 
-    const hits = capMatchTexts(raw.slice(0, maxResults)).results;
+    const hits = raw.slice(0, maxResults);
     const nextHit = raw[maxResults];
     const skipped = raw.omittedLines ?? 0;
+    const fileLengths = new Map<string, number>();
+    for (const [path, matches] of groupByPath(hits)) {
+      const file = await this.resolver.readFile(path, source);
+      if (!file) throw new CodegenieError("git_ref_missing", "A search result could not be positioned in the pinned source.");
+      const lines = file.content ? file.content.replace(/\n$/u, "").split("\n") : [];
+      fileLengths.set(path, lines.length);
+      for (const match of matches) {
+        if (match.oversized) {
+          const line = lines[match.line - 1];
+          if (line !== undefined) Object.assign(match, matchingExcerpt({ ...match, matchText: line }));
+        } else if (match.matchText.length > MAX_MATCH_TEXT_CHARS) {
+          Object.assign(match, matchingExcerpt(match));
+        }
+      }
+    }
     const delivery: SearchDelivery = {
       source: source.kind, deliveredCount: hits.length, scanIncomplete: nextHit !== undefined,
       ...(raw.emptyScope ? { emptyScope: true } : {}),
@@ -139,13 +171,6 @@ export class SearchService {
     };
     if (!hits.length && skipped) throw new SearchBudgetError("No matching line fits the search output allowance.", delivery);
     await this.enrich(hits, source, contextMode, options.innermostSymbol);
-    const fileLengths = new Map<string, number>();
-    for (const path of groupByPath(hits).keys()) {
-      const file = await this.resolver.readFile(path, source);
-      if (!file) throw new CodegenieError("git_ref_missing", "A search result could not be positioned in the pinned source.");
-      const text = file.content;
-      fileLengths.set(path, text ? text.split("\n").length - Number(text.endsWith("\n")) : 0);
-    }
     const cursorFor = ({ path, line }: GrepPosition) => encodeToolCursor(binding, { path, line });
     return {
       revision,
@@ -154,6 +179,9 @@ export class SearchService {
       meta: searchDeliveryMeta({
         backend: "text", precision: "text", degraded: false, requestedSource: source.kind, sourceUsed: source.kind,
         lookupStatus: hits.length ? "found" : "not_found",
+        ...(hits.some(hit => hit.oversized) ? {
+          oversizedRanges: hits.filter(hit => hit.oversized).map(hit => ({ path: hit.path, side: source.kind, lineRange: [hit.line, hit.line] }))
+        } : {}),
         ...(nextHit ? { discoveryLimited: true } : {})
       }, delivery),
       ...(nextHit ? { next: { path: nextHit.path, line: nextHit.line, cursor: cursorFor(nextHit) } } : {})
@@ -463,12 +491,20 @@ function capMatchTexts(results: SearchResult[]): { results: SearchResult[]; trun
         return result;
       }
       truncatedTextCount += 1;
-      const matchOffset = Buffer.from(result.matchText).subarray(0, (result.column ?? 1) - 1).toString("utf8").length;
-      const offset = Math.max(0, matchOffset - 120);
-      return { ...result, matchText: result.matchText.slice(offset, offset + MAX_MATCH_TEXT_CHARS), excerptStartColumn: Buffer.byteLength(result.matchText.slice(0, offset)) + 1, excerpt: true };
+      return matchingExcerpt(result);
     }),
     truncatedTextCount
   };
+}
+
+function matchingExcerpt(result: SearchResult): SearchResult {
+  const text = result.matchText;
+  const matchOffset = Buffer.from(text).subarray(0, (result.column ?? 1) - 1).toString("utf8").length;
+  let start = Math.max(0, matchOffset - 120);
+  let end = start + MAX_MATCH_TEXT_CHARS;
+  if (/[\uDC00-\uDFFF]/u.test(text.charAt(start))) start++;
+  if (/[\uDC00-\uDFFF]/u.test(text.charAt(end))) end--;
+  return { ...result, matchText: text.slice(start, end), excerptStartColumn: Buffer.byteLength(text.slice(0, start)) + 1, excerpt: true };
 }
 
 function capSearchResultsTotal(results: SearchResult[]) {

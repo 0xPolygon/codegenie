@@ -16,7 +16,9 @@ function pageDeliveryNotes(meta: ToolResultMeta): string[] {
   if (search) {
     const notes = [`delivered matches: ${search.deliveredCount}`];
     if (search.emptyScope) notes.push(`No tracked files match pathGlob at the pinned ${search.source} revision.`);
-    if (search.shortenedExcerpts) notes.push("Some matching lines are excerpts. Use read_range at the numbered match to inspect the line.");
+    if (search.shortenedExcerpts) notes.push(meta.oversizedRanges?.length
+      ? "Some matching lines are excerpts. For oversized lines, use the shown fragment or read neighboring whole lines."
+      : "Some matching lines are excerpts. Use read_range at the numbered match to inspect the line.");
     if (search.backendOmittedCount) {
       const next = search.nextRead;
       notes.push(`matching lines omitted by the Git output cap: ${search.backendOmittedCount}${next ? `; inspect ${JSON.stringify(next.path)}@${search.source}:${next.line} with read_range` : ""}`);
@@ -64,6 +66,7 @@ function diffDeliveryNotes(groups: DiffRecordGroups, omittedCount: number, count
     notes.push(`last delivered: ${last}`,
       `last hunk delivered: base ${base === undefined ? "none" : `${hunk.baseStart}-${base}`}, head ${head === undefined ? "none" : `${hunk.headStart}-${head}`}`);
   }
+  if (groups.oversizedRow) notes.push(`Oversized diff row omitted: ${groups.oversizedRow}. It is unread and will not fit a fresh page. Use a scoped search for a known phrase or inspect neighboring whole lines.`);
   if (groups.next) notes.push(groups.nextCursor
     ? `next: ${groups.next}, cursor=${groups.nextCursor}; continue with read_change and the same selector and context`
     : `next: ${groups.next}; ${count ? "use read_range at the stated revision" : "use read_range or narrow search_files at the stated revision"}`);
@@ -85,6 +88,7 @@ function diffGroupsAfterCut(groups: DiffRecordGroups, count: number, next: strin
       rendered,
       lineEnds: groups.lineEnds,
       omittedLabels: [...omitted.map(hunk => hunk.label), ...groups.omittedLabels].slice(0, MAX_OMITTED_DIFF_LABELS),
+      ...(!next && groups.oversizedRow ? { oversizedRow: groups.oversizedRow } : {}),
       ...(groups.groupedHunks ? { groupedHunks: true } : {}),
       ...(nextPosition ? { next: nextPosition } : {}),
       ...(nextCursor ? { nextCursor } : {})
@@ -106,7 +110,7 @@ export function packTextToolResult(input: ToolExecutionResult, allowance: number
   };
   // A backend continuation may be beyond the first line omitted by this cut.
   // The range/record locator below is the authoritative caller continuation.
-  const { deliveredLineRange, recovery: _backendRecovery, ...originalMeta } = input.meta ?? { backend: "text", precision: "text", degraded: false };
+  const { deliveredLineRange, recovery: _backendRecovery, oversizedRanges, ...originalMeta } = input.meta ?? { backend: "text", precision: "text", degraded: false };
   const degradationReason = (originalMeta.degraded ? originalMeta.degradationReason : undefined) ?? "tool_result_budget";
   const lineRange = deliveredLineRange ?? sourceLineRange;
   const firstLine = lineRange && lineRange[1] - lineRange[0] + 1 === records.length ? lineRange[0] : undefined;
@@ -127,7 +131,7 @@ export function packTextToolResult(input: ToolExecutionResult, allowance: number
       ...(range ? { deliveredLineRange: range } : {})
     }, packable, count);
     const notes = ["truncation: tool_result_budget"];
-    notes.push(...pageDeliveryNotes(meta));
+    notes.push(...pageDeliveryNotes(oversizedRanges ? { ...meta, oversizedRanges } : meta));
     if (diffCut) {
       notes.push(...diffDeliveryNotes(diffCut.groups, meta.omittedCount ?? 0, count, labels?.[count - 1]));
     } else if (!range) {
@@ -151,7 +155,7 @@ export function packTextToolResult(input: ToolExecutionResult, allowance: number
         ...result,
         text: deliveredOpening + kept.records.join(separator) + deliveredClosing + footer,
         packable: kept,
-        meta,
+        meta: oversizedRanges ? { ...meta, oversizedRanges } : meta,
         ...(input.searchResults && packable.searchExcerptFlags ? { searchResults: input.searchResults.slice(0, count) } : {}),
         ...(sourceLineRange && range ? { sourceLineRange: range } : {})
       };
@@ -176,7 +180,7 @@ export function packTextToolResult(input: ToolExecutionResult, allowance: number
       ? withMeta(refusal, refusalMeta, pageDeliveryNotes(refusalMeta)) : refusal,
     isError: true,
     errorCode: "budget_exhausted",
-    meta: refusalMeta
+    meta: oversizedRanges ? { ...refusalMeta, oversizedRanges } : refusalMeta
   };
   return packChangedSource(input, refused, allowance);
 }
