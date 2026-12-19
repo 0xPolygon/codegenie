@@ -99,18 +99,23 @@ export function hasDisabledAnthropicBetaHeader(
 }
 
 // Direct Anthropic and OpenRouter Anthropic Messages routes disable Pi's
-// mid-conversation effort beta (#660), which also omitted Pi's default
-// thinking-binding controls. Re-apply explicit drop_block binding whenever
-// adaptive thinking is active and anthropic-beta is not explicitly disabled
-// with null so any remaining prefix edit has defined behavior (#661).
+// mid-conversation effort beta (#660). On these adaptive-thinking routes,
+// editing `tools` mid-session invalidates preserved thinking blocks (#661).
+export function requiresStableWireTools(model: Model<Api>): boolean {
+  return model.api === "anthropic-messages"
+    && REQUEST_LEVEL_EFFORT_OVERRIDES.has(`${model.provider}/${model.api}`)
+    && model.reasoning === true
+    && (model.compat as AnthropicMessagesCompat | undefined)?.forceAdaptiveThinking === true;
+}
+
+// Re-apply explicit drop_block binding on adaptive Anthropic routes whenever
+// anthropic-beta is not explicitly disabled with null so any remaining prefix
+// edit has defined behavior (#661).
 export function anthropicThinkingBindingRequired(
   model: Model<Api>,
   optionsHeaders?: Record<string, unknown>
 ): boolean {
-  return model.api === "anthropic-messages"
-    && REQUEST_LEVEL_EFFORT_OVERRIDES.has(`${model.provider}/${model.api}`)
-    && model.reasoning === true
-    && (model.compat as AnthropicMessagesCompat | undefined)?.forceAdaptiveThinking === true
+  return requiresStableWireTools(model)
     && !hasDisabledAnthropicBetaHeader(model.headers as Record<string, unknown> | undefined, optionsHeaders);
 }
 
@@ -158,8 +163,9 @@ function isOpenRouterDeepSeek(model: Model<Api>): boolean {
 
 // V4.1 Flash rejected a named forced tool_choice in run 78. Use automatic
 // choice for this family regardless of the upstream and for Anthropic Messages
-// models that cannot disable thinking. Finalization keeps the tool list fixed
-// to preserve thinking, refuses non-submit calls, and validates submit arguments.
+// models that cannot disable thinking. Adaptive Anthropic routes keep the wire
+// tool list fixed to preserve thinking and refuse non-submit calls during
+// finalization; DeepSeek and other routes keep submit-only finalization.
 export function requiresAutomaticSubmitToolChoice(model: Model<Api>): boolean {
   return isOpenRouterDeepSeek(model) || anthropicThinkingAlwaysOn(model);
 }

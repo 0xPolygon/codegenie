@@ -690,7 +690,75 @@ describe("Stage 7 finalize and mid-session repair wire stability (#661)", () => 
     }
   });
 
-  it("keeps tools byte-identical across OpenRouter DeepSeek finalize and returns rejected tool result for refused repository calls", async () => {
+  it("throws llm_schema_invalid after one refused-tool retry when direct Anthropic repeats repository calls during finalize", async () => {
+    const models = getCodegeniePiModels({
+      read: async provider => provider === "anthropic" ? { type: "api_key", key: "fixture-anthropic-key" } : undefined,
+      list: async () => [],
+      modify: async () => { throw new Error("unexpected auth refresh"); },
+      delete: async () => undefined
+    });
+    const adapter = createRealPiAiAdapter({ models });
+    const captures: Array<Record<string, unknown>> = [];
+    const responses = [
+      anthropicToolTurn({ id: "msg_rep_1", thinking: "Read a.ts.", signature: "sig-rep-1", toolId: "toolu_rep_1", toolName: "read_range", toolArgs: { path: "src/a.ts" } }),
+      anthropicToolTurn({ id: "msg_rep_2", thinking: "Read b.ts during finalize.", signature: "sig-rep-2", toolId: "toolu_rep_2", toolName: "read_range", toolArgs: { path: "src/b.ts" } }),
+      anthropicToolTurn({ id: "msg_rep_3", thinking: "Read c.ts on finalize retry.", signature: "sig-rep-3", toolId: "toolu_rep_3", toolName: "read_range", toolArgs: { path: "src/c.ts" } })
+    ];
+    vi.stubGlobal("fetch", async (_url: string, request: RequestInit) => {
+      captures.push(JSON.parse(request.body as string) as Record<string, unknown>);
+      return responses.shift()!;
+    });
+    const execute = vi.fn(async () => ({ text: "1\treturn 42;" }));
+    const noop = () => {};
+    try {
+      const resolved = (await adapter.resolveModel({ provider: "anthropic", model: "claude-opus-5-5" }))!;
+      const model = {
+        ...resolved,
+        raw: { ...(resolved.raw as Record<string, unknown>), compat: { ...((resolved.raw as { compat?: Record<string, unknown> }).compat ?? {}), supportsMessageThreads: false } }
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "anthropic", model: "claude-opus-5-5", maxConcurrentCalls: 1, reasoning: "high" },
+        adapter: { ...adapter, resolveModel: () => model },
+        logger: { debug: noop, info: noop, warn: noop, error: noop },
+        telemetry: nullTelemetry(),
+        runSignal: new AbortController().signal,
+        hooks: { checkpoint: () => "ok", onUsage: noop }
+      });
+      await expect(runner.runStructured({
+        stage: 7,
+        prompt: "Review src/a.ts",
+        schema: Type.Object({ findings: Type.Array(Type.Unknown()), followUpHints: Type.Array(Type.Unknown()), uncertainties: Type.Array(Type.Unknown()) }),
+        templateVersion: "test",
+        timeoutMs: 10_000,
+        tools: [{ name: "read_range", description: "Read source lines", parameters: Type.Object({ path: Type.String() }), execute }],
+        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 12 }
+      })).rejects.toMatchObject({
+        code: "llm_schema_invalid",
+        recoverable: true,
+        context: {
+          structuredSubmitFailure: expect.objectContaining({
+            submitTool: "submit_review",
+            classification: "missing_submit",
+            attempt: "primary"
+          })
+        }
+      });
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(captures).toHaveLength(3);
+      expect(JSON.stringify(captures[1]!.tools)).toBe(JSON.stringify(captures[0]!.tools));
+      expect(JSON.stringify(captures[2]!.tools)).toBe(JSON.stringify(captures[0]!.tools));
+      const turn3Messages = captures[2]!.messages as Array<{ role: string; content: unknown }>;
+      const refusedResult = turn3Messages
+        .flatMap(message => Array.isArray(message.content) ? message.content : [])
+        .find((block): block is Record<string, unknown> => Boolean(block && typeof block === "object" && (block as { type?: unknown; tool_use_id?: unknown }).type === "tool_result" && (block as { tool_use_id?: unknown }).tool_use_id === "toolu_rep_2"));
+      expect(refusedResult).toMatchObject({ type: "tool_result", tool_use_id: "toolu_rep_2", is_error: true });
+      expect(String(refusedResult?.content)).toContain("tool rejected: finalization is active");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps OpenRouter DeepSeek on the submit-only finalize tool list while still returning rejected tool results if a non-submit call occurs", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
     const adapter = createRealPiAiAdapter({ models: getCodegeniePiModels() });
     const captures: Array<Record<string, unknown>> = [];
@@ -730,8 +798,11 @@ describe("Stage 7 finalize and mid-session repair wire stability (#661)", () => 
       expect(result).toEqual({ findings: [], followUpHints: [], uncertainties: [] });
       expect(execute).toHaveBeenCalledTimes(1);
       expect(captures).toHaveLength(3);
-      expect(JSON.stringify(captures[1]!.tools)).toBe(JSON.stringify(captures[0]!.tools));
-      expect(JSON.stringify(captures[2]!.tools)).toBe(JSON.stringify(captures[0]!.tools));
+      const toolNames = (body: Record<string, unknown>) =>
+        (body.tools as Array<{ function: { name: string } }>).map(tool => tool.function.name);
+      expect(toolNames(captures[0]!)).toEqual(["read_range", "submit_review"]);
+      expect(toolNames(captures[1]!)).toEqual(["submit_review"]);
+      expect(toolNames(captures[2]!)).toEqual(["submit_review"]);
       for (const capture of captures) {
         expect(capture.tool_choice).toBe("auto");
         expect(capture.reasoning).toEqual({ effort: "high" });
