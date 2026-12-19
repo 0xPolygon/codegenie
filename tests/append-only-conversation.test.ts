@@ -106,7 +106,8 @@ function hasReplayedThinkingOrAssistantTurn(messages: unknown[], protocol: WireP
 
 function inspectAppendOnlySession(
   requests: WireRequest[],
-  protocol: WireProtocol
+  protocol: WireProtocol,
+  submitToolName: string
 ): AppendOnlyInspection {
   const violations: PrefixViolation[] = [];
   const flaggedExceptions: FlaggedException[] = [];
@@ -163,14 +164,16 @@ function inspectAppendOnlySession(
     if (JSON.stringify(prevTools) !== JSON.stringify(nextTools)) {
       const prevNames = prevTools.map((tool) => toolNameOf(tool, protocol));
       const nextNames = nextTools.map((tool) => toolNameOf(tool, protocol));
-      const narrowedToExactSingleTool = prevTools.length > 1
-        && nextTools.length === 1
-        && prevTools.some((tool) => JSON.stringify(tool) === JSON.stringify(nextTools[0]));
-      const fieldRepairSubmitSchemaChange = nextTools.length === 1
-        && nextNames[0] !== undefined
-        && prevNames.includes(nextNames[0]);
+      const prevSubmitTool = prevTools.find((tool) => toolNameOf(tool, protocol) === submitToolName);
+      const nextIsOnlySubmitTool = nextTools.length === 1 && nextNames[0] === submitToolName;
+      const narrowedToExactSubmitTool = prevTools.length > 1
+        && nextIsOnlySubmitTool
+        && prevSubmitTool !== undefined
+        && JSON.stringify(prevSubmitTool) === JSON.stringify(nextTools[0]);
+      const fieldRepairSubmitSchemaChange = nextIsOnlySubmitTool
+        && prevSubmitTool !== undefined;
 
-      if (narrowedToExactSingleTool) {
+      if (narrowedToExactSubmitTool) {
         flaggedExceptions.push({
           fromTurn: i - 1,
           toTurn: i,
@@ -226,9 +229,10 @@ function inspectAppendOnlySession(
 function assertAppendOnlySession(
   requests: WireRequest[],
   protocol: WireProtocol,
+  submitToolName: string,
   expectedExceptions: Array<Pick<FlaggedException, "fromTurn" | "toTurn" | "kind">> = []
 ): void {
-  const result = inspectAppendOnlySession(requests, protocol);
+  const result = inspectAppendOnlySession(requests, protocol, submitToolName);
   expect(result.violations).toEqual([]);
   expect(
     result.flaggedExceptions.map(({ fromTurn, toTurn, kind }) => ({ fromTurn, toTurn, kind }))
@@ -468,7 +472,7 @@ describe("Append-only conversation wire invariant (#666)", () => {
       expect(captures).toHaveLength(5);
 
       // Strict append-only invariant across all 5 turns: ZERO violations, ZERO exceptions.
-      assertAppendOnlySession(captures.map((c) => c.body), "anthropic-messages", []);
+      assertAppendOnlySession(captures.map((c) => c.body), "anthropic-messages", "submit_review", []);
 
       // Confirm each lifecycle phase genuinely ran on the wire:
       // Turn 1: ordinary tool result; Turn 2: budget + finalize notice;
@@ -615,7 +619,7 @@ describe("Append-only conversation wire invariant (#666)", () => {
       // Messages[0..n-1] are strictly append-only across all 5 turns; the deliberate #664
       // non-adaptive-Anthropic tool changes (finalize submit-only narrowing and field-repair
       // submit schema update) are asserted as explicit flagged exceptions, never silent passes.
-      assertAppendOnlySession(captures, "openai-completions", [
+      assertAppendOnlySession(captures, "openai-completions", "submit_review", [
         { fromTurn: 1, toTurn: 2, kind: "tools_narrowed_for_finalize" },
         { fromTurn: 3, toTurn: 4, kind: "tools_changed_for_field_repair" }
       ]);
@@ -706,7 +710,7 @@ describe("Append-only conversation wire invariant (#666)", () => {
 
       expect(expandVerifierRevision(candidate, result).finalFinding).toMatchObject({ ...findingUpdates, severity: "low" });
       expect(captures).toHaveLength(3);
-      assertAppendOnlySession(captures, "anthropic-messages", []);
+      assertAppendOnlySession(captures, "anthropic-messages", "submit_verdict", []);
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
@@ -782,7 +786,7 @@ describe("Append-only conversation wire invariant (#666)", () => {
 
       expect(expandVerifierRevision(candidate, result).finalFinding).toMatchObject({ ...findingUpdates, severity: "low" });
       expect(captures).toHaveLength(3);
-      assertAppendOnlySession(captures, "openai-completions", [
+      assertAppendOnlySession(captures, "openai-completions", "submit_verdict", [
         { fromTurn: 1, toTurn: 2, kind: "tools_changed_for_field_repair" }
       ]);
     } finally {
@@ -907,12 +911,12 @@ describe("Append-only conversation wire invariant (#666)", () => {
       expect(captures).toHaveLength(3);
 
       // Without declaring the replacement exception, strict inspection flags it (never silent).
-      const inspection = inspectAppendOnlySession(captures, protocol);
+      const inspection = inspectAppendOnlySession(captures, protocol, "submit_review");
       expect(inspection.violations).toEqual([]);
       expect(inspection.flaggedExceptions).toEqual([
         expect.objectContaining({ fromTurn: 1, toTurn: 2, kind: "conversation_replaced" })
       ]);
-      expect(() => assertAppendOnlySession(captures, protocol, [])).toThrow();
+      expect(() => assertAppendOnlySession(captures, protocol, "submit_review", [])).toThrow();
 
       // Confirm the replacement turn truly starts fresh with no prior thinking blocks or reasoning.
       expect(captures[2]!.messages).toHaveLength(1);
@@ -922,7 +926,7 @@ describe("Append-only conversation wire invariant (#666)", () => {
       expect(turn2Json).not.toContain("prior-reasoning-turn-1");
       expect(turn2Json).not.toContain("prior-reasoning-turn-2");
 
-      assertAppendOnlySession(captures, protocol, [
+      assertAppendOnlySession(captures, protocol, "submit_review", [
         { fromTurn: 1, toTurn: 2, kind: "conversation_replaced" }
       ]);
     } finally {
@@ -949,24 +953,36 @@ describe("Append-only conversation wire invariant (#666)", () => {
       ]
     };
 
-    expect(inspectAppendOnlySession([base, validNext], "anthropic-messages")).toEqual({
+    expect(inspectAppendOnlySession([base, validNext], "anthropic-messages", "submit_review")).toEqual({
       violations: [],
       flaggedExceptions: []
     });
 
     // Mutated system
-    const badSystem = inspectAppendOnlySession([base, { ...validNext, system: "Edited system." }], "anthropic-messages");
+    const badSystem = inspectAppendOnlySession([base, { ...validNext, system: "Edited system." }], "anthropic-messages", "submit_review");
     expect(badSystem.violations).toEqual([expect.objectContaining({ kind: "system_changed" })]);
 
     // Mutated tools (not a submit narrowing)
-    const badTools = inspectAppendOnlySession([base, { ...validNext, tools: [{ name: "different_tool" }] }], "anthropic-messages");
+    const badTools = inspectAppendOnlySession([base, { ...validNext, tools: [{ name: "different_tool" }] }], "anthropic-messages", "submit_review");
     expect(badTools.violations).toEqual([expect.objectContaining({ kind: "tools_changed" })]);
+
+    // Retaining only a repository tool (or mutating its schema) must be a hard violation, never a submit exception
+    const repoOnlyTools = inspectAppendOnlySession([base, { ...validNext, tools: [base.tools![0]!] }], "anthropic-messages", "submit_review");
+    expect(repoOnlyTools.violations).toEqual([expect.objectContaining({ kind: "tools_changed" })]);
+    expect(repoOnlyTools.flaggedExceptions).toEqual([]);
+
+    const mutatedRepoOnlyTools = inspectAppendOnlySession([
+      base,
+      { ...validNext, tools: [{ name: "read_range", input_schema: { type: "object", additionalProperties: false } }] }
+    ], "anthropic-messages", "submit_review");
+    expect(mutatedRepoOnlyTools.violations).toEqual([expect.objectContaining({ kind: "tools_changed" })]);
+    expect(mutatedRepoOnlyTools.flaggedExceptions).toEqual([]);
 
     // Mutated earlier message text
     const badPrefix = inspectAppendOnlySession([
       base,
       { ...validNext, messages: [{ role: "user", content: "Review src/a.ts (edited)" }, ...validNext.messages!.slice(1)] }
-    ], "anthropic-messages");
+    ], "anthropic-messages", "submit_review");
     expect(badPrefix.violations).toEqual([expect.objectContaining({ kind: "message_prefix_modified" })]);
 
     // Mutated thinking signature in an earlier assistant turn
@@ -979,21 +995,21 @@ describe("Append-only conversation wire invariant (#666)", () => {
         { role: "assistant", content: [{ type: "text", text: "Done." }] }
       ]
     };
-    const badThinking = inspectAppendOnlySession([base, validNext, turn2WithEditedSig], "anthropic-messages");
+    const badThinking = inspectAppendOnlySession([base, validNext, turn2WithEditedSig], "anthropic-messages", "submit_review");
     expect(badThinking.violations).toEqual([expect.objectContaining({ fromTurn: 1, toTurn: 2, kind: "message_prefix_modified" })]);
 
     // Narrowing tools on Anthropic is flagged and fails strict assertion when not explicitly expected
     const narrowed: WireRequest = { ...validNext, tools: [base.tools![1]!] };
-    const narrowedResult = inspectAppendOnlySession([base, narrowed], "anthropic-messages");
+    const narrowedResult = inspectAppendOnlySession([base, narrowed], "anthropic-messages", "submit_review");
     expect(narrowedResult.flaggedExceptions).toEqual([expect.objectContaining({ kind: "tools_narrowed_for_finalize" })]);
-    expect(() => assertAppendOnlySession([base, narrowed], "anthropic-messages", [])).toThrow();
+    expect(() => assertAppendOnlySession([base, narrowed], "anthropic-messages", "submit_review", [])).toThrow();
 
     // A buggy replacement that retains a thinking block / signature is a hard violation
     const badReplace: WireRequest = {
       ...base,
       messages: [{ role: "user", content: [{ type: "thinking", thinking: "stale", signature: "sig-old" }] }]
     };
-    const badReplaceResult = inspectAppendOnlySession([validNext, badReplace], "anthropic-messages");
+    const badReplaceResult = inspectAppendOnlySession([validNext, badReplace], "anthropic-messages", "submit_review");
     expect(badReplaceResult.violations).toEqual([expect.objectContaining({ kind: "conversation_replaced_with_replayed_thinking" })]);
   });
 });
