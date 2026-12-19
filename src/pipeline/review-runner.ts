@@ -1023,7 +1023,7 @@ function createRunner(
     ...(fetchForCall !== undefined ? { fetchForCall } : {}),
     ...(codegenieHome !== undefined ? { codegenieHome } : {}),
     hooks: {
-      checkpoint: (stage) => run.budget.checkpoint(stage),
+      checkpoint: (stage, projectedDelayMs) => run.budget.checkpoint(stage, projectedDelayMs),
       reserve: (stage, estimatedTokens) => run.budget.reserve(stage, estimatedTokens),
       releaseReservation: (stage, estimatedTokens) => run.budget.releaseReservation(stage, estimatedTokens),
       onUsage: (usage) => run.budget.recordUsage(usage),
@@ -1652,7 +1652,7 @@ export class BudgetLedger {
     this.effectiveMaxBudgetTokens = scaleOptionalBudgetValue(config.review.maxBudgetTokens, config.review.budgetBoost);
   }
 
-  checkpoint(stage: number): "ok" | "exhausted" {
+  checkpoint(stage: number, projectedDelayMs = 0): "ok" | "exhausted" {
     const elapsed = Date.now() - this.startedAt;
     if (elapsed >= this.config.review.maxTimeMs * 2) {
       this.markDispatchBlocked("hard_timeout", stage, elapsed);
@@ -1660,7 +1660,8 @@ export class BudgetLedger {
     }
 
     const reserveStage = stage >= 9;
-    const reason = this.exhaustionReason(elapsed, reserveStage);
+    const projectedElapsed = elapsed + (Number.isFinite(projectedDelayMs) ? Math.max(0, projectedDelayMs) : 0);
+    const reason = this.exhaustionReason(projectedElapsed, reserveStage);
     if (reason !== undefined) {
       this.markDispatchBlocked(reason, stage, elapsed);
       return "exhausted";

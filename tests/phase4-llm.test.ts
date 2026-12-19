@@ -8363,6 +8363,353 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     }
   });
 
+  it.each([
+    { label: "jitter floor", randomValue: 0, expectedDelays: [5_000, 10_000, 20_000] },
+    { label: "jitter ceiling", randomValue: 0.99999, expectedDelays: [9_999, 19_999, 39_999] }
+  ])("backs off Stage 5 planner 429 retries on the multi-second equal-jitter schedule when retry-after is absent ($label) (#649)", async ({ randomValue, expectedDelays }) => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(randomValue);
+    try {
+      const telemetry = fakeTelemetry();
+      let calls = 0;
+      const validPlan = {
+        diffUnderstanding: { declaredIntent: "Update code", inferredBehavior: "Updates code." },
+        coverage: []
+      };
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
+        complete: vi.fn(async () => {
+          calls += 1;
+          if (calls <= 3) {
+            const error = new Error("rate limited") as Error & { status: number };
+            error.status = 429;
+            throw error;
+          }
+          return assistant([{ type: "toolCall", id: "submit-plan", name: "submit_plan", arguments: validPlan }]);
+        }),
+        validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+
+      const pending = runner.runStructured({
+        stage: 5,
+        prompt: "plan review",
+        schema: SubmitPlanSchema,
+        templateVersion: "test",
+        timeoutMs: 120_000
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(adapter.complete).toHaveBeenCalledTimes(1);
+
+      for (let idx = 0; idx < expectedDelays.length; idx += 1) {
+        const delay = expectedDelays[idx]!;
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(adapter.complete).toHaveBeenCalledTimes(idx + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(adapter.complete).toHaveBeenCalledTimes(idx + 2);
+      }
+
+      await expect(pending).resolves.toEqual(validPlan);
+      const retryEvents = telemetry.events.filter((event) => event.message === "provider_retry_scheduled");
+      expect(retryEvents.map((event) => (event.data as { nextDelayMs?: number } | undefined)?.nextDelayMs)).toEqual(expectedDelays);
+      expect(retryEvents.every((event) => (event.data as { retryReason?: string } | undefined)?.retryReason === "rate_limited")).toBe(true);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["", "   ", "-5", "soon"])("ignores unusable retry-after header %j on 429 and uses the rate-limit backoff (#649)", async (badHeader) => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const telemetry = fakeTelemetry();
+      let calls = 0;
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
+        complete: vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) {
+            const error = new Error("rate limited") as Error & { status: number; headers: Record<string, string> };
+            error.status = 429;
+            error.headers = { "retry-after": badHeader };
+            throw error;
+          }
+          return assistant([validSubmitReviewCall("submit-after-bad-header")]);
+        }),
+        validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+
+      const pending = runner.runStructured({ ...submitReviewRequest("bad-retry-after"), timeoutMs: 30_000 });
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(adapter.complete).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toMatchObject({ findings: [] });
+      expect(adapter.complete).toHaveBeenCalledTimes(2);
+      const retryEvent = telemetry.events.find((event) => event.message === "provider_retry_scheduled");
+      expect((retryEvent?.data as { nextDelayMs?: number } | undefined)?.nextDelayMs).toBe(5_000);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("honors usable numeric and HTTP-date retry-after headers over the rate-limit backoff (#649)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-19T00:00:00.000Z"));
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const telemetry = fakeTelemetry();
+      const headersByAttempt = [
+        { "retry-after": "2" },
+        { "retry-after": "45" },
+        { "retry-after": new Date(Date.now() + 2_000 + 45_000 + 12_000).toUTCString() }
+      ];
+      let calls = 0;
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
+        complete: vi.fn(async () => {
+          calls += 1;
+          if (calls <= 3) {
+            const error = new Error("rate limited") as Error & { status: number; headers: Record<string, string> };
+            error.status = 429;
+            error.headers = headersByAttempt[calls - 1]!;
+            throw error;
+          }
+          return assistant([validSubmitReviewCall("submit-after-retry-after")]);
+        }),
+        validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+
+      const pending = runner.runStructured({ ...submitReviewRequest("retry-after-wins"), timeoutMs: 120_000 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(adapter.complete).toHaveBeenCalledTimes(1);
+
+      for (const [idx, expectedDelay] of [2_000, 45_000, 12_000].entries()) {
+        await vi.advanceTimersByTimeAsync(expectedDelay - 1);
+        expect(adapter.complete).toHaveBeenCalledTimes(idx + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(adapter.complete).toHaveBeenCalledTimes(idx + 2);
+      }
+
+      await expect(pending).resolves.toMatchObject({ findings: [] });
+      const retryEvents = telemetry.events.filter((event) => event.message === "provider_retry_scheduled");
+      expect(retryEvents.map((event) => (event.data as { nextDelayMs?: number } | undefined)?.nextDelayMs)).toEqual([2_000, 45_000, 12_000]);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["thrown", "assistant_error"] as const)("stops cleanly when aborted during a 429 backoff without double-recording (%s) (#649)", async (mode) => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const telemetry = fakeTelemetry();
+      const controller = new AbortController();
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
+        complete: vi.fn(async () => {
+          if (mode === "assistant_error") {
+            return assistantError("HTTP 429 Too Many Requests");
+          }
+          const error = new Error("rate limited") as Error & { status: number };
+          error.status = 429;
+          throw error;
+        }),
+        validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: controller.signal,
+        adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+
+      const pending = runner.runStructured({ ...submitReviewRequest(`abort-backoff-${mode}`), timeoutMs: 60_000 });
+      const rejection = expect(pending).rejects.toMatchObject({ code: "llm_call_failed", context: { reason: "aborted" } });
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(adapter.complete).toHaveBeenCalledTimes(1);
+      controller.abort();
+      await rejection;
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(adapter.complete).toHaveBeenCalledTimes(1);
+      expect(telemetry.modelCalls).toHaveLength(1);
+      expect(telemetry.modelCalls[0]).toMatchObject({ attempt: 1, status: "transient_error", retryReason: "rate_limited" });
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands off cleanly to finalization when the soft deadline fires during a 429 backoff (#649)", async () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const telemetry = fakeTelemetry();
+      const readTool: ToolDefinition = {
+        name: "read_range",
+        description: "read",
+        parameters: Type.Object({ path: Type.String() }),
+        execute: async () => ({ text: "const x = 1;" })
+      };
+      let calls = 0;
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
+        complete: vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) {
+            return assistant([{ type: "toolCall", id: "read-1", name: "read_range", arguments: { path: "app.ts" } }]);
+          }
+          if (calls === 2) {
+            return assistantError("HTTP 429 Too Many Requests");
+          }
+          return assistant([validSubmitReviewCall("submit-in-grace")]);
+        }),
+        validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
+      });
+
+      const pending = runner.runStructured({
+        ...submitReviewRequest("soft-deadline-backoff"),
+        tools: [readTool],
+        toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2_000 },
+        timeoutMs: 3_000
+      });
+
+      // Soft deadline fires at 3_000 ms, interrupting the 5_000 ms 429 backoff and handing off to finalize.
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(adapter.complete).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toMatchObject({ findings: [] });
+
+      expect(adapter.complete).toHaveBeenCalledTimes(3);
+      expect(telemetry.events.some((event) => event.message === "investigation_deadline_handoff")).toBe(true);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops without sleeping when review budget is exhausted after a 429 (#649)", async () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const telemetry = fakeTelemetry();
+      let exhausted = false;
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
+        complete: vi.fn(async () => {
+          exhausted = true;
+          const error = new Error("rate limited") as Error & { status: number };
+          error.status = 429;
+          throw error;
+        }),
+        validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        hooks: { checkpoint: () => (exhausted ? "exhausted" : "ok"), onUsage: vi.fn() }
+      });
+
+      await expect(runner.runStructured({ ...submitReviewRequest("budget-stops-backoff"), timeoutMs: 60_000 }))
+        .rejects.toMatchObject({ code: "llm_call_failed", context: { reason: "budget_exhausted" } });
+      expect(adapter.complete).toHaveBeenCalledTimes(1);
+      expect(telemetry.events.filter((event) => event.message === "provider_retry_scheduled")).toHaveLength(0);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { label: "backoff exceeding runtime tail", headers: undefined, elapsedMs: 57_000 },
+    { label: "huge retry-after exceeding hard timeout", headers: { "retry-after": "300" }, elapsedMs: 5_000 }
+  ])("stops immediately when a 429 retry wait would exhaust the review runtime budget ($label) (#649)", async ({ headers, elapsedMs }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const telemetry = fakeTelemetry();
+      const budget = new BudgetLedger(
+        { ...defaultConfig, review: { ...defaultConfig.review, maxTimeMs: 120_000 } },
+        telemetry.recorder
+      );
+      vi.advanceTimersByTime(elapsedMs);
+      const startedAt = Date.now();
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
+        complete: vi.fn(async () => {
+          const error = new Error("rate limited") as Error & { status: number; headers?: Record<string, string> };
+          error.status = 429;
+          if (headers) error.headers = headers;
+          throw error;
+        }),
+        validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder,
+        logger: fakeLogger(),
+        runSignal: new AbortController().signal,
+        adapter,
+        hooks: {
+          checkpoint: (stage, projectedDelayMs) => budget.checkpoint(stage, projectedDelayMs),
+          onUsage: (usage) => budget.recordUsage(usage)
+        }
+      });
+
+      await expect(runner.runStructured({ ...submitReviewRequest("runtime-budget-stops-backoff"), timeoutMs: 60_000 }))
+        .rejects.toMatchObject({ code: "llm_call_failed", context: { reason: "budget_exhausted" } });
+      expect(Date.now()).toBe(startedAt);
+      expect(adapter.complete).toHaveBeenCalledTimes(1);
+      expect(budget.stopSnapshot()?.reason).toBe("runtime_reserved_tail");
+      expect(telemetry.events.filter((event) => event.message === "provider_retry_scheduled")).toHaveLength(0);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("retries provider overload messages without an HTTP status for all configured attempts", async () => {
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     const telemetry = fakeTelemetry();

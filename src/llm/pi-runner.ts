@@ -199,6 +199,8 @@ const MAX_REJECTED_TOOL_CALLS = 8;
 const MAX_PROVIDER_ATTEMPTS = 4;
 const BASE_RETRY_DELAY_MS = 1000;
 const MAX_RETRY_DELAY_MS = 30_000;
+const RATE_LIMIT_BASE_RETRY_DELAY_MS = 5_000;
+const RATE_LIMIT_MAX_RETRY_DELAY_MS = 60_000;
 const RUNNER_MESSAGE_VERSION = "pi-runner-loop-v25";
 const MAX_SCHEMA_REPAIR_ATTEMPTS = 3;
 const DEBUG_ARTIFACT_SCHEMA_VERSION = 1;
@@ -1671,6 +1673,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
     let releaseProviderSlot: (() => void) | undefined;
     const terminalSlot = attempt === MAX_PROVIDER_ATTEMPTS && request.stage >= 5 && request.stage <= 9
       ? new Promise<void>(resolve => { releaseProviderSlot = resolve; }) : undefined;
+    let pendingRetry: { cause: unknown; reason: string } | undefined;
     writeModelCallRequestDebug(opts, request, model, {
       callId,
       kind,
@@ -1942,68 +1945,62 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
         reportAttemptUsage(opts, request.stage, usage);
         lastError = providerFailure.cause;
         if (providerFailure.status === "transient_error" && retry.retryable && attempt < maxAttempts) {
-          const delayMs = retryDelayMs(providerFailure.cause, attempt, responseCapture.rateLimit?.["retry-after"]);
-          recordProviderRetryEvent(opts, request, {
-            callId,
-            attempt,
-            maxAttempts,
-            reason: retry.reason,
-            nextDelayMs: delayMs
-          });
-          await sleep(delayMs, taskSignal, taskTimedOut);
-          continue;
+          pendingRetry = { cause: providerFailure.cause, reason: retry.reason };
+        } else {
+          if (providerFailure.status === "transient_error" && retry.retryable) {
+            recordProviderRetryExhaustedEvent(opts, request, {
+              callId,
+              attempt,
+              maxAttempts,
+              reason: retry.reason
+            });
+          }
+          throw markRecordedProviderFailure(finishedProviderFailure(
+            input, model, providerFailure.cause, providerFailure.status, attempt, retry, providerObservation, failureLocation
+          ));
         }
-        if (providerFailure.status === "transient_error" && retry.retryable) {
-          recordProviderRetryExhaustedEvent(opts, request, {
-            callId,
-            attempt,
-            maxAttempts,
-            reason: retry.reason
-          });
-        }
-        throw markRecordedProviderFailure(finishedProviderFailure(
-          input, model, providerFailure.cause, providerFailure.status, attempt, retry, providerObservation, failureLocation
-        ));
       }
-      const { valid: schemaValid, error: schemaError } = schemaValidityForResponse(adapter, request, tools, kind, message);
-      const cacheable = Boolean(opts.cache && isCacheableProviderResponse(schemaValid, message, tools));
-      releaseReservation();
-      reportAttemptUsage(opts, request.stage, usage, estimateLocalCost(model.localCatalogEntry, usage));
-      const cacheStatus = await modelCallCacheWriteStatus(opts, cacheKey, request.stage, message, cacheable, usage);
-      const modelCallMeta = definedRecord({
-        callId,
-        protocol,
-        providerResponse: responseCapture,
-        kind,
-        finalizeMode,
-        finalizeTarget,
-        attempt,
-        cacheStatus,
-        promptText,
-        durationMs,
-        schemaValid
-      }) as {
-        callId: string;
-        kind: "initial" | "tool-continuation" | "repair" | "finalize";
-        finalizeMode?: "compact" | "full" | undefined;
-        finalizeTarget?: "no_findings" | "candidate_or_unknown" | undefined;
-        attempt: number;
-        cacheStatus: "hit" | "miss" | "disabled" | "write";
-        promptText: string;
-        durationMs: number;
-        schemaValid?: boolean;
-      };
-      const callStatus = schemaValid === false ? "schema_invalid" : "ok";
-      const callErrorCode = schemaValid === false ? "llm_schema_invalid" : undefined;
-      recordModelCall(opts, request, model, message, {
-        ...modelCallMeta,
-        status: callStatus,
-        usage,
-        ...(callErrorCode === undefined ? {} : { errorCode: callErrorCode }),
-        ...(schemaValid === false && schemaError !== undefined ? { errorMessage: recordedSchemaError(schemaError) } : {})
-      });
-      extraWhitespaceOutcome = callStatus;
-      return { source: "provider", message, callId };
+      if (pendingRetry === undefined) {
+        const { valid: schemaValid, error: schemaError } = schemaValidityForResponse(adapter, request, tools, kind, message);
+        const cacheable = Boolean(opts.cache && isCacheableProviderResponse(schemaValid, message, tools));
+        releaseReservation();
+        reportAttemptUsage(opts, request.stage, usage, estimateLocalCost(model.localCatalogEntry, usage));
+        const cacheStatus = await modelCallCacheWriteStatus(opts, cacheKey, request.stage, message, cacheable, usage);
+        const modelCallMeta = definedRecord({
+          callId,
+          protocol,
+          providerResponse: responseCapture,
+          kind,
+          finalizeMode,
+          finalizeTarget,
+          attempt,
+          cacheStatus,
+          promptText,
+          durationMs,
+          schemaValid
+        }) as {
+          callId: string;
+          kind: "initial" | "tool-continuation" | "repair" | "finalize";
+          finalizeMode?: "compact" | "full" | undefined;
+          finalizeTarget?: "no_findings" | "candidate_or_unknown" | undefined;
+          attempt: number;
+          cacheStatus: "hit" | "miss" | "disabled" | "write";
+          promptText: string;
+          durationMs: number;
+          schemaValid?: boolean;
+        };
+        const callStatus = schemaValid === false ? "schema_invalid" : "ok";
+        const callErrorCode = schemaValid === false ? "llm_schema_invalid" : undefined;
+        recordModelCall(opts, request, model, message, {
+          ...modelCallMeta,
+          status: callStatus,
+          usage,
+          ...(callErrorCode === undefined ? {} : { errorCode: callErrorCode }),
+          ...(schemaValid === false && schemaError !== undefined ? { errorMessage: recordedSchemaError(schemaError) } : {})
+        });
+        extraWhitespaceOutcome = callStatus;
+        return { source: "provider", message, callId };
+      }
     } catch (cause) {
       if (model.provider === "openrouter" && !upstreamFailureObserved) delete responseCapture.upstreamProvider;
       let denial = admission?.denial() ?? (cause instanceof TransportAdmissionError ? cause : undefined);
@@ -2107,32 +2104,44 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
         continue;
       }
       if (status === "transient_error" && retry.retryable && attempt < maxAttempts) {
-        const delayMs = retryDelayMs(cause, attempt, responseCapture.rateLimit?.["retry-after"]);
-        recordProviderRetryEvent(opts, request, {
-          callId,
-          attempt,
-          maxAttempts,
-          reason: retry.reason,
-          nextDelayMs: delayMs
-        });
-        await sleep(delayMs, taskSignal, taskTimedOut);
-        continue;
+        pendingRetry = { cause, reason: retry.reason };
+      } else {
+        if (status === "transient_error" && retry.retryable) {
+          recordProviderRetryExhaustedEvent(opts, request, {
+            callId,
+            attempt,
+            maxAttempts,
+            reason: retry.reason
+          });
+        }
+        throw finishedProviderFailure(input, model, cause, status, attempt, retry, providerObservation, failureLocation);
       }
-      if (status === "transient_error" && retry.retryable) {
-        recordProviderRetryExhaustedEvent(opts, request, {
-          callId,
-          attempt,
-          maxAttempts,
-          reason: retry.reason
-        });
-      }
-      throw finishedProviderFailure(input, model, cause, status, attempt, retry, providerObservation, failureLocation);
     } finally {
       releaseProviderSlot?.();
       if (attempt === extraWhitespaceAttempt && providerStarted) {
         opts.telemetry.event({ stage: 9, level: "info", message: "stage9_whitespace_extra_attempt_outcome",
           data: { ...request.telemetryContext, callId, kind, attempt, outcome: extraWhitespaceOutcome } });
       }
+    }
+    if (pendingRetry !== undefined) {
+      throwIfTaskAborted(taskSignal, taskTimedOut);
+      const delayMs = retryDelayMs(
+        pendingRetry.cause,
+        attempt,
+        responseCapture.rateLimit?.["retry-after"],
+        pendingRetry.reason
+      );
+      if (budgetExempt !== true && opts.hooks.checkpoint(request.stage, delayMs) === "exhausted") {
+        throw budgetExhaustedError(request.stage);
+      }
+      recordProviderRetryEvent(opts, request, {
+        callId,
+        attempt,
+        maxAttempts,
+        reason: pendingRetry.reason,
+        nextDelayMs: delayMs
+      });
+      await sleep(delayMs, taskSignal, taskTimedOut);
     }
   }
 
@@ -4640,15 +4649,19 @@ function timeoutSignal(parent: AbortSignal, timeoutMs: number): { signal: AbortS
 }
 
 async function sleep(ms: number, signal: AbortSignal, timedOut: () => boolean = () => false): Promise<void> {
+  const abortError = (): CodegenieError => providerOutageCancellation(signal) ?? taskAbortError(timedOut());
   if (signal.aborted) {
-    throw taskAbortError(timedOut());
+    throw abortError();
   }
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
     const onAbort = (): void => {
       clearTimeout(timer);
-      reject(taskAbortError(timedOut()));
+      reject(abortError());
     };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -4673,22 +4686,36 @@ async function awaitProviderCall<T>(call: () => Promise<T>, signal: AbortSignal,
   }
 }
 
-function retryDelayMs(cause: unknown, attempt: number, observedRetryAfter?: string): number {
+function retryDelayMs(
+  cause: unknown,
+  attempt: number,
+  observedRetryAfter?: string,
+  retryReason?: string
+): number {
+  const retryAfterDelay = retryAfterMs(observedRetryAfter ?? retryAfterHeader(cause));
+  if (retryReason === "rate_limited") {
+    if (retryAfterDelay !== undefined) {
+      return retryAfterDelay;
+    }
+    const ceiling = Math.min(RATE_LIMIT_BASE_RETRY_DELAY_MS * 2 ** attempt, RATE_LIMIT_MAX_RETRY_DELAY_MS);
+    const floor = Math.floor(ceiling / 2);
+    return floor + Math.floor(Math.random() * (ceiling - floor));
+  }
   const jitterCap = Math.min(BASE_RETRY_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS);
   const jitterDelay = Math.floor(Math.random() * jitterCap);
-  const retryAfterDelay = retryAfterMs(observedRetryAfter ?? retryAfterHeader(cause));
   return retryAfterDelay !== undefined && retryAfterDelay > jitterDelay ? retryAfterDelay : jitterDelay;
 }
 
 function retryAfterMs(value: string | undefined): number | undefined {
-  if (value === undefined) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
     return undefined;
   }
-  const seconds = Number(value);
+  const seconds = Number(trimmed);
   if (Number.isFinite(seconds)) {
-    return Math.max(0, seconds * 1000);
+    return seconds >= 0 ? Math.round(seconds * 1000) : undefined;
   }
-  const dateMs = Date.parse(value);
+  const dateMs = Date.parse(trimmed);
   return Number.isNaN(dateMs) ? undefined : Math.max(0, dateMs - Date.now());
 }
 
