@@ -1056,6 +1056,7 @@ describe("stage 9 eval diagnostics and prompts", () => {
     expect(verifierPrompt).toContain("Read the surrounding text and referenced code before calling a claim false; quote the exact claim and cite the inspected head source or executable example that contradicts it.");
     expect(verifierPrompt).toContain("Keep confirmed false-at-head claims at severity low by default, raising severity only when the false claim is a security or safety guarantee.");
     expect(verifierPrompt).toContain("Reject omissions and underspecification ('should also mention X'), future designs, external facts the repository cannot show, text that is true at head, and pure grammar or style preferences that do not change meaning.");
+    expect(verifierPrompt).toContain("(for documentation findings, the confirmed contradiction against inspected head code or another statement in the same change)");
     expect(verifierPrompt).not.toContain("Do not promote wording-only corrections as findings");
     expect(verifierPrompt).toContain("do not assert downstream failure without support");
     expect(verifierPrompt).toContain("A supported fix does not make its test supported");

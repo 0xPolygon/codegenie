@@ -516,7 +516,7 @@ A complete range is not necessarily a complete function or file. Check whether t
 
 Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
 
-Stop once the decisive failure predicate and its reachable impact (for documentation findings, the confirmed contradiction against inspected head code) are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
+Stop once the decisive failure predicate and its reachable impact (for documentation findings, the confirmed contradiction against inspected head code or another statement in the same change) are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
 
 Severity calibration: low means bounded or localized impact; medium means material but limited impact; high means broad or serious user/system impact; critical means catastrophic impact or compromise of a security boundary. Measure magnitude and reach, not merely whether a correctness invariant is technically violated. When changing severity by more than one level from the input candidate, quantify the concrete impact bound in findingUpdates.verification.
 
@@ -682,7 +682,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Do not combine findingUpdates with finalFinding.",
-    "sha256": "fda106180973b8404509c937d3933537e8249b8482e8902a413695798bd39e63",
+    "sha256": "951d18cd824228656e30e1026553954d09f08c618550de56a53a5fdef4cec118",
     "stage": 9,
   },
   {
@@ -1307,7 +1307,7 @@ A complete range is not necessarily a complete function or file. Check whether t
 
 Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
 
-Stop once the decisive failure predicate and its reachable impact (for documentation findings, the confirmed contradiction against inspected head code) are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
+Stop once the decisive failure predicate and its reachable impact (for documentation findings, the confirmed contradiction against inspected head code or another statement in the same change) are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
 
 Severity calibration: low means bounded or localized impact; medium means material but limited impact; high means broad or serious user/system impact; critical means catastrophic impact or compromise of a security boundary. Measure magnitude and reach, not merely whether a correctness invariant is technically violated. When changing severity by more than one level from the input candidate, quantify the concrete impact bound in findingUpdates.verification.
 
@@ -1451,7 +1451,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Do not combine findingUpdates with finalFinding.",
-    "sha256": "eb5d6970438bd01c9d3a3cbdb81df0f03746ef2ec562e70d5eddf9d23963fe03",
+    "sha256": "5c16db6d88ccc794476029a015a2473c1167fc42b4ae5af10d98e3e80462b787",
     "stage": 9,
   },
   {
