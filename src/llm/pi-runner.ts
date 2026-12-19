@@ -4366,8 +4366,11 @@ function transientProviderMessageReason(cause: unknown): string | undefined {
   if (/\bserver error\b|\binternal server error\b/iu.test(text)) {
     return "server_error";
   }
-  if (/\b(?:connection (?:closed|reset by peer)|ECONNRESET|EPIPE|websocket[ _-]connection[ _-]limit[ _-]reached)\b/iu.test(text)) {
+  if (/\b(?:connection (?:closed|reset by peer)|ECONNRESET|EPIPE|websocket[ _-]connection[ _-]limit[ _-]reached|ERR_HTTP2_TOO_MANY_INVALID_FRAMES|too many invalid HTTP\/2 frames)\b/iu.test(text)) {
     return "network_error";
+  }
+  if (/^unexpected stream event or serving route$/imu.test(text)) {
+    return "stream_error";
   }
   return undefined;
 }

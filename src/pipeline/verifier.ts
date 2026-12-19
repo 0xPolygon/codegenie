@@ -332,6 +332,8 @@ export async function verifyFindings(
   }));
   const outcomes = await workerRunner.schedule(tasks);
   releaseVerifierReservations(scheduling.reservations, opts);
+  const hasCompletedVerification = outcomes.some(({ outcome, value }) =>
+    outcome === "completed" && value !== undefined && value.verdict !== "incomplete" && !value.verificationIncomplete);
   const verdicts: VerificationVerdict[] = [];
   let incompleteCount = 0;
   let verificationCandidateCount = 0;
@@ -383,14 +385,22 @@ export async function verifyFindings(
       throw outcome.error;
     }
     const candidateId = outcome.task.candidateId ?? "unknown";
+    const error = outcome.error;
     const verdict = incompleteVerificationVerdict(candidateId, verifierOutcomeReason(outcome));
-    const budgetLimited = isBudgetExhaustedWorkerError(outcome.error);
-    verdict.diagnostic = reviewDiagnostic(9, outcome.error, candidateId, budgetLimited ? "not_dispatched" : outcome.outcome);
-    if (budgetLimited) verdict.diagnostic.code = "budget_exhausted";
+    const budgetLimited = isBudgetExhaustedWorkerError(error);
+    const diagnostic = reviewDiagnostic(9, error, candidateId, budgetLimited ? "not_dispatched" : outcome.outcome);
+    if (budgetLimited) diagnostic.code = "budget_exhausted";
+    const retryReason = isCodegenieError(error) && error.code === "llm_call_failed" ? error.context?.retryReason : undefined;
+    // Without a completed verdict we cannot distinguish a local transport
+    // failure from an unavailable verifier.
+    if (hasCompletedVerification && (retryReason === "network_error" || retryReason === "stream_error")) {
+      diagnostic.kind = "incomplete";
+    }
+    verdict.diagnostic = diagnostic;
     verdicts.push(verdict);
     const meta = {
       ...candidateRecordMeta(candidateId, verificationLaneByCandidateId, gateReasonByCandidateId, gateFactsByCandidateId),
-      ...verificationRecordMeta(verdict, outcome.error)
+      ...verificationRecordMeta(verdict, error)
     };
     records.push(verificationRecord(verdict, anchorStripped, meta));
     const duplicates = clustered.duplicatesByRepresentative.get(candidateId) ?? [];
