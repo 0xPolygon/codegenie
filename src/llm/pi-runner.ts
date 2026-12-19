@@ -9,7 +9,16 @@ import { packUsageToolResult } from "./usage-result-packing.js";
 import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-repair.js";
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
-import { applyModelOverrides, effortWireProtocol, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../provider/models-override.js";
+import {
+  ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR,
+  ANTHROPIC_THINKING_BINDING_BETA,
+  anthropicThinkingBindingRequired,
+  applyModelOverrides,
+  effortWireProtocol,
+  modelProviderRouting,
+  requiresAutomaticSubmitToolChoice,
+  requiresStableWireTools
+} from "../provider/models-override.js";
 import { localCatalogStatus, supplementalCatalogEntry, type LocalModelEntry } from "../provider/local-models.js";
 import { createStreamProgress, type StreamProgress } from "./stream-progress.js";
 import { observeOpenRouterResponse } from "./openrouter-response-observer.js";
@@ -152,6 +161,7 @@ type ToolRejectionReason =
   | "usage_scan_limit"
   | "per_round_tool_call_limit"
   | "investigation_round_budget_exhausted"
+  | "finalize_refused"
   | "unknown_tool";
 
 type ModelCallKind = "initial" | "tool-continuation" | "repair" | "finalize";
@@ -338,6 +348,11 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
       const submitTool = buildSubmitTool(request);
       const repositoryTools = request.tools ?? [];
       const allTools = [...repositoryTools, submitTool];
+      // Keep wire tool declarations byte-identical across a conversation on
+      // adaptive Anthropic routes so preserved thinking blocks stay valid (#661).
+      // Other routes (including DeepSeek) retain submit-only finalization.
+      const stableWireTools = requiresStableWireTools(model.raw as Model<Api>);
+      let wireTools = allTools;
       const softBudget = request.toolBudget ?? NO_REPOSITORY_TOOL_BUDGET;
       const budget = hardToolBudget(softBudget);
       const providerPromptCache = providerPromptCacheOptions(opts.telemetry.runId, request.stage, request.telemetryContext?.workerId);
@@ -467,9 +482,15 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         }
         const semanticRepairDetails = repair.cause instanceof SubmitSemanticValidationError
           ? fenceUntrusted(withoutRejectedArguments(repair.cause.message), "semantic-validation-error") : "";
-        const fieldPrompt = nextFieldRepair?.prompt ?? (nextFieldRepair ? `Call ${submitTool.name} exactly once to supply the missing or invalid field values listed below. You may return a nested partial update, the literal field-path keys shown in the diagnostics, or the full object. Prefer only the needed updates. Supplied values replace older overlapping values; omitted fields and existing object-array items are retained. Arrays of objects address the original indices; do not reorder or delete those objects. Supplied arrays of scalar values replace the entire list and may remove invalid entries. Optional schema fields remain optional unless stage validation conditionally requires them, as identified by the diagnostics or validation error. Required fields must exist in the final merged submission; fields already retained need not be repeated. Newly created objects and new array entries must include every required field. The tool schema describes an update, while each diagnostic describes the required final field shape. Alternative representation groups: ${stableJson(request.schemaRepair?.replacementGroups ?? [])}. Supplying exactly one member replaces any retained alternative; omit all to retain the existing representation.${request.schemaRepair?.replacementGroups?.some(group => group.length === 1) ? " For a one-member group, supplying the field replaces its full value. Preserve all valid items in that field." : ""} Check spelling, case and types. Do not call repository tools. Validation category: ${repair.repairClassification ?? "schema_invalid"}. ${semanticRepairDetails}\n${fenceUntrusted(stableJson(nextFieldRepair.diagnostics), "repair-field-diagnostics")}\n${fenceUntrusted(stableJson(nextFieldRepair.baseline), "retained-submission")}` : undefined);
+        const willReplaceConversation = (nextFieldRepair?.replaceConversation ?? repair.replaceConversationOverride)
+          ?? (request.schemaRepair?.replaceConversation === true);
+        const fieldSchemaGuidance = !stableWireTools || willReplaceConversation
+          ? "The tool schema describes an update, while each diagnostic describes the required final field shape."
+          : "The tool schema stays unchanged to preserve session history; supply only the needed updates (nested partial object or literal field-path keys from the diagnostics) or a full corrected object, while each diagnostic describes the required final field shape.";
+        const fieldPrompt = nextFieldRepair?.prompt ?? (nextFieldRepair ? `Call ${submitTool.name} exactly once to supply the missing or invalid field values listed below. You may return a nested partial update, the literal field-path keys shown in the diagnostics, or the full object. Prefer only the needed updates. Supplied values replace older overlapping values; omitted fields and existing object-array items are retained. Arrays of objects address the original indices; do not reorder or delete those objects. Supplied arrays of scalar values replace the entire list and may remove invalid entries. Optional schema fields remain optional unless stage validation conditionally requires them, as identified by the diagnostics or validation error. Required fields must exist in the final merged submission; fields already retained need not be repeated. Newly created objects and new array entries must include every required field. ${fieldSchemaGuidance} Alternative representation groups: ${stableJson(request.schemaRepair?.replacementGroups ?? [])}. Supplying exactly one member replaces any retained alternative; omit all to retain the existing representation.${request.schemaRepair?.replacementGroups?.some(group => group.length === 1) ? " For a one-member group, supplying the field replaces its full value. Preserve all valid items in that field." : ""} Check spelling, case and types. Do not call repository tools. Validation category: ${repair.repairClassification ?? "schema_invalid"}. ${semanticRepairDetails}\n${fenceUntrusted(stableJson(nextFieldRepair.diagnostics), "repair-field-diagnostics")}\n${fenceUntrusted(stableJson(nextFieldRepair.baseline), "retained-submission")}` : undefined);
+        let replacedConversation: boolean;
         try {
-          queueSchemaRepair({
+          replacedConversation = queueSchemaRepair({
             opts,
             request,
             messages,
@@ -492,6 +513,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
           throw cause;
         }
         fieldRepair = nextFieldRepair;
+        if (replacedConversation) {
+          wireTools = fieldRepair ? [buildFieldRepairSubmitTool(submitTool, fieldRepair)] : [submitTool];
+        }
         if (fieldRepair) recordFidelity("field_repair_scheduled", { paths: fieldRepair.paths, obligationId: obligation!.id });
         if (obligation && !fieldRepair) messages.push({ role: "user", timestamp: 0, content:
           `Schema-only repair: preserve every schema-defined existing item, array order, and valid field exactly. Omit unexpected keys; they have been discarded locally. Supply all missing required fields and correct remaining invalid fields; do not summarize, delete schema-defined evidence, or change existing decisions. Return the WHOLE submission, not a fragment.\nCheck spelling and case against the exact schema keys. Removed unexpected values are retained below as diagnostic context: check whether a misspelled or misplaced key supplies a missing required value. Do not reintroduce unsupported keys. Return complete schema-valid data; missing required fields cannot be omitted.\n${fenceUntrusted(stableJson(focusedRepairDiagnostics(request.schema, obligation.original)), "repair-field-diagnostics")}\n${fenceUntrusted(stableJson(cleanupSubmitShape(request.schema, obligation.original).arguments), "original-complete-submission")}` });
@@ -553,9 +577,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               candidateDrafted
             });
           }
-          const activeSubmitTool = fieldRepair ? { ...submitTool, parameters: fieldRepair.schema,
-            description: fieldRepair.prompt ? "Apply the constrained repair using the permitted schema keys and repair instructions. Supplied values update only the permitted fields; omitted fields are retained. The assembled submission must pass full validation." : "Update the retained submission. Return missing/invalid fields as nested partial objects, literal field-path keys, or a full object. Optional fields are optional; final required fields are validated after merging." } : submitTool;
-          const activeTools = forceFinalize ? [activeSubmitTool] : allTools;
+          const validationSubmitTool = fieldRepair ? { ...submitTool, parameters: fieldRepair.schema } : submitTool;
+          const activeSubmitTool = fieldRepair ? buildFieldRepairSubmitTool(submitTool, fieldRepair) : submitTool;
+          const activeTools = stableWireTools ? wireTools : (forceFinalize ? [activeSubmitTool] : allTools);
           const activeRequest: LlmStructuredRequest<unknown> = fieldRepair ? { ...providerRequest, normalizeSubmit: value => fieldRepair!.prompt ? undefined : normalizeRepairArguments(request, fieldRepair!, value), schema: fieldRepair.schema,
             validateSubmit: values => {
               try {
@@ -679,7 +703,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             try {
               let effectiveSubmitCall = submitCall;
               if (fieldRepair) {
-                const patch = validateSubmitCall(adapter, activeRequest, activeSubmitTool, submitCall);
+                const patch = validateSubmitCall(adapter, activeRequest, validationSubmitTool, submitCall);
                 effectiveSubmitCall = { ...submitCall, arguments: fieldRepair.merge(patch as Record<string, unknown>) };
               }
               const validated = validateSubmitCall(adapter, request, submitTool, effectiveSubmitCall);
@@ -867,6 +891,34 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             if (!schemaRepairUsed && !finalizeSubmitRetryUsed && !softDeadlineFinalize) {
               finalizeSubmitRetryUsed = true;
               recordFinalizeMissingSubmitRetry(opts, request, submitTool.name, kind, toolCalls);
+              // Every refused tool_use needs an explicit is_error tool_result
+              // so the wire history stays valid without Pi's generic placeholder (#661).
+              for (const toolCall of toolCalls) {
+                const budgetState = toolBudgetState({
+                  toolCallsUsed,
+                  investigationRounds,
+                  resultCharsUsed,
+                  budget,
+                  softBudget,
+                  toolName: toolCall.name,
+                  sourceRead: isSourceReadTool(toolCall.name, toolCall.arguments)
+                });
+                const outcome = rejectedToolOutcome(
+                  toolCall,
+                  "finalize_refused",
+                  finalizeToolRejectionMessage(submitTool.name),
+                  budgetState
+                );
+                recordToolCall(opts, request, providerResult.callId, toolCall, outcome, []);
+                messages.push({
+                  role: "toolResult",
+                  toolCallId: toolCall.id,
+                  toolName: toolCall.name,
+                  content: [{ type: "text", text: fenceUntrusted(outcome.result.text, `tool-result-${safeFenceLabelPart(toolCall.name)}`) }],
+                  isError: outcome.result.isError === true,
+                  timestamp: 0
+                });
+              }
               messages.push({
                 role: "user",
                 content: `The previous response did not call ${submitTool.name}. You must call ${submitTool.name} now with schema-valid arguments. Do not call repository tools, ask for more context, or answer in plain text. ${noResultInstruction(request)}`,
@@ -1106,9 +1158,13 @@ export function createRealPiAiAdapter(deps: RealPiAiAdapterDeps = {}): RealPiAiA
       // model-aware reasoning mapping applies to both; only the tool choice is
       // mapped here (Pi's simple adapters forward it to the native request).
       const simpleOptions = (raw: Model<Api>, options: SimpleStreamOptions & Record<string, unknown>): SimpleStreamOptions => {
-        if (isForcedToolChoice(options.toolChoice)) return mapForcedSubmitOptions(raw, options) as SimpleStreamOptions;
-        const { forceSubmitToolChoice: _forceSubmit, ...rest } = options;
-        return rest;
+        const mapped = isForcedToolChoice(options.toolChoice)
+          ? mapForcedSubmitOptions(raw, options)
+          : (() => {
+            const { forceSubmitToolChoice: _forceSubmit, ...rest } = options;
+            return rest as Record<string, unknown>;
+          })();
+        return withAnthropicThinkingBinding(raw, mapped) as SimpleStreamOptions;
       };
       let stream: AssistantMessageEventStream;
       if (deps.streamSimple !== undefined) {
@@ -2207,6 +2263,7 @@ function canonicalModelRequest(input: {
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
   configurationUpdate?: false;
+  prefixMismatchBehavior?: "drop_block";
   stage: ReviewStage;
   templateVersion: string;
   schemaName: string;
@@ -2231,6 +2288,7 @@ function canonicalModelRequest(input: {
     ...(input.wireEffort === undefined ? {} : { wireEffort: input.wireEffort }),
     ...(input.toolPlacement === undefined ? {} : { toolPlacement: input.toolPlacement }),
     ...(input.configurationUpdate === undefined ? {} : { configurationUpdate: input.configurationUpdate }),
+    ...(input.prefixMismatchBehavior === undefined ? {} : { prefixMismatchBehavior: input.prefixMismatchBehavior }),
     stage: input.stage,
     templateVersion: input.templateVersion,
     schemaName: input.schemaName,
@@ -2405,6 +2463,7 @@ type ProviderProtocolFields = {
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
   configurationUpdate?: false;
+  prefixMismatchBehavior?: "drop_block";
 };
 
 // Describes the protocol for this call (plan 86): requested vs effective tool
@@ -2466,6 +2525,53 @@ function withToolChoicePayload(
     }
     return target;
   };
+}
+
+function withAnthropicThinkingBinding(model: Model<Api>, options: Record<string, unknown>): Record<string, unknown> {
+  const optionsHeaders = isRecord(options.headers) ? options.headers : undefined;
+  if (!anthropicThinkingBindingRequired(model, optionsHeaders)) {
+    return options;
+  }
+  const existing = options.onPayload;
+  return {
+    ...options,
+    onPayload: async (payload: unknown, requestModel: Model<Api>) => {
+      let patched = payload;
+      if (isRecord(payload) && isRecord(payload.thinking) && payload.thinking.type === "adaptive" && payload.thinking.block_binding === undefined) {
+        const existingBetas = Array.isArray(payload.betas) ? payload.betas.filter((beta): beta is string => typeof beta === "string") : [];
+        const betas = existingBetas.includes(ANTHROPIC_THINKING_BINDING_BETA)
+          ? existingBetas
+          : [...existingBetas, ANTHROPIC_THINKING_BINDING_BETA];
+        patched = {
+          ...payload,
+          betas,
+          thinking: {
+            ...payload.thinking,
+            block_binding: { prefix_mismatch_behavior: ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR }
+          }
+        };
+      }
+      if (typeof existing === "function") {
+        const next = await (existing as (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined>)(patched, requestModel);
+        return next ?? patched;
+      }
+      return patched;
+    }
+  };
+}
+
+function buildFieldRepairSubmitTool(submitTool: ToolDefinition, fieldRepair: FieldRepair): ToolDefinition {
+  return {
+    ...submitTool,
+    parameters: fieldRepair.schema,
+    description: fieldRepair.prompt
+      ? "Apply the constrained repair using the permitted schema keys and repair instructions. Supplied values update only the permitted fields; omitted fields are retained. The assembled submission must pass full validation."
+      : "Update the retained submission. Return missing/invalid fields as nested partial objects, literal field-path keys, or a full object. Optional fields are optional; final required fields are validated after merging."
+  };
+}
+
+function finalizeToolRejectionMessage(submitToolName: string): string {
+  return `finalization is active; repository tools are closed. This tool call was not executed; no source data was retrieved. This is not a zero-match result and provides no evidence that the requested code or behavior is absent. Call ${submitToolName} now.`;
 }
 
 function toolCallsNamed(message: PiAssistantMessage, name: string): PiSubmitCall[] {
@@ -2677,7 +2783,7 @@ function localBudgetRejectionReason(input: {
   budget: {
     maxInvestigationRounds: number;
   };
-}): Exclude<ToolRejectionReason, "unknown_tool"> | undefined {
+}): Exclude<ToolRejectionReason, "unknown_tool" | "finalize_refused"> | undefined {
   if (input.resultCharLimit <= 0) {
     return "tool_result_budget_exhausted";
   }
@@ -2690,7 +2796,7 @@ function localBudgetRejectionReason(input: {
   return undefined;
 }
 
-function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool">): string {
+function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool" | "finalize_refused">): string {
   let message: string;
   switch (reason) {
     case "usage_scan_limit":
@@ -3196,7 +3302,7 @@ function queueSchemaRepair(input: {
   repairClassification?: LlmSubmitFailureClassification;
   replaceConversationOverride?: boolean;
   cause?: unknown;
-}): void {
+}): boolean {
   const error = truncateDiagnostic(input.error);
   if (input.repairBudgetExhausted) {
     if (input.request.stage === 7) {
@@ -3335,6 +3441,7 @@ function queueSchemaRepair(input: {
       })
     }) as Parameters<CreateRunnerOptions["telemetry"]["event"]>[0]);
   }
+  return replaceConversation;
 }
 
 function defaultSchemaRepairPrompt(
@@ -3900,10 +4007,11 @@ function schemaValidityForResponse(
   kind: ModelCallKind,
   message: PiAssistantMessage
 ): { valid: boolean | undefined; error?: string } {
-  const submitTool = tools.find((tool) => tool.name === submitToolNameForStage(request.stage));
-  if (!submitTool) {
+  const wireSubmitTool = tools.find((tool) => tool.name === submitToolNameForStage(request.stage));
+  if (!wireSubmitTool) {
     return { valid: undefined };
   }
+  const submitTool = { ...wireSubmitTool, parameters: request.schema };
   const submitCalls = toolCallsNamed(message, submitTool.name);
   const disciplineError = submitResponseDisciplineError(request, submitTool.name, submitCalls);
   if (disciplineError !== undefined) {

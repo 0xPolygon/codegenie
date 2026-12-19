@@ -9,6 +9,9 @@ const DEEPSEEK_UPSTREAMS = ["deepseek", "fireworks", "together"];
 // declare their precision eligible.
 const DEEPSEEK_QUANTIZATIONS = ["int8", "fp8", "fp16", "bf16", "fp32", "unknown"];
 
+export const ANTHROPIC_THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+export const ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR = "drop_block" as const;
+
 type RequestLevelEffortCompat = {
   supportsMidConvoEffort: false;
   supportsAdditionalTools?: false;
@@ -78,7 +81,43 @@ type EffortWireProtocol = {
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
   configurationUpdate: false;
+  prefixMismatchBehavior?: typeof ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR;
 };
+
+export function hasDisabledAnthropicBetaHeader(
+  modelHeaders: Record<string, unknown> | undefined,
+  optionsHeaders?: Record<string, unknown>
+): boolean {
+  let configured: unknown;
+  for (const source of [modelHeaders, optionsHeaders]) {
+    if (!source || typeof source !== "object") continue;
+    for (const [name, value] of Object.entries(source)) {
+      if (name.toLowerCase() === "anthropic-beta") configured = value;
+    }
+  }
+  return configured === null;
+}
+
+// Direct Anthropic and OpenRouter Anthropic Messages routes disable Pi's
+// mid-conversation effort beta (#660). On these adaptive-thinking routes,
+// editing `tools` mid-session invalidates preserved thinking blocks (#661).
+export function requiresStableWireTools(model: Model<Api>): boolean {
+  return model.api === "anthropic-messages"
+    && REQUEST_LEVEL_EFFORT_OVERRIDES.has(`${model.provider}/${model.api}`)
+    && model.reasoning === true
+    && (model.compat as AnthropicMessagesCompat | undefined)?.forceAdaptiveThinking === true;
+}
+
+// Re-apply explicit drop_block binding on adaptive Anthropic routes whenever
+// anthropic-beta is not explicitly disabled with null so any remaining prefix
+// edit has defined behavior (#661).
+export function anthropicThinkingBindingRequired(
+  model: Model<Api>,
+  optionsHeaders?: Record<string, unknown>
+): boolean {
+  return requiresStableWireTools(model)
+    && !hasDisabledAnthropicBetaHeader(model.headers as Record<string, unknown> | undefined, optionsHeaders);
+}
 
 export function effortWireProtocol(raw: unknown, effort: string | undefined, toolCount: number): EffortWireProtocol | undefined {
   const model = raw as Model<Api>;
@@ -95,7 +134,8 @@ export function effortWireProtocol(raw: unknown, effort: string | undefined, too
     const mapped = model.thinkingLevelMap?.[effort as ModelThinkingLevel];
     return {
       wireEffort: mapped ?? (effort === "minimal" || effort === "low" ? "low" : effort === "medium" ? "medium" : "high"),
-      configurationUpdate: false
+      configurationUpdate: false,
+      ...(anthropicThinkingBindingRequired(model) ? { prefixMismatchBehavior: ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR } : {})
     };
   }
 
@@ -123,8 +163,9 @@ function isOpenRouterDeepSeek(model: Model<Api>): boolean {
 
 // V4.1 Flash rejected a named forced tool_choice in run 78. Use automatic
 // choice for this family regardless of the upstream and for Anthropic Messages
-// models that cannot disable thinking. Finalization still exposes only the
-// submit tool and validates its arguments.
+// models that cannot disable thinking. Adaptive Anthropic routes keep the wire
+// tool list fixed to preserve thinking and refuse non-submit calls during
+// finalization; DeepSeek and other routes keep submit-only finalization.
 export function requiresAutomaticSubmitToolChoice(model: Model<Api>): boolean {
   return isOpenRouterDeepSeek(model) || anthropicThinkingAlwaysOn(model);
 }

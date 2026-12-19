@@ -44,6 +44,7 @@ export type LlmCallRecord = {
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
   configurationUpdate?: false;
+  prefixMismatchBehavior?: "drop_block";
   // Headers can arrive before any model output; streamProgress measures Pi events.
   streamProgress?: StreamProgress;
   toolArgumentStreamLimit?: ToolArgumentStreamLimit;
