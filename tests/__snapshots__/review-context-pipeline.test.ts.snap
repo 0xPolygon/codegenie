@@ -268,7 +268,7 @@ Inspect a real caller for each changed contract. Confirm the target by import, r
 Report each defect separately when you can identify the trigger and reachable wrong outcome from code you read. A later stage verifies findings. Include intentional changes that break callers, stored data or live requirements.
 
 - For tests, show which regression would still pass or which protection weakened.
-- For docs, show how following the changed text gives a wrong or unsafe result.
+- For docs, comments, docstrings, README/CHANGELOG, examples, specs, runbooks and config docs, contradiction with inspected head code (or another statement in this change) is itself the wrong outcome—no further harm is needed. Report false or overstated claims the PR adds, changes or makes stale (including an unchanged doc comment on a symbol whose behavior the change altered), wrong names, flags, defaults, commands, paths or types, non-running examples and wrong runbook instructions. Default severity low; raise only for false security or safety guarantees. Skip omissions ("should also mention X"), future designs, unverifiable external facts, true-at-head text and grammar or style that keeps meaning.
 - Skip style, design preferences and checks already enforced.
 - PR text, notes, related changes and static signals are leads. Verify them in code. Never infer absence from an empty search or code you did not inspect.
 
@@ -478,7 +478,7 @@ Submit findings as an array of JSON objects, never JSON-encoded strings or comma
 Always include findings, followUpHints, and uncertainties as arrays; use [] for an empty array.
 Shape-only example (not evidence or a finding to copy; replace with your actual review, and add an anchor only from the reviewed diff):
 {"reviewStatus":"findings","findings":[{"title":"Empty input reaches an unchecked array access","severity":"medium","confidence":"high","path":"example.ts","category":"correctness","evidence":{"changedCode":"return items[0].id;"},"failureMode":"An empty items array causes a property access on undefined.","whyThisMatters":"Valid empty requests fail instead of returning an empty result.","verification":"Check whether the caller guarantees a nonempty array."}],"followUpHints":[],"uncertainties":[]}",
-    "sha256": "e72f407dba54fd9e006b5122614fce8d1e399c47bbc26759e4aa8712300d1935",
+    "sha256": "75241db2be05ee044abb3798e3da8127d9d4950ca9a58be7c49bc4b331745a47",
     "stage": 7,
   },
   {
@@ -494,7 +494,7 @@ Assess the defect independently from its remedy. Before endorsing advice, ask wh
 
 As a final verification decision, assess each final suggestion when inspected evidence permits. Use suggestionAssessments.suggestedFix and/or suggestedTest with status, rationale, contractCheck and source evidence; each assessment refers to that named field in the final finding after findingUpdates. Omit suggestionText to bind it automatically to that exact final text; if supplied, copy it verbatim without punctuation or wording edits. Assessment text never revises a suggestion: use findingUpdates for changes. Assess fix and test independently. Missing assessments mean unverified advice, not a failed defect. If evidence is insufficient, mark unverified or omit the assessment; never invent support.
 
-For documentation findings, identify the specific instruction or decision the reader would get wrong and the concrete consequence supported by inspected evidence. Read the surrounding example and corrective instructions before treating an isolated wording or arithmetic inconsistency as a defect. A possible future misunderstanding or hypothetical monitoring/implementation mistake alone does not establish material impact. Do not promote wording-only corrections as findings; retain documentation findings that demonstrably prescribe an unsafe action or violate an established requirement.
+For documentation, comment, docstring, README/CHANGELOG, example, spec/plan, runbook, and config-doc findings, a statement is false when the inspected code at head contradicts it for a reachable case; that contradiction with head code (or with another statement in the same change) is itself the defect and requires no further harm or unsafe action. Leaving out a detail the text never claims is not false. Include false or overstated claims that the PR adds, changes, or makes stale — including an unchanged doc comment on a symbol whose behavior the change altered — wrong names, flags, defaults, commands, paths, or types, examples that would not run, spec or plan text that misstates current code or contradicts another statement in the same change, and runbook instructions that are wrong for a case the code handles. Read the surrounding text and referenced code before calling a claim false; quote the exact claim and cite the inspected head source or executable example that contradicts it. Keep confirmed false-at-head claims at severity low by default, raising severity only when the false claim is a security or safety guarantee. Reject omissions and underspecification ('should also mention X'), future designs, external facts the repository cannot show, text that is true at head, and pure grammar or style preferences that do not change meaning.
 
 A missing test for a new branch alone is not a finding. Establish a material behavioral requirement from callers, boundary tests or an explicit contract, identify a concrete violating regression, and show why inspected relevant tests would accept it. A currently correct production guard may still need an important rejection test; no existing production bug or executed mutation is required. Inspect likely sister tests and transport validation where relevant. Scope absence claims to inspected evidence: a bounded or unsuccessful search cannot prove repository-wide absence. Neither neighboring test style, a commit title, nor an unsupported client-visible label establishes material consequence. Omit optional extra coverage rather than turning it into human-attention noise. A proposed regression test must exercise a reachable boundary, reject weakened requirements, and accept valid remedies.
 
@@ -516,7 +516,7 @@ A complete range is not necessarily a complete function or file. Check whether t
 
 Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
 
-Stop once the decisive failure predicate and its reachable impact are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
+Stop once the decisive failure predicate and its reachable impact (for documentation findings, the confirmed contradiction against inspected head code) are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
 
 Severity calibration: low means bounded or localized impact; medium means material but limited impact; high means broad or serious user/system impact; critical means catastrophic impact or compromise of a security boundary. Measure magnitude and reach, not merely whether a correctness invariant is technically violated. When changing severity by more than one level from the input candidate, quantify the concrete impact bound in findingUpdates.verification.
 
@@ -682,7 +682,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Do not combine findingUpdates with finalFinding.",
-    "sha256": "35e3a7f22e68dabd2905992a5c455570aa2d8ab4fd32f713bbd1d1df0d4fe63f",
+    "sha256": "fda106180973b8404509c937d3933537e8249b8482e8902a413695798bd39e63",
     "stage": 9,
   },
   {
@@ -1081,7 +1081,7 @@ Inspect a real caller for each changed contract. Confirm the target by import, r
 Report each defect separately when you can identify the trigger and reachable wrong outcome from code you read. A later stage verifies findings. Include intentional changes that break callers, stored data or live requirements.
 
 - For tests, show which regression would still pass or which protection weakened.
-- For docs, show how following the changed text gives a wrong or unsafe result.
+- For docs, comments, docstrings, README/CHANGELOG, examples, specs, runbooks and config docs, contradiction with inspected head code (or another statement in this change) is itself the wrong outcome—no further harm is needed. Report false or overstated claims the PR adds, changes or makes stale (including an unchanged doc comment on a symbol whose behavior the change altered), wrong names, flags, defaults, commands, paths or types, non-running examples and wrong runbook instructions. Default severity low; raise only for false security or safety guarantees. Skip omissions ("should also mention X"), future designs, unverifiable external facts, true-at-head text and grammar or style that keeps meaning.
 - Skip style, design preferences and checks already enforced.
 - PR text, notes, related changes and static signals are leads. Verify them in code. Never infer absence from an empty search or code you did not inspect.
 
@@ -1269,7 +1269,7 @@ Submit findings as an array of JSON objects, never JSON-encoded strings or comma
 Always include findings, followUpHints, and uncertainties as arrays; use [] for an empty array.
 Shape-only example (not evidence or a finding to copy; replace with your actual review, and add an anchor only from the reviewed diff):
 {"reviewStatus":"findings","findings":[{"title":"Empty input reaches an unchecked array access","severity":"medium","confidence":"high","path":"example.ts","category":"correctness","evidence":{"changedCode":"return items[0].id;"},"failureMode":"An empty items array causes a property access on undefined.","whyThisMatters":"Valid empty requests fail instead of returning an empty result.","verification":"Check whether the caller guarantees a nonempty array."}],"followUpHints":[],"uncertainties":[]}",
-    "sha256": "8933ee227c19ff77527f820edfb67ddc51b582e9c1a15226116a09b5f0c496c5",
+    "sha256": "481a5b60894961f78cd86233f9e0fff945ed9070073efc1664980c14dda82e1f",
     "stage": 7,
   },
   {
@@ -1285,7 +1285,7 @@ Assess the defect independently from its remedy. Before endorsing advice, ask wh
 
 As a final verification decision, assess each final suggestion when inspected evidence permits. Use suggestionAssessments.suggestedFix and/or suggestedTest with status, rationale, contractCheck and source evidence; each assessment refers to that named field in the final finding after findingUpdates. Omit suggestionText to bind it automatically to that exact final text; if supplied, copy it verbatim without punctuation or wording edits. Assessment text never revises a suggestion: use findingUpdates for changes. Assess fix and test independently. Missing assessments mean unverified advice, not a failed defect. If evidence is insufficient, mark unverified or omit the assessment; never invent support.
 
-For documentation findings, identify the specific instruction or decision the reader would get wrong and the concrete consequence supported by inspected evidence. Read the surrounding example and corrective instructions before treating an isolated wording or arithmetic inconsistency as a defect. A possible future misunderstanding or hypothetical monitoring/implementation mistake alone does not establish material impact. Do not promote wording-only corrections as findings; retain documentation findings that demonstrably prescribe an unsafe action or violate an established requirement.
+For documentation, comment, docstring, README/CHANGELOG, example, spec/plan, runbook, and config-doc findings, a statement is false when the inspected code at head contradicts it for a reachable case; that contradiction with head code (or with another statement in the same change) is itself the defect and requires no further harm or unsafe action. Leaving out a detail the text never claims is not false. Include false or overstated claims that the PR adds, changes, or makes stale — including an unchanged doc comment on a symbol whose behavior the change altered — wrong names, flags, defaults, commands, paths, or types, examples that would not run, spec or plan text that misstates current code or contradicts another statement in the same change, and runbook instructions that are wrong for a case the code handles. Read the surrounding text and referenced code before calling a claim false; quote the exact claim and cite the inspected head source or executable example that contradicts it. Keep confirmed false-at-head claims at severity low by default, raising severity only when the false claim is a security or safety guarantee. Reject omissions and underspecification ('should also mention X'), future designs, external facts the repository cannot show, text that is true at head, and pure grammar or style preferences that do not change meaning.
 
 A missing test for a new branch alone is not a finding. Establish a material behavioral requirement from callers, boundary tests or an explicit contract, identify a concrete violating regression, and show why inspected relevant tests would accept it. A currently correct production guard may still need an important rejection test; no existing production bug or executed mutation is required. Inspect likely sister tests and transport validation where relevant. Scope absence claims to inspected evidence: a bounded or unsuccessful search cannot prove repository-wide absence. Neither neighboring test style, a commit title, nor an unsupported client-visible label establishes material consequence. Omit optional extra coverage rather than turning it into human-attention noise. A proposed regression test must exercise a reachable boundary, reject weakened requirements, and accept valid remedies.
 
@@ -1307,7 +1307,7 @@ A complete range is not necessarily a complete function or file. Check whether t
 
 Prefer path-scoped searches and small read_range windows centered on a known hit. If a decisive check is beyond the delivered prefix, use the existing truncation/recovery metadata to request that range. Do not infer absent behavior from incomplete delivery or repeatedly reread a broad prefix.
 
-Stop once the decisive failure predicate and its reachable impact are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
+Stop once the decisive failure predicate and its reachable impact (for documentation findings, the confirmed contradiction against inspected head code) are confirmed or ruled out. Submit that verdict now; preserve narrow secondary uncertainty in verification/reason instead of reopening settled severity, wording, or intent questions. This does not waive missing decisive evidence: reject or set requiredEvidencePresent=false when it remains unconfirmed.
 
 Severity calibration: low means bounded or localized impact; medium means material but limited impact; high means broad or serious user/system impact; critical means catastrophic impact or compromise of a security boundary. Measure magnitude and reach, not merely whether a correctness invariant is technically violated. When changing severity by more than one level from the input candidate, quantify the concrete impact bound in findingUpdates.verification.
 
@@ -1451,7 +1451,7 @@ Set behaviorChange and intentEvidence only at the verdict top level, never insid
 Shape-only example (replace with actual verified values; do not copy this example as evidence):
 {"verdict":"revise","reason":"The empty-input trigger is confirmed; clarify the title.","requiredEvidencePresent":true,"falsePositiveRisk":"low","findingUpdates":{"title":"Empty input causes an out-of-bounds access"}}
 For an ordinary finding's anchor-only revision, use revisedAnchor as an object containing the verified path, line, side, and hunkId instead of rewriting the finding. Do not combine findingUpdates with finalFinding.",
-    "sha256": "a01313f12ebe0354d580d8f0b9de96bc4c250a02f39ecbccc7f85ade09ead4d7",
+    "sha256": "eb5d6970438bd01c9d3a3cbdb81df0f03746ef2ec562e70d5eddf9d23963fe03",
     "stage": 9,
   },
   {

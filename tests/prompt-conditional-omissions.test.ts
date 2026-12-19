@@ -263,7 +263,7 @@ describe("prompt batch 1 conditional omissions", () => {
     for (const built of [pTrueTrue, pTrueFalse, pTrueEmpty, pFalseTrue, pFalseFalse]) {
       expect(built.templateVersion).toBe(PROMPT_TEMPLATE_VERSIONS[9]);
       expect(built.prompt).toContain(TEST_COVERAGE_GUIDANCE);
-      expect(built.prompt).toContain("For documentation findings, identify the specific instruction or decision");
+      expect(built.prompt).toContain("For documentation, comment, docstring, README/CHANGELOG, example, spec/plan, runbook, and config-doc findings, a statement is false when the inspected code at head contradicts it for a reachable case");
       expect(built.prompt).toContain('For category:"testing" candidates, production code does not need to change.');
       expect(built.prompt).toContain("For a demonstrated test weakness, state the concrete behavior change");
       expect(built.prompt).toContain("Check whether the excerpt actually contains the decisive branch.");
