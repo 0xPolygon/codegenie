@@ -476,6 +476,71 @@ describe("phase 6 live review path", () => {
     expect(score.metrics.costUSD).toBeGreaterThan(0);
   });
 
+  it.each([
+    ["network_error", "terminated: Too many invalid HTTP/2 frames (ERR_HTTP2_TOO_MANY_INVALID_FRAMES)"],
+    ["stream_error", "Unexpected stream event or serving route"]
+  ])("publishes completed findings when one verifier continuation exhausts retries (%s)", async (retryReason, errorMessage) => {
+    const repo = initRepo();
+    writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) {\n  return total / Math.max(1, count);\n}\n");
+    const base = commitAll(repo, "base");
+    writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) {\n  return total / count;\n}\n");
+    const head = commitAll(repo, "remove zero guard");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-verifier-transport-")), "run");
+    const adapter = liveReviewAdapter({ exerciseRecovery: false });
+    const complete = adapter.complete;
+    const failedTitle = "Division result bypasses the range check";
+    adapter.complete = async (model, context, options) => {
+      const prompt = firstPrompt(context);
+      if (options.submitToolName === "submit_review") {
+        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks")!;
+        const review = packetReviewFromPacket(packet);
+        const [finding] = review.findings as Record<string, unknown>[];
+        return assistant([toolCall("submit-review", "submit_review", { ...review, followUpHints: [], findings: [finding, {
+          ...finding, severity: "medium", title: failedTitle,
+          failureMode: "The denominator change could cause a range check to reject a formerly accepted result."
+        }] })]);
+      }
+      if (options.submitToolName === "submit_verdict" && prompt.includes(failedTitle)) {
+        const obtainedSource = context.messages.some(message => (message as { role?: string }).role === "toolResult");
+        if (!obtainedSource) {
+          return assistant([toolCall("read-verifier-source", "read_range", { path: "app.ts", source: { kind: "head" }, startLine: 1, endLine: 3 })]);
+        }
+        if (retryReason === "network_error") throw new Error(errorMessage);
+        return { ...assistant([]), stopReason: "error", errorMessage };
+      }
+      return complete(model, context, options);
+    };
+
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const result = await runReview({ mode: "commit_range", startCommit: base, endCommit: head }, liveConfig(runArtifactDir), {
+        repoRoot: repo, runArtifactDir, piAdapter: adapter
+      });
+      expect(result.coverage).toMatchObject({ partial: true, reviewedHunks: 1, verificationIncompleteCount: 1 });
+      expect(result.health).toMatchObject({ status: "incomplete", verificationCandidateCount: 2 });
+      expect([...result.findings, ...result.summaryOnlyFindings].map(finding => finding.title)).toEqual(["Division by zero guard was removed"]);
+      expect(adapter.callsByPrompt.composer).toBe(1);
+
+      const calls = readJsonl<{ stage: number; kind: string; attempt: number; callId: string; promptHash: string }>(
+        path.join(runArtifactDir, "model-calls.jsonl")
+      ).filter(call => call.stage === 9 && call.kind === "tool-continuation");
+      expect(calls.map(call => call.attempt)).toEqual([1, 2, 3, 4]);
+      expect(new Set(calls.map(call => call.promptHash)).size).toBe(1);
+      expect(calls[3]).toMatchObject({ retryReason, retryExhausted: true, errorMessage });
+      const diagnostic = { stage: 9, kind: "incomplete", code: "llm_call_failed", callId: calls[3]!.callId,
+        workItem: expect.any(String), reason: expect.stringContaining(errorMessage), recoveryExhausted: true };
+      expect(result.coverage.diagnostics).toContainEqual(expect.objectContaining(diagnostic));
+      const records = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("verification.json")), "utf8"));
+      expect(records).toContainEqual(expect.objectContaining({ verificationStatus: "incomplete",
+        verdict: expect.objectContaining({ verdict: "incomplete", diagnostic: expect.objectContaining(diagnostic) }) }));
+      expect(readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8")).toContain("Review incomplete.");
+      const run = JSON.parse(readFileSync(path.join(runArtifactDir, "run.json"), "utf8"));
+      expect(run.outcome).toMatchObject({ status: "completed_partial", exitCode: 0 });
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it("retains verified findings when the budget stops verification", async () => {
     const repo = initRepo();
     writeRepoFile(repo, "app.ts", "export function divide(total: number, count: number) {\n  return total / Math.max(1, count);\n}\n");

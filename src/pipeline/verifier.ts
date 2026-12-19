@@ -383,14 +383,20 @@ export async function verifyFindings(
       throw outcome.error;
     }
     const candidateId = outcome.task.candidateId ?? "unknown";
+    const error = outcome.error;
     const verdict = incompleteVerificationVerdict(candidateId, verifierOutcomeReason(outcome));
-    const budgetLimited = isBudgetExhaustedWorkerError(outcome.error);
-    verdict.diagnostic = reviewDiagnostic(9, outcome.error, candidateId, budgetLimited ? "not_dispatched" : outcome.outcome);
-    if (budgetLimited) verdict.diagnostic.code = "budget_exhausted";
+    const budgetLimited = isBudgetExhaustedWorkerError(error);
+    const diagnostic = reviewDiagnostic(9, error, candidateId, budgetLimited ? "not_dispatched" : outcome.outcome);
+    if (budgetLimited) diagnostic.code = "budget_exhausted";
+    const retryReason = isCodegenieError(error) && error.code === "llm_call_failed" ? error.context?.retryReason : undefined;
+    // A transport failure leaves this candidate unverified. Completed
+    // verdicts remain publishable.
+    if (retryReason === "network_error" || retryReason === "stream_error") diagnostic.kind = "incomplete";
+    verdict.diagnostic = diagnostic;
     verdicts.push(verdict);
     const meta = {
       ...candidateRecordMeta(candidateId, verificationLaneByCandidateId, gateReasonByCandidateId, gateFactsByCandidateId),
-      ...verificationRecordMeta(verdict, outcome.error)
+      ...verificationRecordMeta(verdict, error)
     };
     records.push(verificationRecord(verdict, anchorStripped, meta));
     const duplicates = clustered.duplicatesByRepresentative.get(candidateId) ?? [];
