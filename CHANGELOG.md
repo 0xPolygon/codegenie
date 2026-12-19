@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Stage 7 and Stage 9 prompts now report documentation, comments, docstrings, README/CHANGELOG entries, examples, specs/plans, runbooks, and config docs that contradict inspected code at head (including unchanged doc comments made stale by a changed symbol) or another statement in the change, at default severity low (higher only for false security or safety guarantees), while excluding omissions, future designs, unverifiable external facts, and pure grammar/style. [#652](https://github.com/0xPolygon/codegenie/issues/652)
+
 ### Fixed
 
 - HTTP 429 rate-limit retries without a usable `Retry-After` header now use exponential equal-jitter backoff on a multi-second scale (5–10 s, 10–20 s, 20–40 s, capped at 60 s) instead of sub-second full jitter, while still honoring `Retry-After`, task aborts, soft deadlines, and review budgets. [#649](https://github.com/0xPolygon/codegenie/issues/649)
