@@ -1624,11 +1624,11 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured(submitReviewRequest("packet-protocol"));
 
     expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
-      toolChoiceEffective: "required",
-      toolChoiceDowngraded: false,
+      toolChoiceRequested: "auto",
+      toolChoiceEffective: "auto",
       reasoningRequested: "high"
     });
+    expect(telemetry.modelCalls[0]).not.toHaveProperty("toolChoiceDowngraded");
     // #77: the wire mechanism is Pi's; codegenie no longer restates a guess of it.
     expect(telemetry.modelCalls[0]).not.toHaveProperty("reasoningMechanism");
     expect(telemetry.modelCalls[0]).not.toHaveProperty("reasoningLevelEffective");
@@ -1636,10 +1636,13 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(protocolEvents).toHaveLength(1);
     expect(protocolEvents[0]?.data).toMatchObject({
       api: "faux",
-      forcedToolChoiceEffective: "required",
-      toolChoiceDowngraded: false
+      toolChoice: "auto",
+      firstRequestEffort: "high"
     });
     expect(protocolEvents[0]?.data).not.toHaveProperty("reasoningMechanism");
+    expect(protocolEvents[0]?.data).not.toHaveProperty("forceSubmitToolChoice");
+    expect(protocolEvents[0]?.data).not.toHaveProperty("forcedToolChoiceEffective");
+    expect(protocolEvents[0]?.data).not.toHaveProperty("toolChoiceDowngraded");
     expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(0);
   });
 
@@ -1731,78 +1734,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect((telemetry.modelCalls[0] as { rateLimit?: Record<string, string> }).rateLimit).not.toHaveProperty("content-type");
   });
 
-  it("runs anthropic submit turns with real forcing and thinking off by default (plan 86 step 3)", async () => {
-    const telemetry = fakeTelemetry();
-    const scripted = scriptedAdapter([
-      assistant([
-        { type: "toolCall", id: "submit-1", name: "submit_review", arguments: { findings: [], followUpHints: [], uncertainties: [] } }
-      ])
-    ]);
-    const adapter: typeof scripted = {
-      ...scripted,
-      resolveModel: () => ({ provider: "anthropic", id: "fake-opus", raw: { id: "fake-opus", api: "anthropic-messages" } })
-    };
-    const runner = createPiRunner({
-      llmConfig: { provider: "anthropic", model: "fake-opus", maxConcurrentCalls: 1 },
-      telemetry: telemetry.recorder,
-      logger: fakeLogger(),
-      runSignal: new AbortController().signal,
-      adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-    });
-
-    await runner.runStructured(submitReviewRequest("packet-anthropic-protocol"));
-
-    expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
-      toolChoiceEffective: "forced:submit_review",
-      toolChoiceDowngraded: false
-    });
-    // The forced-submit call runs with thinking disabled: no reasoning is requested.
-    expect(telemetry.modelCalls[0]).not.toHaveProperty("reasoningRequested");
-    expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(0);
-    const protocolEvent = telemetry.events.find((event) => event.message === "provider_protocol");
-    expect(protocolEvent?.data).toMatchObject({
-      forceSubmitToolChoice: true,
-      forcedToolChoiceEffective: "forced:submit_review",
-      toolChoiceDowngraded: false
-    });
-  });
-
-  it("surfaces the anthropic downgrade when forceSubmitToolChoice is disabled", async () => {
-    const telemetry = fakeTelemetry();
-    const scripted = scriptedAdapter([
-      assistant([
-        { type: "toolCall", id: "submit-1", name: "submit_review", arguments: { findings: [], followUpHints: [], uncertainties: [] } }
-      ])
-    ]);
-    const adapter: typeof scripted = {
-      ...scripted,
-      resolveModel: () => ({ provider: "anthropic", id: "fake-opus", raw: { id: "fake-opus", api: "anthropic-messages" } })
-    };
-    const runner = createPiRunner({
-      llmConfig: { provider: "anthropic", model: "fake-opus", maxConcurrentCalls: 1, forceSubmitToolChoice: false },
-      telemetry: telemetry.recorder,
-      logger: fakeLogger(),
-      runSignal: new AbortController().signal,
-      adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-    });
-
-    await runner.runStructured(submitReviewRequest("packet-anthropic-downgrade"));
-
-    expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
-      toolChoiceEffective: "auto",
-      toolChoiceDowngraded: true,
-      reasoningRequested: "high"
-    });
-    const downgraded = telemetry.events.filter((event) => event.message === "tool_choice_downgraded");
-    expect(downgraded).toHaveLength(1);
-    expect(downgraded[0]?.level).toBe("warn");
-  });
-
-  it("submits with automatic tool choice and configured reasoning when the model cannot disable thinking (issue #46)", async () => {
+  it("submits with automatic tool choice and configured reasoning across Anthropic models (#665)", async () => {
     const telemetry = fakeTelemetry();
     const scripted = scriptedAdapter([
       assistant([
@@ -1824,20 +1756,19 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
     });
 
-    await runner.runStructured(submitReviewRequest("packet-anthropic-thinking-always-on"));
+    await runner.runStructured(submitReviewRequest("packet-anthropic-auto-submit"));
 
-    expect(scripted.options[0]).toMatchObject({ reasoning: "high", toolChoice: { type: "tool", name: "submit_review" } });
+    expect(scripted.options[0]).toMatchObject({ reasoning: "high", toolChoice: "auto" });
+    expect(scripted.options[0]).not.toHaveProperty("forceSubmitToolChoice");
     expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
+      toolChoiceRequested: "auto",
       toolChoiceEffective: "auto",
-      toolChoiceDowngraded: true,
       reasoningRequested: "high"
     });
-    expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(1);
+    expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(0);
     expect(telemetry.events.find((event) => event.message === "provider_protocol")?.data).toMatchObject({
-      forceSubmitToolChoice: true,
-      forcedToolChoiceEffective: "auto",
-      toolChoiceDowngraded: true
+      toolChoice: "auto",
+      firstRequestEffort: "high"
     });
   });
 
@@ -3955,7 +3886,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
 
     expect(adapter.toolNames[0]).toEqual(["read_range", "submit_verdict"]);
     expect(adapter.toolNames[1]).toEqual(["submit_verdict"]);
-    expect(adapter.options[1]).toMatchObject({ toolChoice: { type: "tool", name: "submit_verdict" } });
+    expect(adapter.options[1]).toMatchObject({ toolChoice: "auto" });
     expect(adapter.contexts[1]).toContain("supply the missing or invalid field values");
     expect(adapter.contexts[1]).toContain("Optional schema fields remain optional");
     expect(adapter.contexts[1]).not.toContain(originalPromptMarker);
@@ -4936,10 +4867,10 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
     expect(investigative.options.map((options) => options.toolChoice)).toEqual([
       "auto",
-      { type: "tool", name: "submit_review" }
+      "auto"
     ]);
 
-    const submitOnly = scriptedAdapter([assistant([validSubmitReviewCall("submit-forced-initial")])]);
+    const submitOnly = scriptedAdapter([assistant([validSubmitReviewCall("submit-auto-initial")])]);
     const submitOnlyRunner = createPiRunner({
       llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
       telemetry: fakeTelemetry().recorder,
@@ -4950,7 +4881,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     await submitOnlyRunner.runStructured(submitReviewRequest("packet-submit-only"));
-    expect(submitOnly.options[0]?.toolChoice).toEqual({ type: "tool", name: "submit_review" });
+    expect(submitOnly.options[0]?.toolChoice).toBe("auto");
   });
 
   it("uses full forced finalization for no-candidate packet closeout", async () => {
@@ -9432,29 +9363,27 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(optionsSeen[0]).not.toHaveProperty("onRejectedArguments");
   });
 
-  it("delivers rejected-argument diagnostics through both real Pi streaming paths", async () => {
-    for (const toolChoice of ["auto", { type: "tool", name: "submit_review" }]) {
-      const onRejectedArguments = vi.fn();
-      const providerOptions: Record<string, unknown>[] = [];
-      const stream = ((_model: unknown, _context: unknown, options: unknown) => {
-        providerOptions.push(options as Record<string, unknown>);
-        return streamForMessage(assistant([validSubmitReviewCall("malformed")]), '{"findings":');
-      });
-      const adapter = createRealPiAiAdapter({ streamSimple: stream as PiStreamSimpleForTest });
-      const result = await adapter.complete({ provider: "fake", id: "fake-model", raw: { id: "fake-model", api: "openai-completions" } },
-        { messages: [], tools: [] }, { toolChoice, submitToolName: "submit_review", onRejectedArguments });
-      expect(onRejectedArguments).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "malformed", prefix: '{"findings":' }));
-      expect(result.content[0]).toMatchObject({ type: "invalidToolCall", syntaxDiagnostic: { excerpt: '{"findings":' } });
-      expect(result.content[0]).not.toHaveProperty("arguments");
-      expect(providerOptions[0]).not.toHaveProperty("onRejectedArguments");
-    }
+  it("delivers rejected-argument diagnostics through the real Pi streaming path", async () => {
+    const onRejectedArguments = vi.fn();
+    const providerOptions: Record<string, unknown>[] = [];
+    const stream = ((_model: unknown, _context: unknown, options: unknown) => {
+      providerOptions.push(options as Record<string, unknown>);
+      return streamForMessage(assistant([validSubmitReviewCall("malformed")]), '{"findings":');
+    });
+    const adapter = createRealPiAiAdapter({ streamSimple: stream as PiStreamSimpleForTest });
+    const result = await adapter.complete({ provider: "fake", id: "fake-model", raw: { id: "fake-model", api: "openai-completions" } },
+      { messages: [], tools: [] }, { toolChoice: "auto", submitToolName: "submit_review", onRejectedArguments });
+    expect(onRejectedArguments).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "malformed", prefix: '{"findings":' }));
+    expect(result.content[0]).toMatchObject({ type: "invalidToolCall", syntaxDiagnostic: { excerpt: '{"findings":' } });
+    expect(result.content[0]).not.toHaveProperty("arguments");
+    expect(providerOptions[0]).not.toHaveProperty("onRejectedArguments");
   });
 
-  it("sends forced submit calls through Pi streamSimple with the mapped tool choice and native reasoning", async () => {
+  it("sends submit calls through Pi streamSimple with automatic tool choice and native reasoning (#665)", async () => {
     const optionsSeen: Record<string, unknown>[] = [];
     const streamSimple = ((_model, _context, options) => {
       optionsSeen.push(options as Record<string, unknown>);
-      return streamForMessage(assistant([validSubmitReviewCall("submit-simple-forced")]));
+      return streamForMessage(assistant([validSubmitReviewCall("submit-simple-auto")]));
     }) as PiStreamSimpleForTest;
     const adapter = createRealPiAiAdapter({ streamSimple });
 
@@ -9465,73 +9394,17 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         raw: { api: "openai-completions", provider: "openai", id: "gpt-test", maxTokens: 4096, reasoning: true }
       },
       { messages: [], tools: [] },
-      { apiKey: "fake-api-key", reasoning: "high", toolChoice: { type: "tool", name: "submit_review" }, maxRetries: 0, submitToolName: "submit_review" }
+      { apiKey: "fake-api-key", reasoning: "high", toolChoice: "auto", maxRetries: 0, submitToolName: "submit_review" }
     );
 
     expect(optionsSeen).toEqual([
       expect.objectContaining({
         apiKey: "fake-api-key",
-        reasoning: "high",
-        toolChoice: { type: "function", function: { name: "submit_review" } }
-      })
-    ]);
-    expect(optionsSeen[0]).not.toHaveProperty("reasoningEffort");
-    expect(optionsSeen[0]).not.toHaveProperty("forceSubmitToolChoice");
-  });
-
-  it("runs Anthropic forced submits with thinking off by omitting reasoning (plan 86 step 3)", async () => {
-    const optionsSeen: Record<string, unknown>[] = [];
-    const streamSimple = ((_model, _context, options) => {
-      optionsSeen.push(options as Record<string, unknown>);
-      return streamForMessage(assistant([validSubmitReviewCall("submit-anthropic-forced")]));
-    }) as PiStreamSimpleForTest;
-    const adapter = createRealPiAiAdapter({ streamSimple });
-
-    await adapter.complete(
-      {
-        provider: "anthropic",
-        id: "claude-test",
-        raw: { api: "anthropic-messages", provider: "anthropic", id: "claude-test", maxTokens: 4096, reasoning: true }
-      },
-      { messages: [], tools: [] },
-      { apiKey: "fake-api-key", reasoning: "high", toolChoice: { type: "tool", name: "submit_review" }, maxRetries: 0, submitToolName: "submit_review" }
-    );
-
-    expect(optionsSeen).toEqual([
-      expect.objectContaining({
-        apiKey: "fake-api-key",
-        toolChoice: { type: "tool", name: "submit_review" }
-      })
-    ]);
-    // Pi's Anthropic simple adapter sends thinking disabled when no reasoning is requested.
-    expect(optionsSeen[0]).not.toHaveProperty("reasoning");
-    expect(optionsSeen[0]).not.toHaveProperty("forceSubmitToolChoice");
-  });
-
-  it("keeps the legacy Anthropic downgrade when forceSubmitToolChoice is disabled", async () => {
-    const optionsSeen: Record<string, unknown>[] = [];
-    const streamSimple = ((_model, _context, options) => {
-      optionsSeen.push(options as Record<string, unknown>);
-      return streamForMessage(assistant([validSubmitReviewCall("submit-anthropic-downgraded")]));
-    }) as PiStreamSimpleForTest;
-    const adapter = createRealPiAiAdapter({ streamSimple });
-
-    await adapter.complete(
-      {
-        provider: "anthropic",
-        id: "claude-test",
-        raw: { api: "anthropic-messages", provider: "anthropic", id: "claude-test", maxTokens: 4096, reasoning: true }
-      },
-      { messages: [], tools: [] },
-      { reasoning: "high", toolChoice: { type: "tool", name: "submit_review" }, maxRetries: 0, forceSubmitToolChoice: false, submitToolName: "submit_review" }
-    );
-
-    expect(optionsSeen).toEqual([
-      expect.objectContaining({
         reasoning: "high",
         toolChoice: "auto"
       })
     ]);
+    expect(optionsSeen[0]).not.toHaveProperty("reasoningEffort");
   });
 
   it("refreshes stored OAuth credentials through Pi helpers and persists updates", async () => {

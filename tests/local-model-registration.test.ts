@@ -6,7 +6,7 @@ import { PI_AI_VERSION, type Api, type Model } from "@earendil-works/pi-ai";
 import { afterEach, expect, test } from "vitest";
 import { createPiRunner, createRealPiAiAdapter } from "../src/llm/pi-runner.js";
 import { projectShardRow } from "../src/provider/local-models.js";
-import { applyModelOverrides, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../src/provider/models-override.js";
+import { applyModelOverrides, modelProviderRouting } from "../src/provider/models-override.js";
 import { getCodegeniePiModels } from "../src/provider/pi-ai-models.js";
 import {
   createFileAuthStorage, createPiCredentialStore, getCodegeniePaths, loadProviderSettings, runProviderCommand
@@ -93,7 +93,6 @@ test("review resolution retains request compatibility and wrapped credential red
   const raw = resolved?.raw as Model<Api>;
   expect(raw.compat).toMatchObject({ requiresReasoningContentOnAssistantMessages: true });
   expect(modelProviderRouting(raw)).toEqual(expectedRouting);
-  expect(requiresAutomaticSubmitToolChoice(raw)).toBe(true);
 
   clearRegisteredSecretsForTests();
   const models = getCodegeniePiModels(createPiCredentialStore(auth), paths);
@@ -138,7 +137,7 @@ test.each([[builtinId, false], [id, true], [id, false]] as const)(
         content: [{ type: "text", text: "Example file." }], isError: false }
     ],
     tools: [submit]
-  }, { ...options, toolChoice: { type: "tool", name: "submit_review" } });
+  }, { ...options, toolChoice: "auto" });
 
   expect(captured, continuation.errorMessage).toHaveLength(2);
   expect(captured[0]).toMatchObject({ model: modelId, reasoning: { effort: "high" }, tools: [

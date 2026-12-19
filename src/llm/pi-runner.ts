@@ -16,7 +16,6 @@ import {
   applyModelOverrides,
   effortWireProtocol,
   modelProviderRouting,
-  requiresAutomaticSubmitToolChoice,
   requiresStableWireTools
 } from "../provider/models-override.js";
 import { localCatalogStatus, supplementalCatalogEntry, type LocalModelEntry } from "../provider/local-models.js";
@@ -120,7 +119,7 @@ type ProviderCallResult =
 
 type ProviderLimit = <T>(fn: () => Promise<T>) => Promise<T>;
 
-type ToolChoiceMode = "auto" | { type: "tool"; name: string };
+type ToolChoiceMode = "auto";
 
 type ModelCallCacheDiagnostics = {
   keyPrefix: string;
@@ -326,7 +325,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
   let modelCallSeq = 0;
   const nextModelCallId = (): string => `mc-${String(++modelCallSeq).padStart(6, "0")}`;
   const recordedPromptCacheStages = new Set<ReviewStage>();
-  const protocolFlags = { providerProtocolRecorded: false, downgradeWarned: false };
+  const protocolFlags = { providerProtocolRecorded: false };
   const flagsByModel = new Map<string, typeof protocolFlags>();
 
   return {
@@ -340,7 +339,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
       const opts = selection ? { ...runnerOpts, llmConfig: { ...runnerOpts.llmConfig, reasoning: selection.reasoning } } : runnerOpts;
       if (request.stage === 10 && selection?.explicitReasoning) request = { ...request, compositionReasoningStepDown: false };
       const modelKey = `${model.provider}/${model.id}`;
-      const modelFlags = stages ? (flagsByModel.get(modelKey) ?? (() => { const flags = { providerProtocolRecorded: false, downgradeWarned: false }; flagsByModel.set(modelKey, flags); return flags; })()) : protocolFlags;
+      const modelFlags = stages ? (flagsByModel.get(modelKey) ?? (() => { const flags = { providerProtocolRecorded: false }; flagsByModel.set(modelKey, flags); return flags; })()) : protocolFlags;
       const runOpts = request.signal
         ? { ...opts, runSignal: AbortSignal.any([opts.runSignal, request.signal]) }
         : opts;
@@ -362,12 +361,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         // This probe describes the first request before provider constraints apply.
         const firstRequestEffort = selectReasoningEffort(opts.llmConfig.reasoning ?? "high",
           modelThinkingLevels(model.raw), callReasoningPolicy(request, "initial"));
-        const forcedProbe = describeProviderProtocol(
-          model,
-          { type: "tool", name: submitTool.name },
-          firstRequestEffort,
-          opts.llmConfig.forceSubmitToolChoice !== false
-        );
         opts.telemetry.event({
           stage: request.stage,
           level: "info",
@@ -377,9 +370,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             model: model.id,
             api: (model.raw as { api?: string }).api,
             sessionKeyGranularity: "worker",
-            forceSubmitToolChoice: opts.llmConfig.forceSubmitToolChoice !== false,
-            forcedToolChoiceEffective: forcedProbe.toolChoiceEffective,
-            toolChoiceDowngraded: forcedProbe.toolChoiceDowngraded,
+            toolChoice: "auto",
             firstRequestEffort
           }
         });
@@ -591,9 +582,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
           const kind = forceFinalize ? schemaRepairUsed ? "repair" : "finalize" : messages.length === 1 ? "initial" : "tool-continuation";
           const finalizeMode = forceFinalize ? "full" : undefined;
           const finalizeTarget = forceFinalize ? candidateDrafted ? "candidate_or_unknown" : "no_findings" : undefined;
-          const toolChoice = forceFinalize || repositoryTools.length === 0
-            ? { type: "tool" as const, name: submitTool.name }
-            : "auto";
+          const toolChoice: ToolChoiceMode = "auto";
           let providerResult: ProviderCallResult;
           const investigationTimeout = !forceFinalize && repositoryTools.length > 0
             ? timeoutSignal(taskTimeout.signal, Math.max(0, softDeadlineAt - Date.now()))
@@ -1154,18 +1143,8 @@ export function createRealPiAiAdapter(deps: RealPiAiAdapterDeps = {}): RealPiAiA
           return observer?.(event, requestModel);
         };
       }
-      // Forced submits use the same simple path as ordinary calls, so Pi's
-      // model-aware reasoning mapping applies to both; only the tool choice is
-      // mapped here (Pi's simple adapters forward it to the native request).
-      const simpleOptions = (raw: Model<Api>, options: SimpleStreamOptions & Record<string, unknown>): SimpleStreamOptions => {
-        const mapped = isForcedToolChoice(options.toolChoice)
-          ? mapForcedSubmitOptions(raw, options)
-          : (() => {
-            const { forceSubmitToolChoice: _forceSubmit, ...rest } = options;
-            return rest as Record<string, unknown>;
-          })();
-        return withAnthropicThinkingBinding(raw, mapped) as SimpleStreamOptions;
-      };
+      const simpleOptions = (raw: Model<Api>, options: SimpleStreamOptions & Record<string, unknown>): SimpleStreamOptions =>
+        withAnthropicThinkingBinding(raw, options) as SimpleStreamOptions;
       let stream: AssistantMessageEventStream;
       if (deps.streamSimple !== undefined) {
         const prepared = await prepareInjectedCompletion(model, completeOptions, models);
@@ -1464,7 +1443,7 @@ type CompleteWithCacheInput = {
   budgetExempt?: boolean;
   finalizeMode?: "compact" | "full" | undefined;
   finalizeTarget?: "no_findings" | "candidate_or_unknown" | undefined;
-  protocolFlags?: { providerProtocolRecorded: boolean; downgradeWarned: boolean };
+  protocolFlags?: { providerProtocolRecorded: boolean };
   compositionAttempts: { used: number };
   deadlineSource?: string;
   repairDeadlineAt?: number;
@@ -1565,29 +1544,16 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
   const reasoningConfigured = opts.llmConfig.reasoning ?? "high";
   const reasoningPolicy = callReasoningPolicy(request, kind);
   const reasoning = selectReasoningEffort(reasoningConfigured, modelThinkingLevels(model.raw), reasoningPolicy);
-  const forceSubmit = opts.llmConfig.forceSubmitToolChoice !== false;
-  const forcedSubmitThinkingOff = anthropicForcedSubmitCall(model, toolChoice, forceSubmit);
-  const wireProtocol = effortWireProtocol(model.raw, forcedSubmitThinkingOff ? undefined : reasoning, tools.length);
-  const protocol = { ...describeProviderProtocol(
-    model,
-    toolChoice,
-    forcedSubmitThinkingOff ? undefined : reasoning,
-    forceSubmit
-  ), reasoningConfigured, reasoningSelected: reasoning, reasoningPolicy, ...wireProtocol };
-  if (protocol.toolChoiceDowngraded && input.protocolFlags !== undefined && !input.protocolFlags.downgradeWarned) {
-    input.protocolFlags.downgradeWarned = true;
-    opts.telemetry.event({
-      stage: request.stage,
-      level: "warn",
-      message: "tool_choice_downgraded",
-      data: {
-        provider: model.provider,
-        model: model.id,
-        toolChoiceRequested: protocol.toolChoiceRequested,
-        toolChoiceEffective: protocol.toolChoiceEffective
-      }
-    });
-  }
+  const wireProtocol = effortWireProtocol(model.raw, reasoning, tools.length);
+  const protocol: ProviderProtocolFields = {
+    toolChoiceRequested: toolChoice,
+    toolChoiceEffective: toolChoice,
+    ...(reasoning !== undefined ? { reasoningRequested: reasoning } : {}),
+    reasoningConfigured,
+    reasoningSelected: reasoning,
+    reasoningPolicy,
+    ...wireProtocol
+  };
   const canonicalRequest = canonicalModelRequest({
     cacheSchemaVersion: MODEL_CALL_CACHE_SCHEMA_VERSION,
     runFingerprint: opts.cache?.runFingerprint ?? null,
@@ -1595,11 +1561,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
     provider: model.provider,
     model: model.id,
     providerRouting: modelProviderRouting(model.raw),
-    effectiveToolChoice: protocol.toolChoiceDowngraded ? protocol.toolChoiceEffective : undefined,
-    // Cache-key honesty: Anthropic forced-submit calls run with thinking
-    // disabled (plan 86 step 3), which is a different request than the same
-    // messages at the configured reasoning level.
-    reasoning: forcedSubmitThinkingOff ? "forced-submit-no-thinking" : reasoning,
+    reasoning,
     ...wireProtocol,
     stage: request.stage,
     templateVersion: request.templateVersion,
@@ -1909,8 +1871,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
                 }),
               maxRetries: 0,
               onUsageReported: (reported: boolean) => { usageReported = reported; },
-              ...(forcedSubmitThinkingOff ? {} : { reasoning }),
-              forceSubmitToolChoice: forceSubmit,
+              reasoning,
               submitToolName: submitToolNameForStage(request.stage),
               toolChoice,
               sessionId: providerPromptCache.sessionId,
@@ -2252,7 +2213,6 @@ async function modelCallCacheWriteStatus(
 }
 
 function canonicalModelRequest(input: {
-  effectiveToolChoice?: string | undefined;
   providerRouting?: ReturnType<typeof modelProviderRouting>;
   cacheSchemaVersion: number;
   runFingerprint: string | null;
@@ -2298,7 +2258,6 @@ function canonicalModelRequest(input: {
     finalizeMode: input.finalizeMode,
     finalizeTarget: input.finalizeTarget,
     toolChoice: input.toolChoice,
-    ...(input.effectiveToolChoice !== undefined ? { effectiveToolChoice: input.effectiveToolChoice } : {}),
     messages: input.messages,
     tools: input.tools
       .map((tool) => {
@@ -2345,82 +2304,6 @@ function safeFenceLabelPart(input: string): string {
   return input.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "tool";
 }
 
-function isForcedToolChoice(choice: unknown): choice is Extract<ToolChoiceMode, { type: "tool" }> {
-  return Boolean(choice && typeof choice === "object" && (choice as { type?: unknown }).type === "tool");
-}
-
-// True when this call runs Anthropic's forced-submit protocol (plan 86 step
-// 3): thinking is disabled for the call so the forced tool choice is legal.
-// Keyed on the mapped choice, so a call downgraded to auto keeps its reasoning.
-function anthropicForcedSubmitCall(model: PiModelRef, toolChoice: ToolChoiceMode, forceSubmit: boolean): boolean {
-  const raw = model.raw as Model<Api>;
-  return raw.api === "anthropic-messages" && isForcedToolChoice(mapProviderToolChoice(raw, toolChoice, forceSubmit));
-}
-
-// Forced submits travel the simple path (see createRealPiAiAdapter), so Pi
-// maps reasoning natively; only the tool choice is translated here. Pi's
-// public SimpleStreamOptions.toolChoice type is "auto" | "none", but every
-// Pi 1.5.2 simple adapter forwards options.toolChoice to its native stream;
-// tests/forced-reasoning.test.ts pins that untyped passthrough.
-function mapForcedSubmitOptions(model: Model<Api>, options: SimpleStreamOptions & Record<string, unknown>): Record<string, unknown> {
-  const mapped: Record<string, unknown> = { ...options };
-  const forceSubmit = options.forceSubmitToolChoice !== false;
-  const toolChoice = mapProviderToolChoice(model, options.toolChoice, forceSubmit);
-  delete mapped.toolChoice;
-  delete mapped.forceSubmitToolChoice;
-  if (model.api === "anthropic-messages" && isForcedToolChoice(toolChoice)) {
-    // Plan 86 step 3: Anthropic's forced choice runs with thinking off; Pi's
-    // simple adapter disables thinking when no reasoning is requested.
-    delete mapped.reasoning;
-  }
-  if (toolChoice !== undefined) {
-    if (model.api === "openai-responses" || model.api === "azure-openai-responses" || model.api === "openai-codex-responses") {
-      mapped.onPayload = withToolChoicePayload(options.onPayload, toolChoice);
-    } else {
-      mapped.toolChoice = toolChoice;
-    }
-  }
-  return mapped;
-}
-
-
-function mapProviderToolChoice(model: Model<Api>, choice: unknown, forceSubmit = true): unknown {
-  if (choice === "auto") {
-    return "auto";
-  }
-  if (!isForcedToolChoice(choice)) {
-    return undefined;
-  }
-  if (requiresAutomaticSubmitToolChoice(model)) return "auto";
-  switch (model.api) {
-    case "anthropic-messages":
-      // Forced tool_choice conflicts with extended thinking on the Anthropic
-      // API. Plan 86 step 3: finalize/repair/no-tool calls (the only calls
-      // that request forcing) disable thinking instead, so the forcing is
-      // honored for real. llm.forceSubmitToolChoice=false restores the old
-      // downgrade-to-auto behavior as an escape hatch.
-      return forceSubmit ? { type: "tool", name: choice.name } : "auto";
-    case "bedrock-converse-stream": {
-      // Like Pi's Bedrock adapter, recognize Claude in the display name for
-      // application inference profiles whose ARN omits the model family.
-      const isClaude = /anthropic[./]claude/iu.test(model.id) || /claude/iu.test(model.name);
-      return !forceSubmit || isClaude ? "auto" : { type: "tool", name: choice.name };
-    }
-    case "google-generative-ai":
-    case "google-vertex":
-      return "any";
-    case "mistral-conversations":
-    case "openai-completions":
-      return { type: "function", function: { name: choice.name } };
-    case "openai-responses":
-    case "azure-openai-responses":
-    case "openai-codex-responses":
-      return { type: "function", name: choice.name };
-    default:
-      return "required";
-  }
-}
-
 // Per-call provider response diagnostics (slowness debugging): ttfbMs is
 // measured from dispatch to response headers, not to the first model token.
 // Streaming progress distinguishes observed content from a quiet connection. rateLimit carries any
@@ -2458,7 +2341,6 @@ type ProviderProtocolFields = {
   reasoningPolicy?: ReasoningPolicy;
   toolChoiceRequested: string;
   toolChoiceEffective: string;
-  toolChoiceDowngraded: boolean;
   reasoningRequested?: string;
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
@@ -2466,65 +2348,11 @@ type ProviderProtocolFields = {
   prefixMismatchBehavior?: "drop_block";
 };
 
-// Describes the protocol for this call (plan 86): requested vs effective tool
-// choice (the forced-submit downgrade becomes visible instead of silent) and
-// the reasoning level requested. Pi maps that level onto each provider's wire
-// fields; codegenie does not restate the mapping (#77).
-function describeProviderProtocol(
-  model: PiModelRef,
-  toolChoice: ToolChoiceMode,
-  reasoning: string | undefined,
-  forceSubmit = true
-): ProviderProtocolFields {
-  const raw = model.raw as Model<Api>;
-  const requested = isForcedToolChoice(toolChoice) ? `forced:${toolChoice.name}` : "auto";
-  const mapped = mapProviderToolChoice(raw, toolChoice, forceSubmit);
-  const effective = mapped === "auto"
-    ? "auto"
-    : mapped === "any" || mapped === "required"
-      ? String(mapped)
-      : mapped && typeof mapped === "object"
-        ? `forced:${forcedToolChoiceName(mapped) ?? "tool"}`
-        : requested;
-  return definedRecord({
-    toolChoiceRequested: requested,
-    toolChoiceEffective: effective,
-    toolChoiceDowngraded: requested.startsWith("forced:") && effective === "auto",
-    reasoningRequested: reasoning
-  }) as ProviderProtocolFields;
-}
-
-function forcedToolChoiceName(mapped: object): string | undefined {
-  const direct = (mapped as { name?: unknown }).name;
-  if (typeof direct === "string") {
-    return direct;
-  }
-  const fn = (mapped as { function?: { name?: unknown } }).function?.name;
-  return typeof fn === "string" ? fn : undefined;
-}
-
-
 // Pi appends the rejected payload after "Received arguments:". Keep only the
 // reason; a message with nothing before the marker gets a generic reason.
 function withoutRejectedArguments(message: string): string {
   const reason = message.split("Received arguments:")[0]!.trim();
   return reason.length > 0 ? reason : "validation failed (rejected arguments omitted)";
-}
-
-function withToolChoicePayload(
-  existing: unknown,
-  toolChoice: unknown
-): (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined> {
-  return async (payload, model) => {
-    const next = typeof existing === "function"
-      ? await (existing as (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined>)(payload, model)
-      : undefined;
-    const target = next ?? payload;
-    if (target && typeof target === "object") {
-      (target as Record<string, unknown>).tool_choice = toolChoice;
-    }
-    return target;
-  };
 }
 
 function withAnthropicThinkingBinding(model: Model<Api>, options: Record<string, unknown>): Record<string, unknown> {

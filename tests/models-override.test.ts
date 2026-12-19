@@ -9,7 +9,7 @@ import { SubmitVerificationVerdictSchema, type SubmitVerificationVerdict } from 
 import { createFieldRepair } from "../src/llm/field-repair.js";
 import { expandVerifierRevision, promotedCompletionIssues } from "../src/llm/verifier-revision.js";
 import type { CandidateFinding } from "../src/types.js";
-import { ANTHROPIC_THINKING_BINDING_BETA, applyModelOverrides, modelProviderRouting, requiresAutomaticSubmitToolChoice, effortWireProtocol } from "../src/provider/models-override.js";
+import { ANTHROPIC_THINKING_BINDING_BETA, applyModelOverrides, modelProviderRouting, effortWireProtocol } from "../src/provider/models-override.js";
 import { getCodegeniePiModels } from "../src/provider/pi-ai-models.js";
 import { createPiRunner, createRealPiAiAdapter } from "../src/llm/pi-runner.js";
 import { nullTelemetry } from "./helpers/git.js";
@@ -89,7 +89,7 @@ describe("OpenAI Responses tool and effort framing", () => {
         const context = { messages: selected === "high" ? [user] : history, tools: menu };
         const options = {
           reasoning: selected, submitToolName: "submit_review", transport: "sse", maxRetries: 0,
-          toolChoice: selected === "minimal" ? { type: "tool", name: "submit_review" } : "auto",
+          toolChoice: "auto",
           sessionId: "responses-request-effort-fixture", cacheRetention: "short", maxTokens: 8192
         };
         const beforeCount = bodies.length;
@@ -292,9 +292,7 @@ describe("Anthropic request-level effort", () => {
 
     try {
       for (const reasoning of ["low", "medium", "high", "max"] as const) {
-        // Opus and Sonnet 5.5 must keep adaptive thinking even when a submit
-        // is requested. Codegenie downgrades the tool choice to auto.
-        const toolChoice = reasoning === "max" ? { type: "tool", name: "submit_review" } : "auto";
+        const toolChoice = "auto";
         await adapter.complete({ ...adjusted, raw: catalog }, context, { ...options, reasoning, toolChoice });
         await adapter.complete(adjusted, context, { ...options, reasoning, toolChoice });
         const before = captured.at(-2)!;
@@ -322,28 +320,6 @@ describe("Anthropic request-level effort", () => {
       }
       expect(captured).toHaveLength(8);
       expect(catalog).toEqual(original);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("leaves forced-submit bodies with disabled thinking byte-identical", async () => {
-    const id = "claude-haiku-5-5";
-    const catalog = models.getModel("anthropic", id)!;
-    const adjusted = (await adapter.resolveModel({ provider: "anthropic", model: id }))!;
-    const captured = captureMessages();
-    try {
-      const opts = { ...options, reasoning: "high", toolChoice: { type: "tool", name: "submit_review" } };
-      await adapter.complete({ ...adjusted, raw: catalog }, context, opts);
-      await adapter.complete(adjusted, context, opts);
-      expect(captured).toHaveLength(2);
-      expect(captured[1]!.body).toBe(captured[0]!.body);
-      expect(captured[1]!.betas).toEqual(captured[0]!.betas.filter(beta => !effortBetas.includes(beta)));
-      const body = JSON.parse(captured[1]!.body);
-      expect(body.thinking).toEqual({ type: "disabled" });
-      expect(body.tool_choice).toEqual({ type: "tool", name: "submit_review" });
-      expect(body).not.toHaveProperty("output_config");
-      expect(effortWireProtocol(adjusted.raw, undefined, 2)).toEqual({ configurationUpdate: false });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -420,15 +396,12 @@ describe("model routing overrides", () => {
   ])("leaves unmatched models alone: %j", (change) => {
     const model = { ...catalogModel(), ...change };
     expect(applyModelOverrides(model)).toBe(model);
-    expect(requiresAutomaticSubmitToolChoice(model)).toBe(false);
   });
 
   it.each(["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-pro", "deepseek/deepseek-r1", "deepseek/deepseek-chat", "deepseek/future-model:free"])("sets default upstream and precision preferences for OpenRouter DeepSeek model %s", (id) => {
     const original = { ...catalogModel(), id };
     const result = applyModelOverrides(original);
     expect(modelProviderRouting(result)).toEqual(routing);
-    expect(requiresAutomaticSubmitToolChoice(original)).toBe(true);
-    expect(requiresAutomaticSubmitToolChoice(result)).toBe(true);
     expect(result.thinkingLevelMap).toEqual(original.thinkingLevelMap);
   });
 
@@ -454,14 +427,13 @@ describe("model routing overrides", () => {
     expect(result).toEqual({ ...before, compat: { ...before.compat, openRouterRouting: modelProviderRouting(result) } });
     expect(original).toEqual(before);
     expect(applyModelOverrides(result)).toEqual(result);
-    expect(requiresAutomaticSubmitToolChoice(result)).toBe(false);
   });
 
   it.each([
-    ["deepseek/deepseek-v4.1-flash", false], ["deepseek/deepseek-v4.1-flash", true],
-    ["deepseek/deepseek-v4.1-flash-1214", false], ["deepseek/deepseek-v4.1-flash-1214", true],
-    ["z-ai/glm-5.3-flash", false], ["z-ai/glm-5.3-flash", true]
-  ] as const)("serializes %s routing in the actual Pi request body (forced submit: %s)", async (modelId, forced) => {
+    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1214",
+    "z-ai/glm-5.3-flash"
+  ] as const)("serializes %s routing in the actual Pi request body with automatic tool choice", async (modelId) => {
     const expectedRouting = modelId.startsWith("deepseek/") ? routing : {
       only: ["together", "fireworks", "cloudflare"], order: ["together", "fireworks", "cloudflare"], allow_fallbacks: false
     };
@@ -474,15 +446,13 @@ describe("model routing overrides", () => {
       let payload: unknown;
       // Inspect Pi's serialized request before transport; never send a paid call.
       await adapter.complete(model, { messages: [{ role: "user", content: "test", timestamp: 0 }], tools: [{ name: "submit_review", description: "Submit", parameters: { type: "object", properties: {} } }] }, {
-        submitToolName: "submit_review", reasoning: "low", maxRetries: 0,
-        ...(forced ? { toolChoice: { type: "tool", name: "submit_review" } } : {}),
+        submitToolName: "submit_review", reasoning: "low", maxRetries: 0, toolChoice: "auto",
         onPayload: (body: unknown) => { payload = body; throw new Error("stop before network"); }
       });
-      expect(payload).toMatchObject({ model: model.id, provider: expectedRouting, stream: true, reasoning: { effort: "low" } });
+      expect(payload).toMatchObject({ model: model.id, provider: expectedRouting, stream: true, reasoning: { effort: "low" }, tool_choice: "auto" });
       expect(payload).not.toHaveProperty("output_config");
       expect(effortWireProtocol(model.raw, "low", 1)).toBeUndefined();
       expect((payload as { provider: object }).provider).not.toHaveProperty("require_parameters");
-      if (forced) expect(payload).toMatchObject({ tool_choice: modelId.startsWith("deepseek/") ? "auto" : { type: "function", function: { name: "submit_review" } } });
       expect((payload as { tools: unknown[] }).tools).toHaveLength(1);
       expect(getCodegeniePiModels().getModel(model.provider, model.id)).toEqual(catalogBefore);
     } finally {
@@ -491,29 +461,10 @@ describe("model routing overrides", () => {
   });
 });
 
-describe("Anthropic models that cannot disable thinking (issue #46)", () => {
-  const anthropicModel = (id: string) => getCodegeniePiModels().getModel("anthropic", id)!;
-
-  // Pi's catalog marks these models thinkingLevelMap.off === null. Opus 5.5,
-  // Sonnet 5.5 and Fable 5.1/5.2 reject a forced tool_choice with HTTP 400;
-  // Fable 5 accepts it but takes the automatic path too (accepted deviation).
-  it.each(["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2", "claude-fable-5"])("submits %s with automatic tool choice", (id) => {
-    expect(anthropicModel(id).thinkingLevelMap?.off).toBeNull();
-    expect(requiresAutomaticSubmitToolChoice(anthropicModel(id))).toBe(true);
-  });
-
-  it.each(["claude-opus-5", "claude-opus-4-8", "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-5-5"])("keeps forced submit for %s", (id) => {
-    expect(requiresAutomaticSubmitToolChoice(anthropicModel(id))).toBe(false);
-  });
-
-  it("applies only to the Anthropic Messages API", () => {
-    expect(requiresAutomaticSubmitToolChoice({ ...anthropicModel("claude-opus-5-5"), api: "bedrock-converse-stream" })).toBe(false);
-  });
-
-  it.each([
-    ["claude-opus-5-5", false], ["claude-fable-5-2", false], ["claude-opus-5", true], ["claude-haiku-5-5", true]
-  ] as const)("serializes the submit request %s accepts in the actual Pi request body (forced: %s)", async (modelId, forced) => {
-    const home = mkdtempSync(path.join(tmpdir(), "codegenie-46-"));
+describe("Anthropic automatic submit serialization (#665)", () => {
+  it.each(["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"] as const)(
+    "serializes automatic tool_choice with configured effort and drop_block binding for %s", async (modelId) => {
+    const home = mkdtempSync(path.join(tmpdir(), "codegenie-665-"));
     vi.stubEnv("CODEGENIE_HOME", home);
     vi.stubEnv("ANTHROPIC_API_KEY", "test-only-key");
     try {
@@ -522,22 +473,15 @@ describe("Anthropic models that cannot disable thinking (issue #46)", () => {
       let payload: unknown;
       // Inspect Pi's serialized request before transport; never send a paid call.
       await adapter.complete(model, { messages: [{ role: "user", content: "test", timestamp: 0 }], tools: [{ name: "submit_plan", description: "Submit", parameters: { type: "object", properties: {} } }] }, {
-        submitToolName: "submit_plan", reasoning: "high", maxRetries: 0, toolChoice: { type: "tool", name: "submit_plan" },
+        submitToolName: "submit_plan", reasoning: "high", maxRetries: 0, toolChoice: "auto",
         onPayload: (body: unknown) => { payload = body; throw new Error("stop before network"); }
       }).catch(() => undefined);
-      if (forced) {
-        expect(payload).toMatchObject({ tool_choice: { type: "tool", name: "submit_plan" }, thinking: { type: "disabled" } });
-        expect((payload as { betas?: string[] }).betas ?? []).not.toContain(ANTHROPIC_THINKING_BINDING_BETA);
-      } else {
-        // Default settings: the 400-rejected named choice must not be sent, and
-        // the configured effort + explicit drop_block binding still reach the model.
-        expect(payload).toMatchObject({
-          tool_choice: { type: "auto" },
-          thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
-          output_config: { effort: "high" }
-        });
-        expect((payload as { betas?: string[] }).betas).toContain(ANTHROPIC_THINKING_BINDING_BETA);
-      }
+      expect(payload).toMatchObject({
+        tool_choice: { type: "auto" },
+        thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+        output_config: { effort: "high" }
+      });
+      expect((payload as { betas?: string[] }).betas).toContain(ANTHROPIC_THINKING_BINDING_BETA);
     } finally {
       vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
