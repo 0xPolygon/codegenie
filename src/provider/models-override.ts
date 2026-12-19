@@ -9,6 +9,9 @@ const DEEPSEEK_UPSTREAMS = ["deepseek", "fireworks", "together"];
 // declare their precision eligible.
 const DEEPSEEK_QUANTIZATIONS = ["int8", "fp8", "fp16", "bf16", "fp32", "unknown"];
 
+export const ANTHROPIC_THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+export const ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR = "drop_block" as const;
+
 type RequestLevelEffortCompat = {
   supportsMidConvoEffort: false;
   supportsAdditionalTools?: false;
@@ -78,7 +81,19 @@ type EffortWireProtocol = {
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
   configurationUpdate: false;
+  prefixMismatchBehavior?: typeof ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR;
 };
+
+// Direct Anthropic and OpenRouter Anthropic Messages routes disable Pi's
+// mid-conversation effort beta (#660), which also omitted Pi's default
+// thinking-binding controls. Re-apply explicit drop_block binding whenever
+// adaptive thinking is active so any remaining prefix edit has defined behavior (#661).
+export function anthropicThinkingBindingRequired(model: Model<Api>): boolean {
+  return model.api === "anthropic-messages"
+    && REQUEST_LEVEL_EFFORT_OVERRIDES.has(`${model.provider}/${model.api}`)
+    && model.reasoning === true
+    && (model.compat as AnthropicMessagesCompat | undefined)?.forceAdaptiveThinking === true;
+}
 
 export function effortWireProtocol(raw: unknown, effort: string | undefined, toolCount: number): EffortWireProtocol | undefined {
   const model = raw as Model<Api>;
@@ -95,7 +110,8 @@ export function effortWireProtocol(raw: unknown, effort: string | undefined, too
     const mapped = model.thinkingLevelMap?.[effort as ModelThinkingLevel];
     return {
       wireEffort: mapped ?? (effort === "minimal" || effort === "low" ? "low" : effort === "medium" ? "medium" : "high"),
-      configurationUpdate: false
+      configurationUpdate: false,
+      prefixMismatchBehavior: ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR
     };
   }
 
@@ -123,8 +139,8 @@ function isOpenRouterDeepSeek(model: Model<Api>): boolean {
 
 // V4.1 Flash rejected a named forced tool_choice in run 78. Use automatic
 // choice for this family regardless of the upstream and for Anthropic Messages
-// models that cannot disable thinking. Finalization still exposes only the
-// submit tool and validates its arguments.
+// models that cannot disable thinking. Finalization keeps the tool list fixed
+// to preserve thinking, refuses non-submit calls, and validates submit arguments.
 export function requiresAutomaticSubmitToolChoice(model: Model<Api>): boolean {
   return isOpenRouterDeepSeek(model) || anthropicThinkingAlwaysOn(model);
 }

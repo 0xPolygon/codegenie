@@ -1596,7 +1596,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     expect(result).toEqual({ findings: [], followUpHints: [], uncertainties: [] });
-    expect(scripted.toolNames[1]).toEqual(["submit_review"]);
+    expect(scripted.toolNames[1]).toEqual(scripted.toolNames[0]);
     expect(scripted.contexts[1]).toContain("time budget is exhausted");
     const finalizeStart = telemetry.events.find((event) => event.message === "full_finalize_started");
     expect(finalizeStart?.data).toMatchObject({ reason: "soft_deadline" });
@@ -3514,16 +3514,20 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       let calls = 0;
       let investigationSignal: AbortSignal | undefined;
       let finalContext = "";
+      let initialTools: string[] | undefined;
       adapter.complete = vi.fn(async (_model, context, options) => {
         calls++;
-        if (calls === 1) return assistant([{ type: "toolCall", id: "read", name: "read_range",
-          arguments: { path: "src/a.ts", startLine: 1, endLine: 3 } }]);
+        if (calls === 1) {
+          initialTools = (context.tools as Array<{ name: string }>).map((tool) => tool.name);
+          return assistant([{ type: "toolCall", id: "read", name: "read_range",
+            arguments: { path: "src/a.ts", startLine: 1, endLine: 3 } }]);
+        }
         if (calls === 2) {
           investigationSignal = options.signal;
           return new Promise<PiAssistantMessage>(() => {});
         }
         finalContext = JSON.stringify(context.messages);
-        expect((context.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(["submit_review"]);
+        expect((context.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(initialTools);
         if (mode === "finalize-timeout") return new Promise<PiAssistantMessage>(() => {});
         await new Promise((resolve) => setTimeout(resolve, 500));
         return assistant([validSubmitReviewCall("final")]);
@@ -3989,7 +3993,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(adapter.contexts[2]).toContain("original verifier context");
     expect(adapter.contexts[2]).toContain("Candidate finding");
     expect(adapter.contexts[2]).toContain("supply the missing or invalid field values");
-    expect(adapter.toolNames[2]).toEqual(["submit_verdict"]);
+    expect(adapter.toolNames[2]).toEqual(adapter.toolNames[0]);
   });
 
   it("routes semantic empty-revise submits through the existing single repair and cache gate", async () => {
@@ -6118,7 +6122,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       data: expect.objectContaining({ rejectedToolCalls: 8, maxRejectedToolCalls: 8 }) }));
     expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "tool_budget_remaining",
       data: expect.objectContaining({ rejectionLimit: 8, rejectedCalls: 8, hardRemaining: { investigationRounds: 19, resultChars: 100 } }) }));
-    expect(adapter.toolNames[1]).toEqual(["submit_review"]);
+    expect(adapter.toolNames[1]).toEqual(adapter.toolNames[0]);
   });
 
   it.each([undefined, 1.5, true, "1.5"])("corrects invalid range bounds (%s) without SDK coercion or a provider failure", async startLine => {
@@ -6822,7 +6826,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
     expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused.");
     expect(adapter.contexts[2]).toContain("next undelivered line: 405");
-    expect(adapter.toolNames[2]).toEqual(["submit_review"]);
+    expect(adapter.toolNames[2]).toEqual(adapter.toolNames[0]);
     expect(telemetry.toolCalls.at(-1)).toMatchObject({ status: "rejected", backendExecuted: false,
       degradationReason: "tool_result_budget_exhausted", budgetState: { remainingResultChars: 105 } });
     expect(telemetry.events).toEqual(expect.arrayContaining([expect.objectContaining({
@@ -6857,7 +6861,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused. Hard result characters remaining: 9.");
       expect(adapter.contexts[2]).toContain("No result was delivered; this is not a zero-match result.");
       expect(adapter.contexts[2]).not.toContain("[tool re\\\"");
-      expect(adapter.toolNames[2]).toEqual(["submit_review"]);
+      expect(adapter.toolNames[2]).toEqual(adapter.toolNames[0]);
       expect(telemetry.toolCalls[1]).toMatchObject({ tool: toolName, status: "rejected", errorCode: "budget_exhausted",
         backendExecuted: true, degraded: false, lookupStatus: "unavailable", deliveryStatus: "budget_rejected",
         budgetState: { remainingResultChars: 9 } });
@@ -6885,7 +6889,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         toolBudget: { maxInvestigationRounds: 2, maxResultChars: 20_000 } });
       expect(adapter.contexts[2]).toContain("Hard result characters remaining: 9.");
       expect(adapter.contexts[2]).toContain("No result was delivered; this is not a zero-match result.");
-      expect(adapter.toolNames[2]).toEqual(["submit_review"]);
+      expect(adapter.toolNames[2]).toEqual(adapter.toolNames[0]);
       expect(telemetry.toolCalls[1]).toMatchObject({ tool: "find_definition", status: "rejected", errorCode: "budget_exhausted",
         backendExecuted: true, lookupStatus: "unavailable", deliveryStatus: "budget_rejected", budgetState: { remainingResultChars: 9 } });
     } finally { fixture.dispose(); }
@@ -7325,7 +7329,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     else await runner.runStructured({ stage: 9, prompt: "verify", schema: SubmitVerificationVerdictSchema, templateVersion: "test", ...common });
 
     expect(adapter.toolNames[1]).toContain("read_range");
-    expect(adapter.toolNames[2]).toEqual([submitToolNameForStage(stage)]);
+    expect(adapter.toolNames[2]).toEqual(adapter.toolNames[0]);
     expect(adapter.contexts[1]).not.toContain("Investigation target reached");
     expect(JSON.parse(adapter.contexts[1]!).at(-1)).toMatchObject({ role: "toolResult" });
     expect(adapter.contexts[2]).toContain("No further repository tool calls are allowed");
@@ -7362,7 +7366,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(JSON.parse(adapter.contexts[1]!).at(-1)).toMatchObject({ role: "toolResult" });
     expect(adapter.toolNames[1]).toContain("read_range");
     expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused.");
-    expect(adapter.toolNames[2]).toEqual(["submit_review"]);
+    expect(adapter.toolNames[2]).toEqual(adapter.toolNames[0]);
     expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining").map(event => event.data)).toEqual([
       expect.objectContaining({ softTargetReached: false, hardRemaining: { investigationRounds: 5, resultChars: 10 } }),
@@ -7440,7 +7444,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       { name: "read_range", description: "read", parameters: Type.Object({}), execute: async () => ({ text: "source" }) }
     ], toolBudget: { maxInvestigationRounds: 1, maxResultChars: 100 } });
     expect(checkpoints).toBe(2);
-    expect(adapter.toolNames[1]).toEqual(["submit_review"]);
+    expect(adapter.toolNames[1]).toEqual(adapter.toolNames[0]);
     expect(telemetry.toolCalls).toHaveLength(1);
     expect(telemetry.modelCalls[1]).toMatchObject({ kind: "finalize" });
   });

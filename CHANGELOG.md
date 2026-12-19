@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Forced finalization and mid-session field repair now keep the wire tool declarations byte-identical (instead of narrowing to the submit tool or swapping its schema/description mid-session), return explicit `is_error` tool results for refused repository calls during finalization, and set `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` with the `thinking-binding-controls-2026-08-01` beta on adaptive Anthropic routes so preserved thinking stays valid. [#661](https://github.com/0xPolygon/codegenie/issues/661)
 - Anthropic models served by OpenRouter now receive the selected adaptive-thinking effort in top-level `output_config.effort`. [#659](https://github.com/0xPolygon/codegenie/issues/659)
 - HTTP 429 rate-limit retries without a usable `Retry-After` header now use exponential equal-jitter backoff on a multi-second scale (5–10 s, 10–20 s, 20–40 s, capped at 60 s) instead of sub-second full jitter, while still honoring `Retry-After`, task aborts, soft deadlines, and review budgets. [#649](https://github.com/0xPolygon/codegenie/issues/649)
 
