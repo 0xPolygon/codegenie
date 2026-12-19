@@ -237,7 +237,8 @@ describe("OpenAI Responses tool and effort framing", () => {
 
 describe("Anthropic request-level effort", () => {
   const models = getCodegeniePiModels({
-    read: async provider => provider === "anthropic" ? { type: "api_key", key: "fixture-claude-key" } : undefined,
+    read: async provider => provider === "anthropic" || provider === "openrouter"
+      ? { type: "api_key", key: "fixture-claude-key" } : undefined,
     list: async () => [],
     modify: async () => { throw new Error("unexpected auth refresh"); },
     delete: async () => undefined
@@ -257,11 +258,11 @@ describe("Anthropic request-level effort", () => {
     body: string;
     betas: string[];
   };
-  function captureMessages() {
+  function captureMessages(endpoint = "https://api.anthropic.com/v1/messages") {
     const captures: Capture[] = [];
     vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
       const { origin, pathname } = new URL(url);
-      expect(origin + pathname).toBe("https://api.anthropic.com/v1/messages");
+      expect(origin + pathname).toBe(endpoint);
       expect(typeof request.body).toBe("string");
       captures.push({
         body: request.body as string,
@@ -272,13 +273,17 @@ describe("Anthropic request-level effort", () => {
     return captures;
   }
 
-  it.each(["claude-opus-5-5", "claude-sonnet-5-5"])("pins %s effort without changing the tool request", async id => {
-    const catalog = models.getModel("anthropic", id)!;
+  it.each([
+    { provider: "anthropic", id: "claude-opus-5-5", endpoint: undefined },
+    { provider: "anthropic", id: "claude-sonnet-5-5", endpoint: undefined },
+    { provider: "openrouter", id: "anthropic/claude-opus-5.5", endpoint: "https://openrouter.ai/api/v1/messages" }
+  ] as const)("pins $provider/$id effort without changing the tool request", async ({ provider, id, endpoint }) => {
+    const catalog = models.getModel(provider, id)!;
     const original = structuredClone(catalog);
-    const adjusted = (await adapter.resolveModel({ provider: "anthropic", model: id }))!;
+    const adjusted = (await adapter.resolveModel({ provider, model: id }))!;
     expect(catalog.compat).toMatchObject({ supportsMidConvoEffort: true });
     expect(adjusted.raw).toEqual({ ...catalog, compat: { ...catalog.compat, supportsMidConvoEffort: false } });
-    const captured = captureMessages();
+    const captured = captureMessages(endpoint);
 
     try {
       for (const reasoning of ["low", "medium", "high", "max"] as const) {
@@ -446,6 +451,7 @@ describe("model routing overrides", () => {
 
   it.each([
     ["deepseek/deepseek-v4.1-flash", false], ["deepseek/deepseek-v4.1-flash", true],
+    ["deepseek/deepseek-v4.1-flash-1214", false], ["deepseek/deepseek-v4.1-flash-1214", true],
     ["z-ai/glm-5.3-flash", false], ["z-ai/glm-5.3-flash", true]
   ] as const)("serializes %s routing in the actual Pi request body (forced submit: %s)", async (modelId, forced) => {
     const expectedRouting = modelId.startsWith("deepseek/") ? routing : {
@@ -465,6 +471,8 @@ describe("model routing overrides", () => {
         onPayload: (body: unknown) => { payload = body; throw new Error("stop before network"); }
       });
       expect(payload).toMatchObject({ model: model.id, provider: expectedRouting, stream: true, reasoning: { effort: "low" } });
+      expect(payload).not.toHaveProperty("output_config");
+      expect(effortWireProtocol(model.raw, "low", 1)).toBeUndefined();
       expect((payload as { provider: object }).provider).not.toHaveProperty("require_parameters");
       if (forced) expect(payload).toMatchObject({ tool_choice: modelId.startsWith("deepseek/") ? "auto" : { type: "function", function: { name: "submit_review" } } });
       expect((payload as { tools: unknown[] }).tools).toHaveLength(1);

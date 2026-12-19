@@ -24,12 +24,14 @@ const RESPONSES_COMPAT = {
 // Use request-level effort because Codex ignores mid-conversation effort updates
 // (earendil-works/pi#12464); direct OpenAI did not show this behavior. Tool
 // placement is pinned for wire stability, not because additional_tools was shown
-// to reduce reasoning. The Anthropic override addresses an Opus fixture (#443).
+// to reduce reasoning. Anthropic Messages use the configured request-level
+// effort on both the direct (#443) and OpenRouter (#659) routes.
 // Requalify the routes independently on Pi upgrades (#432).
 const REQUEST_LEVEL_EFFORT_OVERRIDES = new Map<string, RequestLevelEffortCompat>([
   ["openai/openai-responses", RESPONSES_COMPAT],
   ["openai-codex/openai-codex-responses", RESPONSES_COMPAT],
-  ["anthropic/anthropic-messages", { supportsMidConvoEffort: false }]
+  ["anthropic/anthropic-messages", { supportsMidConvoEffort: false }],
+  ["openrouter/anthropic-messages", { supportsMidConvoEffort: false }]
 ]);
 
 function requestLevelEffortOverrides(model: Model<Api>): RequestLevelEffortCompat | undefined {
