@@ -1317,4 +1317,169 @@ describe("Append-only conversation wire invariant (#666)", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it.each([
+    {
+      name: "OpenRouter Opus (anthropic-messages)",
+      protocol: "anthropic-messages" as const,
+      modelId: opusModelId,
+      toolTurn: (i: number, path: string) => anthropicToolTurn({
+        id: `msg_sd_${i}`,
+        thinking: `Inspect ${path}.`,
+        signature: `sig-sd-${i}`,
+        toolId: `toolu_sd_${i}`,
+        toolName: "read_range",
+        toolArgs: { path }
+      }),
+      textTurn: (id: string, text: string) => anthropicTextTurn({
+        id,
+        thinking: "Write final review after refusal.",
+        signature: `sig-${id}`,
+        text
+      })
+    },
+    {
+      name: "OpenRouter DeepSeek (openai-completions)",
+      protocol: "openai-completions" as const,
+      modelId: deepseekModelId,
+      toolTurn: (i: number, path: string) => openaiToolTurn({
+        id: `cmpl_sd_${i}`,
+        model: deepseekModelId,
+        reasoning: `Inspect ${path}.`,
+        toolId: `call_sd_${i}`,
+        toolName: "read_range",
+        toolArgs: { path }
+      }),
+      textTurn: (id: string, text: string) => openaiTextTurn({
+        id,
+        model: deepseekModelId,
+        reasoning: "Write final review after refusal.",
+        text
+      })
+    }
+  ])("allows one refused-tool retry with is_error result after soft-deadline handoff on $name", async ({ protocol, modelId, toolTurn, textTurn }) => {
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
+    const adapter = createRealPiAiAdapter({ models: getCodegeniePiModels() });
+    const captures: WireRequest[] = [];
+    const responses = [
+      toolTurn(1, "src/a.ts"),
+      toolTurn(2, "src/b.ts"),
+      textTurn("sd_final", "src/a.ts:2 divides by zero after soft deadline.")
+    ];
+    let executedReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      captures.push(JSON.parse(String(init?.body ?? "{}")) as WireRequest);
+      const next = responses.shift();
+      if (!next) throw new Error("unexpected extra request");
+      return next;
+    }));
+
+    try {
+      const model = (await adapter.resolveModel({ provider: "openrouter", model: modelId }))!;
+      const readRangeTool: ToolDefinition = {
+        name: "read_range",
+        description: "Read a file range",
+        parameters: Type.Object({ path: Type.String() }),
+        execute: async () => {
+          executedReads += 1;
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          return { text: "1\tconst x = 1;" };
+        }
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "openrouter", model: modelId, reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: nullTelemetry(),
+        logger: { debug: noop, info: noop, warn: noop, error: noop },
+        runSignal: new AbortController().signal,
+        adapter: { ...adapter, resolveModel: () => model },
+        hooks: { checkpoint: () => "ok", onUsage: noop }
+      });
+
+      const result = await runner.runText({
+        stage: 7,
+        systemPrompt: "You are an expert code reviewer",
+        prompt: "Review this change.",
+        finishInstruction: "Stop calling tools and give your final review in plain text.",
+        templateVersion: "p7.36",
+        timeoutMs: 80,
+        tools: [readRangeTool],
+        toolBudget: { maxInvestigationRounds: 4, maxResultChars: 10_000 },
+        telemetryContext: { stage7Phase: "review" }
+      });
+
+      expect(result).toMatchObject({
+        text: "src/a.ts:2 divides by zero after soft deadline.",
+        finalizeReason: "soft_deadline",
+        investigationRounds: 1
+      });
+      expect(executedReads).toBe(1);
+      expect(captures).toHaveLength(3);
+      assertAppendOnlySession(captures, protocol, "submit_review", []);
+
+      if (protocol === "anthropic-messages") {
+        const toolResults = (captures[2]!.messages ?? [])
+          .flatMap((m) => Array.isArray((m as { content?: unknown }).content) ? (m as { content: unknown[] }).content : [])
+          .filter((b) => (b as { type?: unknown }).type === "tool_result");
+        expect(toolResults.some((b) => (b as { is_error?: unknown }).is_error === true)).toBe(true);
+      } else {
+        const messages = captures[2]!.messages as Array<{ role?: string; content?: string }>;
+        expect(messages.some((m) => m.role === "tool" && String(m.content).includes("finalization is active; repository tools are closed"))).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    {
+      name: "OpenRouter Opus (anthropic-messages)",
+      modelId: opusModelId,
+      response: () => anthropicTextTurn({ id: "notool_opus", thinking: "Review.", signature: "sig-nt", text: "No bugs found." })
+    },
+    {
+      name: "OpenRouter DeepSeek (openai-completions)",
+      modelId: deepseekModelId,
+      response: () => openaiTextTurn({ id: "notool_ds", model: deepseekModelId, reasoning: "Review.", text: "No bugs found." })
+    }
+  ])("omits both tools and tool_choice on wire for no-tool Stage 7 runText on $name", async ({ modelId, response }) => {
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
+    const adapter = createRealPiAiAdapter({ models: getCodegeniePiModels() });
+    const captures: WireRequest[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      captures.push(JSON.parse(String(init?.body ?? "{}")) as WireRequest);
+      return response();
+    }));
+
+    try {
+      const model = (await adapter.resolveModel({ provider: "openrouter", model: modelId }))!;
+      const runner = createPiRunner({
+        llmConfig: { provider: "openrouter", model: modelId, reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: nullTelemetry(),
+        logger: { debug: noop, info: noop, warn: noop, error: noop },
+        runSignal: new AbortController().signal,
+        adapter: { ...adapter, resolveModel: () => model },
+        hooks: { checkpoint: () => "ok", onUsage: noop }
+      });
+
+      const result = await runner.runText({
+        stage: 7,
+        systemPrompt: "You are an expert code reviewer",
+        prompt: "Review this change. Answer in plain text.",
+        finishInstruction: "Give your final review in plain text.",
+        templateVersion: "p7.36",
+        timeoutMs: 10_000,
+        tools: [],
+        telemetryContext: { stage7Phase: "review" }
+      });
+
+      expect(result.text).toBe("No bugs found.");
+      expect(captures).toHaveLength(1);
+      expect("tools" in captures[0]!).toBe(false);
+      expect("tool_choice" in captures[0]!).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
 });

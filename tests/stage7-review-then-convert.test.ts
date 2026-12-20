@@ -699,5 +699,101 @@ describe("Plan 150: Stage 7 review-then-convert", () => {
       expect(signals[0]).toBeDefined();
       expect(signals[1]).toBe(signals[0]);
     });
+
+    it("hands off R review text to B after a soft-deadline finalize refusal retry", async () => {
+      const events: Array<Pick<TelemetryEvent, "stage" | "message" | "data">> = [];
+      const telemetry = { ...nullTelemetry(), event: (ev: (typeof events)[number]) => { events.push(ev); } };
+      const packet = samplePacket();
+      let rCall = 0;
+      let bPromptSeen = "";
+      const adapter: PiAiAdapter = {
+        resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
+        complete: async (_model, context, options) => {
+          if (options.submitToolName === "submit_review") {
+            bPromptSeen = String((context.messages[0] as { content?: unknown }).content ?? "");
+            return scriptedToolMessage([{
+              id: "b-submit",
+              name: "submit_review",
+              arguments: {
+                reviewStatus: "findings",
+                findings: [{
+                  title: "Division by zero",
+                  severity: "high",
+                  confidence: "high",
+                  path: "src/math.ts",
+                  anchor: { path: "src/math.ts", line: 2, side: "RIGHT", hunkId: "h1" },
+                  category: "correctness",
+                  evidence: { changedCode: "return a / b;" },
+                  failureMode: "b === 0 returns Infinity.",
+                  whyThisMatters: "Corrupts callers.",
+                  verification: "Line 2 removed Math.max(1, b)."
+                }],
+                followUpHints: [],
+                uncertainties: []
+              }
+            }]);
+          }
+          rCall += 1;
+          if (rCall === 1) {
+            return scriptedToolMessage([{ id: "r1", name: "read_range", arguments: { path: "src/math.ts", startLine: 1, endLine: 3 } }]);
+          }
+          if (rCall === 2) {
+            // During soft-deadline finalize, model tries another read_range -> refused with is_error + 1 retry.
+            return scriptedToolMessage([{ id: "r2", name: "read_range", arguments: { path: "src/math.ts", startLine: 1, endLine: 3 } }]);
+          }
+          // Verify refused tool call produced an is_error toolResult before this retry.
+          const toolResults = context.messages.filter((m) => (m as { role?: unknown }).role === "toolResult");
+          expect(toolResults.some((m) => (m as { isError?: unknown }).isError === true)).toBe(true);
+          return scriptedTextMessage("src/math.ts:2 divides by zero when b is 0.");
+        },
+        validateToolCall
+      };
+      const cfg: CodegenieConfig = {
+        ...testConfig(),
+        review: { ...testConfig().review, perPassTimeoutMs: 80 }
+      };
+      const runner = createPiRunner({
+        llmConfig: cfg.llm,
+        telemetry,
+        logger: noopLogger,
+        runSignal: new AbortController().signal,
+        adapter,
+        hooks: { checkpoint: () => "ok", onUsage() {} }
+      });
+      let readCount = 0;
+      const slowTools = {
+        ...sampleTools(),
+        readRange: async () => {
+          readCount += 1;
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          return { text: "1\texport function divide(a: number, b: number) { return a / b; }", meta: okMeta };
+        }
+      } as RepositoryTools;
+      const loaded = await loadSkills({ repoRoot: process.cwd(), extraSkillPaths: [], logger: noopLogger, telemetry: nullTelemetry() });
+      const registry = buildLensRegistry(loaded.skills, defaultConfig.lenses, noopLogger, nullTelemetry());
+
+      const [result] = await runLensPackets([packet], slowTools, cfg, telemetry, {
+        runner,
+        promptBuilder: createPromptBuilder(registry, defaultConfig.review),
+        lensRegistry: registry,
+        diff: sampleDiff()
+      });
+
+      expect(rCall).toBe(3);
+      expect(readCount).toBe(1);
+      expect(bPromptSeen).toContain("src/math.ts:2 divides by zero when b is 0.");
+      expect(result!.status).toBe("completed");
+      expect(result!.findings).toHaveLength(1);
+      expect(events).toContainEqual(expect.objectContaining({
+        stage: 7,
+        message: "tool_call_rejected",
+        data: expect.objectContaining({ reason: "finalize_refused" })
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        stage: 7,
+        message: "stage7_review_text",
+        data: expect.objectContaining({ empty: false, finalizeReason: "soft_deadline" })
+      }));
+    });
   });
 });

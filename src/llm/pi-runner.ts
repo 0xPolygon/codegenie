@@ -594,7 +594,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
           const kind = forceFinalize ? schemaRepairUsed ? "repair" : "finalize" : messages.length === 1 ? "initial" : "tool-continuation";
           const finalizeMode = forceFinalize ? "full" : undefined;
           const finalizeTarget = forceFinalize ? candidateDrafted ? "candidate_or_unknown" : "no_findings" : undefined;
-          const toolChoice: ToolChoiceMode = "auto";
+          const toolChoice: ToolChoiceMode | undefined = activeTools.length > 0 ? "auto" : undefined;
           let providerResult: ProviderCallResult;
           const investigationTimeout = !forceFinalize && repositoryTools.length > 0
             ? timeoutSignal(taskTimeout.signal, Math.max(0, softDeadlineAt - Date.now()))
@@ -686,7 +686,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               };
             }
             if (forceFinalize) {
-              if (textToolCalls.length > 0 && !finalizeSubmitRetryUsed && !softDeadlineFinalize) {
+              if (textToolCalls.length > 0 && !finalizeSubmitRetryUsed && !taskTimeout.signal.aborted) {
                 finalizeSubmitRetryUsed = true;
                 for (const toolCall of textToolCalls) {
                   const budgetState = toolBudgetState({
@@ -1561,7 +1561,7 @@ type CompleteWithCacheInput = {
   messages: ConversationMessage[];
   tools: ToolDefinition[];
   kind: "initial" | "tool-continuation" | "repair" | "finalize";
-  toolChoice: ToolChoiceMode;
+  toolChoice: ToolChoiceMode | undefined;
   providerLimit: ProviderLimit;
   nextModelCallId: () => string;
   taskSignal: AbortSignal;
@@ -1674,8 +1674,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
   const reasoning = selectReasoningEffort(reasoningConfigured, modelThinkingLevels(model.raw), reasoningPolicy);
   const wireProtocol = effortWireProtocol(model.raw, reasoning, tools.length);
   const protocol: ProviderProtocolFields = {
-    toolChoiceRequested: toolChoice,
-    toolChoiceEffective: toolChoice,
+    ...(toolChoice !== undefined ? { toolChoiceRequested: toolChoice, toolChoiceEffective: toolChoice } : {}),
     ...(reasoning !== undefined ? { reasoningRequested: reasoning } : {}),
     reasoningConfigured,
     reasoningSelected: reasoning,
@@ -2013,7 +2012,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
               onUsageReported: (reported: boolean) => { usageReported = reported; },
               reasoning,
               ...(isTextMode ? {} : { submitToolName: submitToolNameForStage(request.stage) }),
-              toolChoice,
+              ...(toolChoice !== undefined ? { toolChoice } : {}),
               sessionId: providerPromptCache.sessionId,
               cacheRetention: providerPromptCache.cacheRetention,
               // Response headers do not prove model output has started.
@@ -2378,7 +2377,7 @@ function canonicalModelRequest(input: {
   kind: "initial" | "tool-continuation" | "repair" | "finalize";
   finalizeMode?: "compact" | "full" | undefined;
   finalizeTarget?: "no_findings" | "candidate_or_unknown" | undefined;
-  toolChoice: ToolChoiceMode;
+  toolChoice: ToolChoiceMode | undefined;
   messages: ConversationMessage[];
   tools: ToolDefinition[];
 }): Record<string, unknown> {
@@ -2404,7 +2403,7 @@ function canonicalModelRequest(input: {
     kind: input.kind,
     finalizeMode: input.finalizeMode,
     finalizeTarget: input.finalizeTarget,
-    toolChoice: input.toolChoice,
+    ...(input.toolChoice !== undefined ? { toolChoice: input.toolChoice } : {}),
     messages: input.messages,
     tools: input.tools
       .map((tool) => {
@@ -2486,8 +2485,8 @@ type ProviderProtocolFields = {
   reasoningConfigured?: string;
   reasoningSelected?: string;
   reasoningPolicy?: ReasoningPolicy;
-  toolChoiceRequested: string;
-  toolChoiceEffective: string;
+  toolChoiceRequested?: string;
+  toolChoiceEffective?: string;
   reasoningRequested?: string;
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
@@ -3526,7 +3525,7 @@ function modelCallCacheDiagnostics(
     templateVersion: String(canonicalRequest.templateVersion ?? ""),
     schemaName: String(canonicalRequest.schemaName ?? ""),
     schemaVersion: Number(canonicalRequest.schemaVersion ?? 0),
-    toolChoiceHash: sha256Hex(stableJson(canonicalRequest.toolChoice)),
+    toolChoiceHash: sha256Hex(stableJson(canonicalRequest.toolChoice ?? null)),
     toolBudgetHash: sha256Hex(stableJson(canonicalRequest.toolBudget)),
     messageHash: sha256Hex(stableJson(canonicalRequest.messages)),
     messageCount: Array.isArray(canonicalRequest.messages) ? canonicalRequest.messages.length : 0,
@@ -3574,7 +3573,7 @@ function writeModelCallRequestDebug(
     promptText: string;
     messages: ConversationMessage[];
     tools: ToolDefinition[];
-    toolChoice: ToolChoiceMode;
+    toolChoice: ToolChoiceMode | undefined;
     providerPromptCache: ProviderPromptCacheOptions;
     wireProtocol: ReturnType<typeof effortWireProtocol>;
     responseMode?: "submit" | "text";
@@ -3623,7 +3622,7 @@ function writeModelCallRequestDebug(
       schemaName,
       schemaVersion,
       toolBudget: request.toolBudget ?? NO_REPOSITORY_TOOL_BUDGET,
-      toolChoice: meta.toolChoice,
+      ...(meta.toolChoice !== undefined ? { toolChoice: meta.toolChoice } : {}),
       providerPromptCache: providerPromptCacheDebug(meta.providerPromptCache),
       promptChars: meta.promptText.length,
       promptHash: sha256Hex(meta.promptText),
