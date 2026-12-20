@@ -5,6 +5,7 @@ export type { ReviewContext };
 // Stage 8 (targeted system review) was deleted in #114; ids stay stable.
 export type ReviewStage = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 9 | 10 | 11;
 export type ReviewToolSurface = "current" | "six";
+export type Stage7Phase = "review" | "convert";
 export type TraceDependentsMode = "off" | "leads";
 
 export type ReasoningLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";

@@ -46,7 +46,7 @@ import {
 } from "./human-attention.js";
 
 type ComposeOptions = {
-  runner: LlmRunner;
+  runner: Pick<LlmRunner, "runStructured">;
   promptBuilder: PromptBuilder;
   packetResults?: PacketReviewResult[];
   packets?: ReviewPacket[];

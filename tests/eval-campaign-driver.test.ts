@@ -349,22 +349,34 @@ describe('campaign driver', () => {
       const preload = path.join(dir, 'synthetic.mjs');
       writeFileSync(preload, `globalThis.fetch = async (input, init) => {
         if (String(input) !== 'https://openrouter.ai/api/v1/chat/completions') throw new Error('network blocked');
-        const body = JSON.parse(init.body); const names = body.tools.map(x => x.function.name);
+        const body = JSON.parse(init.body); const names = (body.tools || []).map(x => x.function.name);
         const name = ['submit_plan','submit_review','submit_verdict','submit_composition'].find(x => names.includes(x));
-        if (!name) throw new Error('unexpected submit tool');
+        const base = {id:'fixture',object:'chat.completion.chunk',created:1,model:body.model};
+        if (!name) {
+          let text = 'No concrete bugs found.';
+          if (${scenario === 'checkpoint' || scenario === 'arms'}) {
+            const prompt = body.messages.map(x => typeof x.content === 'string' ? x.content : (x.content || []).map(y => y.text || '').join('')).join('\\n');
+            const marker = prompt.indexOf('untrusted-data label=review-hunks'), start = prompt.indexOf('\\n', marker) + 1, end = prompt.indexOf('\\n'+String.fromCharCode(96).repeat(4), start);
+            const packet = JSON.parse(prompt.slice(start, end));
+            const hunk = packet.hunks.find(x => x.lines.some(y => y.kind === 'add' && y.newLine));
+            const line = hunk.lines.find(x => x.kind === 'add' && x.newLine);
+            text = 'SYNTHETIC:' + JSON.stringify({ path: packet.path, line: line.newLine, hunkId: hunk.hunkId, content: line.content });
+          }
+          const chunks = [{...base,choices:[{index:0,delta:{role:'assistant',content:text},finish_reason:null}]},{...base,choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15,cost:0.0001,is_byok:false}}];
+          return new Response(chunks.map(x => 'data: '+JSON.stringify(x)+'\\n\\n').join('')+'data: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
+        }
         if ((${scenario === 'quota'} || (${scenario === 'worker-stop'} && process.argv[2]?.includes('slot-02'))) && name === 'submit_plan') return new Response(JSON.stringify({error:{message:'quota exceeded',type:'insufficient_quota'}}), {status:400,headers:{'content-type':'application/json'}});
         let findings = [];
         if (name === 'submit_review' && ${scenario === 'checkpoint' || scenario === 'arms'}) {
           const prompt = body.messages.map(x => typeof x.content === 'string' ? x.content : (x.content || []).map(y => y.text || '').join('')).join('\\n');
-          const marker = prompt.indexOf('untrusted-data label=review-hunks'), start = prompt.indexOf('\\n', marker) + 1, end = prompt.indexOf('\\n'+String.fromCharCode(96).repeat(4), start);
-          const packet = JSON.parse(prompt.slice(start, end));
-          const hunk = packet.hunks.find(x => x.lines.some(y => y.kind === 'add' && y.newLine));
-          const line = hunk.lines.find(x => x.kind === 'add' && x.newLine);
-          findings = ['correctness','security'].map((category, i) => ({ title:'Synthetic issue '+i, severity:'medium', confidence:'high', path:packet.path, anchor:{path:packet.path,line:line.newLine,side:'RIGHT',hunkId:hunk.hunkId}, category, evidence:{changedCode:line.content}, failureMode:'Synthetic failure '+i, whyThisMatters:'Synthetic impact '+i, verification:'Synthetic evidence.' }));
+          const match = prompt.match(/SYNTHETIC:(\\{[^\\n]+\\})/);
+          if (match) {
+            const info = JSON.parse(match[1]);
+            findings = ['correctness','security'].map((category, i) => ({ title:'Synthetic issue '+i, severity:'medium', confidence:'high', path:info.path, anchor:{path:info.path,line:info.line,side:'RIGHT',hunkId:info.hunkId}, category, evidence:{changedCode:info.content}, failureMode:'Synthetic failure '+i, whyThisMatters:'Synthetic impact '+i, verification:'Synthetic evidence.' }));
+          }
         }
         const value = name === 'submit_plan' ? {diffUnderstanding:{declaredIntent:'fixture',inferredBehavior:'fixture'},coverage:[]} : name === 'submit_review' ? {reviewStatus:findings.length?'findings':'no_findings',...(findings.length?{}:{noFindingReason:'No issue found.'}),findings,followUpHints:[],uncertainties:[]} : name === 'submit_verdict' ? {verdict:'reject',reason:'Synthetic candidate is refuted.',requiredEvidencePresent:false,falsePositiveRisk:'high',proofAssessment:{status:'refuted',evidence:'Synthetic evidence.',assumptions:[]}} : {summary:'No findings.',composedFindings:[],attentionResolutions:[]};
         if (name === 'submit_verdict') await new Promise(resolve => setTimeout(resolve, 75));
-        const base = {id:'fixture',object:'chat.completion.chunk',created:1,model:body.model};
         const chunks = [{...base,choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'submit',type:'function',function:{name,arguments:JSON.stringify(value)}}]},finish_reason:null}]},{...base,choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15,cost:0.0001,is_byok:false}}];
         return new Response(chunks.map(x => 'data: '+JSON.stringify(x)+'\\n\\n').join('')+'data: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
       };`);
@@ -382,15 +394,27 @@ describe('campaign driver', () => {
         blind = { locatorManifestPath, locatorManifestSHA256: sha(readFileSync(locatorManifestPath)), oracleManifestPath, oracleManifestSHA256: sha(readFileSync(oracleManifestPath)), mappingFile: path.join(dir, 'sealed', 'mapping.json') };
       }
       const build = buildDigest(), expected = { api: 'openai-completions', destination: 'https://openrouter.ai/api/v1/chat/completions', provider: 'openrouter', modelId: 'openai/gpt-6-luna', reasoningSelected: 'high', wireEffort: 'high' };
-      const stage7Template = 'p7.34';
-      const calls = [[5, 'p5.10'], [7, stage7Template], [9, 'p9.34'], [10, 'p10.27']].map(([stage, templateVersion]) => ({ ...expected, stage, kind: 'initial', templateVersion }));
-      if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' } as typeof calls[number]);
+      const stage7ReviewTemplate = 'p7.36', stage7ConvertTemplate = 'p7c.1';
+      const calls: Array<Record<string, unknown>> = [
+        { ...expected, stage: 5, kind: 'initial', templateVersion: 'p5.10' },
+        { ...expected, stage: 7, kind: 'initial', stage7Phase: 'review', templateVersion: stage7ReviewTemplate },
+        { ...expected, stage: 7, kind: 'initial', stage7Phase: 'convert', templateVersion: stage7ConvertTemplate },
+        { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.34' },
+        { ...expected, stage: 10, kind: 'initial', templateVersion: 'p10.27' }
+      ];
+      if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' });
       const base = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign', boundaryId: 'case1', evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 15_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000, caseConfig: caseFile, caseConfigSHA256: sha(caseBytes), expectedCalls: calls, ...(plannerReplayBinding ? { plannerReplayBinding } : {}), integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
       const slots = Array.from({ length: scenario === 'checkpoint' ? 9 : scenario === 'arms' ? 4 : ['stopped', 'worker-stop'].includes(scenario) ? 2 : 1 }, (_, index) => {
         const id = `slot-${String(index + 1).padStart(2, '0')}`, boundaryId = `case${Math.floor(index / 4) + 1}`;
         const arm = scenario === 'treatment' || (['stopped', 'worker-stop'].includes(scenario) && index === 1) || (scenario === 'arms' && (index === 1 || index === 2)) ? 'treatment' : 'control';
         const blinded = ['single', 'positive', 'treatment', 'stopped', 'worker-stop', 'arms'].includes(scenario);
-        const packetTemplates = packetIds.map((packetId: string) => ({ packetId, templates: Object.fromEntries(['initial', 'tool-continuation', 'repair', 'finalize'].map((kind) => [kind, stage7Template])) }));
+        const packetTemplates = packetIds.map((packetId: string) => ({
+          packetId,
+          templates: {
+            review: Object.fromEntries(['initial', 'tool-continuation', 'repair', 'finalize'].map((kind) => [kind, stage7ReviewTemplate])),
+            convert: Object.fromEntries(['initial', 'tool-continuation', 'repair', 'finalize'].map((kind) => [kind, stage7ConvertTemplate]))
+          }
+        }));
         return { id, caseId: boundaryId, boundaryId, provider: 'openrouter', expectedPacketIds: packetIds, ...(blinded ? { blind: { arm, draw: scenario === 'arms' && index >= 2 ? 2 : 1 } } : {}), workerConfig: { ...base, boundaryId, ...(blinded ? { packetTemplates } : {}) } };
       });
       const schedule = Buffer.from(JSON.stringify({ ...(scenario === 'checkpoint' ? { pauseAfterSlot: 'slot-08' } : {}), slots }));
@@ -416,7 +440,7 @@ describe('campaign driver', () => {
         const retiredConfigBytes = Buffer.from(JSON.stringify(retiredConfig)), retiredFile = path.join(dir, 'retired-override-campaign.json'); writeFileSync(retiredFile, retiredConfigBytes);
         await expect(openCampaign(retiredFile, sha(retiredConfigBytes), { fetchImpl, models })).rejects.toThrow('campaign review overrides are no longer supported');
         const swappedSchedule = JSON.parse(schedule.toString('utf8'));
-        swappedSchedule.slots[0].workerConfig.packetTemplates[0].templates.initial = 'retired-template';
+        swappedSchedule.slots[0].workerConfig.packetTemplates[0].templates.review.initial = 'retired-template';
         const swappedBytes = Buffer.from(JSON.stringify(swappedSchedule)), swappedPath = path.join(dir, 'swapped-schedule.json'); writeFileSync(swappedPath, swappedBytes);
         const swappedConfig = { ...JSON.parse(config.toString('utf8')), schedulePath: swappedPath, scheduleSHA256: sha(swappedBytes) };
         const swappedConfigBytes = Buffer.from(JSON.stringify(swappedConfig)), swappedFile = path.join(dir, 'swapped-campaign.json'); writeFileSync(swappedFile, swappedConfigBytes);
@@ -565,7 +589,10 @@ describe('campaign driver', () => {
         const manifest = JSON.parse(readFileSync(path.join(exportArgs.outputDirectory, 'manifest.json'), 'utf8'));
         if (scenario === 'positive') expect(manifest.sheets[0].causes).toEqual([{ id: 'required-cause', optional: false }]);
         expect(manifest).toMatchObject({ campaignState: ['stopped', 'worker-stop'].includes(scenario) ? 'stopped' : 'completed', selectedCount: 1 });
-        expect(JSON.parse(readFileSync(path.join(selectedReceipt.runDir, 'packet-calls.json'), 'utf8'))).toMatchObject([{ templateVersion: stage7Template }]);
+        expect(JSON.parse(readFileSync(path.join(selectedReceipt.runDir, 'packet-calls.json'), 'utf8'))).toMatchObject([
+          { stage7Phase: 'review', templateVersion: stage7ReviewTemplate },
+          { stage7Phase: 'convert', templateVersion: stage7ConvertTemplate }
+        ]);
         if (scenario === 'treatment') {
           const lock = (name: string, value: unknown) => { const bytes = Buffer.from(JSON.stringify(value)), dest = path.join(dir, name); writeFileSync(dest, bytes); return { path: dest, sha256: sha(bytes) }; };
           const sheetId = manifest.sheets[0].id;

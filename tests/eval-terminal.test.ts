@@ -54,6 +54,24 @@ describe('campaign terminal evidence', () => {
       f.save(); expect(check()).toMatchObject({ packets: 1 });
     } finally { f.ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
+  it('enforces phased Stage 7 review/convert stage bindings and rejects missing or mismatched phases', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'eval-terminal-stage7-phased-')), f = fixture(dir);
+    const expectedCalls = [
+      { stage: 7, kind: 'initial', stage7Phase: 'review', provider: 'openrouter', modelId: 'openai/gpt-6.1-terra', reasoningSelected: 'high' },
+      { stage: 7, kind: 'initial', stage7Phase: 'convert', provider: 'openrouter', modelId: 'openai/gpt-6.1-terra', reasoningSelected: 'high' }
+    ];
+    const llm = { provider: 'openrouter', model: 'openai/gpt-6-luna', reasoning: 'high', stages: { review: { model: 'openrouter/openai/gpt-6.1-terra', reasoning: 'high' } } };
+    const check = () => validateTerminal({ runDir: dir, attemptPrefix: f.prefix, ledger: f.ledger, expectedPacketIds: ['packet'], expectedCalls });
+    try {
+      Object.assign(f.models[0]!, { kind: 'initial', stage7Phase: 'review', provider: 'openrouter', model: 'openai/gpt-6.1-terra', reasoningSelected: 'high' });
+      writeFileSync(path.join(dir, 'info.json'), JSON.stringify({ effectiveConfig: { llm } })); f.save();
+      expect(check()).toMatchObject({ packets: 1 });
+      delete f.models[0]!.stage7Phase; f.save();
+      expect(check).toThrow('native stage binding mismatch');
+      f.models[0]!.stage7Phase = 'convert'; f.save();
+      expect(check()).toMatchObject({ packets: 1 });
+    } finally { f.ledger.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
   it('requires each packet submit and accounts typed tool errors without stopping', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'eval-terminal-'));
     const f = fixture(dir);

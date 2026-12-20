@@ -99,10 +99,9 @@ describe("Plan 101 language-skill semantic fixtures", () => {
         packet!.language
       );
       expect(skills.filter((skill) => skill.id.startsWith("lang/")).map((skill) => skill.id)).toEqual([semanticCase.lens]);
-      for (const stage of [7, 9] as const) {
-        const projection = projectSkills(skills, stage);
-        expect(projection.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0), `${semanticCase.language} stage ${String(stage)}`).toBe(true);
-      }
+      const stage9Projection = projectSkills(skills, 9);
+      expect(stage9Projection.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0), `${semanticCase.language} stage 9`).toBe(true);
+      expect(projectSkills(skills, 7).text, `${semanticCase.language} stage 7 omitted`).toBe("");
     }
   }, 15_000);
 

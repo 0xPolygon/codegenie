@@ -88,12 +88,14 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
             packet.relatedChangedContext = [{ path: "docs/example.test.ts", sourceKind: "test", reason: "related test" }];
           }
           if (shortened) packet.hunks[0] = { ...packet.hunks[0]!, truncated: true, omittedChangedLineCount: 1 };
-          const skillIds = [path.endsWith(".test.ts") ? "core/tests" : "core/code-review", "lang/typescript"];
-          const built = builder.buildPacketReviewPrompt({
-            packet, skills: skills.filter(skill => skillIds.includes(skill.id)),
+          const built = builder.buildPacketReviewTextPrompt({
+            packet,
             ...(toolSurface === "six" ? { changeDirectory: "h1: assigned change" } : {})
           });
-          templates[`7:${toolSurface}:${path}:${reviewProfile}:${shortened}`] = sha256Hex(JSON.stringify(built));
+          templates[`7r:${toolSurface}:${path}:${reviewProfile}:${shortened}`] = sha256Hex(JSON.stringify(built));
+          templates[`7c:${toolSurface}:${path}:${reviewProfile}:${shortened}`] = sha256Hex(JSON.stringify(
+            builder.buildPacketConvertPrompt({ packet, reviewText: "Review text" })
+          ));
         }
       }
     }
@@ -115,7 +117,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"18afd8c26712e394fdab161e7f7620e4e8310f20d1c2329d2d0bb70168338ace"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"0c77b8c81aa04a845538ac868d6e26a90e105800c6308340d6ef7e7cd57b4056"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -128,19 +130,19 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
     for (const shortened of [false, true]) {
       const input = shortened ? { ...packet, hunks: [{ ...packet.hunks[0]!, truncated: true, omittedChangedLineCount: 1 }] } : packet;
       const { candidateDependents: _leads, ...withoutLeads } = input;
-      const baseline = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet: withoutLeads, skills: [] });
-      const off = createPromptBuilder(fakeLensRegistry(), { toolSurface, traceDependents: "off" }).buildPacketReviewPrompt({ packet: input, skills: [] });
+      const baseline = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewTextPrompt({ packet: withoutLeads });
+      const off = createPromptBuilder(fakeLensRegistry(), { toolSurface, traceDependents: "off" }).buildPacketReviewTextPrompt({ packet: input });
       expect(off).toEqual(baseline);
       const options = { toolSurface, traceDependents: DEFAULT_TRACE_DEPENDENTS } as const;
       const builder = createPromptBuilder(fakeLensRegistry(), options);
       for (const packet of [withoutLeads, { ...withoutLeads, candidateDependents: [] }]) {
-        const noLeads = builder.buildPacketReviewPrompt({ packet, skills: [] });
+        const noLeads = builder.buildPacketReviewTextPrompt({ packet });
         expect(noLeads).toEqual(off);
         expect(sha256Hex(noLeads.prompt)).toBe(sha256Hex(off.prompt));
       }
-      const lead = builder.buildPacketReviewPrompt({ packet: input, skills: [] });
-      expect(lead.templateVersion).toBe(baseline.templateVersion + "-dep.1");
-      expect(lead.prompt).toContain("candidateDependents are unverified leads");
+      const lead = builder.buildPacketReviewTextPrompt({ packet: input });
+      expect(lead.templateVersion).toBe("p7.36");
+      expect(lead.prompt).not.toContain("candidateDependents are unverified leads");
       const packetBlock = lead.prompt.match(/````untrusted-data label=review-hunks\n([\s\S]+?)\n````/u)![1]!;
       expect(JSON.parse(packetBlock).candidateDependents).toEqual([{
         path: "guard.ts", lineRange: [3, 5], contract: "ReviewStage",
@@ -157,7 +159,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"15fd92d8e20370a85c756a12b28a70979dd68470dd2ae36bf667ef0201ccf2dc"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"d14afee0f4e3cebc1cff8c8c453391703eea89407b0ef7c2a92e43acda5b1ae6"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {
@@ -174,6 +176,7 @@ it("preserves the submit example in full-payload compact repair", async () => {
   };
   const invalid = { ...submit, findings: [{ ...submit.findings[0], evidence: null }] };
   const scripted = scriptedPiAdapter([
+    assistantMessage([{ type: "text", text: "Found a bug in app.ts:1: bad behavior." }]),
     assistantMessage([toolCall("initial", "submit_review", invalid)]),
     assistantMessage([toolCall("repair", "submit_review", submit)])
   ]);
@@ -192,15 +195,12 @@ it("preserves the submit example in full-payload compact repair", async () => {
     { runner, promptBuilder: createPromptBuilder(registry, { ...cfg.review }), lensRegistry: registry, diff });
 
   expect(result?.findings).toEqual([expect.objectContaining(finding)]);
-  expect(requests).toHaveLength(2);
-  const initial = requests[0]!;
-  const repair = requests[1]!;
-  const initialPrompt = (initial.messages[0] as { content: string }).content;
+  expect(requests).toHaveLength(3);
+  const repair = requests[2]!;
   const repairPrompt = (repair.messages[0] as { content: string }).content;
   expect(repairPrompt).toContain("Repair only the structured Stage 7 diff hunk review submit payload");
   expect(repairPrompt).not.toContain("retained-submission");
   const example = repairPrompt.split("\n").find(line => line.startsWith('{"reviewStatus":"findings"'))!;
-  expect(initialPrompt).toContain(example);
   const schema = repair.tools!.find(tool => tool.name === "submit_review")!;
   const args = JSON.parse(example);
   expect(validateToolCall([schema], toolCall("example", "submit_review", args))).toEqual(args);
@@ -239,6 +239,10 @@ it("keeps verifier-only skill guidance out of Stage 7 candidate provenance", asy
     const telemetry = { ...nullTelemetry(), event: (event: typeof events[number]) => { events.push(event); } };
     let stage9Prompt: string | undefined;
     const runner: LlmRunner = {
+      runText: async (request) => {
+        expect(request.prompt).not.toContain(marker);
+        return { text: "Bug at app.ts:1: scaled transfer bug.", investigationRounds: 0 };
+      },
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.stage === 7) {
           expect(request.prompt).not.toContain(marker);
@@ -261,7 +265,7 @@ it("keeps verifier-only skill guidance out of Stage 7 candidate provenance", asy
     expect(packetResults[0]?.findings[0]?.producedBy.skillIds).toEqual([]);
     await verifyFindings({ packets: [packet], packetResults }, fakeTools(), cfg, telemetry, opts);
     expect(stage9Prompt).toBeDefined();
-    expect(stage9Prompt?.includes(marker)).toBe(false);
+    expect(stage9Prompt?.includes(marker)).toBe(true);
   });
 
 describe("phase 5 pipeline regressions", () => {
@@ -488,6 +492,7 @@ describe("phase 5 pipeline regressions", () => {
   it("rethrows fatal provider errors from Stage 7 workers", async () => {
     const packet = fakePacket();
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async () => {
         throw new CodegenieError("llm_call_failed", "auth unavailable", { recoverable: false });
       }
@@ -506,6 +511,7 @@ describe("phase 5 pipeline regressions", () => {
   it("marks Stage 7 recoverable provider failures as failed packets after one re-dispatch, without aborting the run", async () => {
     let badPacketAttempts = 0;
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.telemetryContext?.packetId === "bad-packet") {
           badPacketAttempts += 1;
@@ -541,6 +547,7 @@ describe("phase 5 pipeline regressions", () => {
   it("does not re-dispatch a packet whose pass timed out", async () => {
     let badPacketAttempts = 0;
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.telemetryContext?.packetId === "bad-packet") {
           badPacketAttempts += 1;
@@ -573,6 +580,7 @@ describe("phase 5 pipeline regressions", () => {
   it("marks Stage 7 schema-invalid packet output as failed without aborting the run", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.telemetryContext?.packetId === "bad-packet") {
           throw new CodegenieError("llm_schema_invalid", "model did not call submit_review", { recoverable: true });
@@ -614,11 +622,15 @@ describe("phase 5 pipeline regressions", () => {
   it("does not expose likely-test lookup to ordinary Stage 7 packets", async () => {
     const toolsByPacket = new Map<string, string[]>();
     const runner: LlmRunner = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+      runText: async (request) => {
         toolsByPacket.set(
           request.telemetryContext?.packetId ?? "unknown",
           (request.tools ?? []).map((tool) => tool.name)
         );
+        return { text: "No bugs found.", investigationRounds: 0 };
+      },
+      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+        expect(request.tools ?? []).toEqual([]);
         return { findings: [], followUpHints: [], uncertainties: [] } as T;
       }
     };
@@ -645,6 +657,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("does not wire compact Stage 7 closeout prompts", async () => {
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.finalization?.noResultInstruction).toContain("reviewStatus:\"no_findings\"");
         expect(request.finalization).not.toHaveProperty("shouldUseCompactPrompt");
@@ -677,6 +690,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("does not force empty hints or uncertainties during Stage 7 closeout", async () => {
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.finalization?.noResultInstruction).toContain("reviewStatus:\"no_findings\"");
         expect(request.finalization?.noResultInstruction).not.toContain("followUpHints: []");
@@ -723,6 +737,7 @@ describe("phase 5 pipeline regressions", () => {
   it("demotes anchors whose path does not match the packet and diff", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>() =>
         ({
           findings: [
@@ -787,6 +802,7 @@ describe("phase 5 pipeline regressions", () => {
   it("reviews a deep packet with exactly one Stage-7 draw (#115)", async () => {
     const calls = new Map<string, number>();
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: { telemetryContext?: { packetId?: string } }) => {
         const packetId = request.telemetryContext?.packetId ?? "";
         calls.set(packetId, (calls.get(packetId) ?? 0) + 1);
@@ -827,6 +843,7 @@ describe("phase 5 pipeline regressions", () => {
     // Normal packet FIRST in input order; the deep task dispatches first, so
     // outcome order differs from input order.
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: { telemetryContext?: { packetId?: string } }) => ({
         findings: request.telemetryContext?.packetId === "packet-deep" ? [{
           title: "Deep packet finding",
@@ -861,6 +878,7 @@ describe("phase 5 pipeline regressions", () => {
   it("backfills a precise anchor from quoted changed code when Stage 7 omits the anchor", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>() =>
         ({
           findings: [
@@ -1101,7 +1119,7 @@ describe("phase 5 pipeline regressions", () => {
         reason: "unresolved predicate"
       }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         summary: "Found 1 verified issue.",
         composedFindings: [{
@@ -1164,7 +1182,7 @@ describe("phase 5 pipeline regressions", () => {
       }
     };
     const finalBody = "The reported ToAmountMin exceeds the deliverable amount after truncation. The impact is bounded to sub-unit dust, so this is low severity.";
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         summary: "Found 1 verified issue.",
         composedFindings: [{
@@ -1219,7 +1237,7 @@ describe("phase 5 pipeline regressions", () => {
       id: "finding-representative",
       anchorSource: "backfill_packet_representative"
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         summary: "Found 1 verified issue.",
         composedFindings: [{
@@ -1255,6 +1273,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("normalizes finding path from a valid Stage 7 anchor", async () => {
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>() =>
         ({
           findings: [
@@ -1299,6 +1318,7 @@ describe("phase 5 pipeline regressions", () => {
       changedNewLineNumbers: []
     });
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>() =>
         ({
           findings: [
@@ -1337,6 +1357,7 @@ describe("phase 5 pipeline regressions", () => {
   it("drops blank follow-up questions as vague hints", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>() =>
         ({
           findings: [],
@@ -1378,6 +1399,7 @@ describe("phase 5 pipeline regressions", () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const packet = packetWithSymbol("packet-1", "chargeTenant");
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>() =>
         ({
           findings: [],
@@ -1456,6 +1478,7 @@ describe("phase 5 pipeline regressions", () => {
   it("reports Stage 7 generation volume for recall diagnostics", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.telemetryContext?.packetId === "packet-finding") {
           return {
@@ -1609,7 +1632,7 @@ describe("phase 5 pipeline regressions", () => {
     }
     expect(packet.contextText).toContain("export const value = 1;");
 
-    const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewPrompt({ packet, skills: [] }).prompt;
+    const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet }).prompt;
     expect(prompt).toContain('"kind": "whole-file"');
     expect(prompt).toContain('"fileContext"');
     expect(prompt).toContain("export const value = 1;");
@@ -1652,8 +1675,8 @@ describe("phase 5 pipeline regressions", () => {
     expect(packet.contextText.includes(headText)).toBe(mode === "whole-file");
     expect(packet.contextLoss).toEqual(loss ? [reason] : undefined);
     const promptBuilder = createPromptBuilder(fakeLensRegistry());
-    expect(promptBuilder.buildPacketReviewPrompt({ packet, skills: [] }).prompt).toBe(
-      promptBuilder.buildPacketReviewPrompt({ packet: { ...packet, contextLoss: [reason] }, skills: [] }).prompt
+    expect(promptBuilder.buildPacketReviewTextPrompt({ packet }).prompt).toBe(
+      promptBuilder.buildPacketReviewTextPrompt({ packet: { ...packet, contextLoss: [reason] } }).prompt
     );
   });
 
@@ -3409,8 +3432,8 @@ describe("phase 5 pipeline regressions", () => {
     expect(packet.contextLoss).toEqual(loss === undefined ? undefined : [loss]);
     const promptBuilder = createPromptBuilder(fakeLensRegistry());
     const { contextLoss: _internal, ...withoutLoss } = packet;
-    const prompt = promptBuilder.buildPacketReviewPrompt({ packet, skills: [] }).prompt;
-    expect(prompt).toBe(promptBuilder.buildPacketReviewPrompt({ packet: withoutLoss, skills: [] }).prompt);
+    const prompt = promptBuilder.buildPacketReviewTextPrompt({ packet }).prompt;
+    expect(prompt).toBe(promptBuilder.buildPacketReviewTextPrompt({ packet: withoutLoss }).prompt);
     expect(prompt).toContain("enclosing symbol source truncated");
     expect(prompt).not.toContain("contextLoss");
   });
@@ -4765,8 +4788,8 @@ describe("phase 5 pipeline regressions", () => {
       })
     }));
     for (const toolSurface of ["current", "six"] as const) {
-      const built = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet, skills: [] });
-      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.35-six.1" : "p7.35");
+      const built = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewTextPrompt({ packet });
+      expect(built.templateVersion).toBe("p7.36");
       expect(built.prompt).toContain("Context loss: some patch text was omitted");
       expect(built.prompt).toContain(toolSurface === "six" ? "read_change using hunkId" : "read_diff_blocks using packetId");
       expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
@@ -4792,7 +4815,7 @@ describe("phase 5 pipeline regressions", () => {
       // Both long notes remain assigned even when their protected prefixes match.
       const expected = [`Compare ${credential} as a whole.`, `${sharedPrefix} ${marker}`, `${sharedPrefix} ${marker}`];
       expect(packet!.attentionNotes).toEqual(expected);
-      const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewPrompt({ packet: packet!, skills: [] }).prompt;
+      const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet: packet! }).prompt;
       expect(prompt).toContain(expected[0]);
       expect(prompt).not.toContain("registeredValue");
       expect(prompt).not.toContain(`${sharedPrefix} ${credential.slice(0, 8)}`);
@@ -4819,13 +4842,19 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("offers scoped read_change and read_diff_blocks to default review and verification", async () => {
-    const requests: LlmStructuredRequest<unknown>[] = [];
+    const requests: Array<{ tools?: LlmStructuredRequest<unknown>["tools"] }> = [];
     const runner: LlmRunner = {
+      runText: async (request) => {
+        requests.push(request);
+        return { text: "Reviewed.", investigationRounds: 0 };
+      },
       runStructured: async <T>(request: LlmStructuredRequest<T>): Promise<T> => {
-        requests.push(request as LlmStructuredRequest<unknown>);
-        return (requests.length === 1
-          ? { reviewStatus: "no_findings", findings: [], noFindingReason: "Reviewed", uncertainties: [], followUpHints: [] }
-          : { verdict: "keep", reason: "Confirmed", requiredEvidencePresent: true, falsePositiveRisk: "low" }) as T;
+        if (request.stage === 9) {
+          requests.push(request as LlmStructuredRequest<unknown>);
+          return { verdict: "keep", reason: "Confirmed", requiredEvidencePresent: true, falsePositiveRisk: "low" } as T;
+        }
+        expect(request.tools).toEqual([]);
+        return { reviewStatus: "no_findings", findings: [], noFindingReason: "Reviewed", uncertainties: [], followUpHints: [] } as T;
       }
     };
     const packet = fakePacket();
@@ -4844,7 +4873,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("applies verifier revisedAnchor when no finalFinding is returned", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "revise",
@@ -4875,7 +4904,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("applies verifier revisedAnchor when finalFinding is also returned", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "revise",
@@ -4924,7 +4953,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("normalizes verifier revised LEFT anchor paths on renamed files", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "revise",
@@ -4968,7 +4997,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("normalizes verifier finalFinding path from a valid revised anchor", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "revise",
@@ -5010,7 +5039,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("lets verifier finalFinding revisions remove stale suggested fix and test guidance", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "revise",
@@ -5058,7 +5087,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("keeps unanchored verifier finalFinding revisions on the original path", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "revise",
@@ -5290,8 +5319,8 @@ describe("phase 5 pipeline regressions", () => {
   it("prevents concurrent Stage 7 workers from overshooting model-call budget", async () => {
     const budget = new BudgetLedger({ ...config(), review: { ...config().review, maxModelCalls: 2 } });
     const adapter = scriptedPiAdapter([
-      assistantMessage([toolCall("submit-review-1", "submit_review", { findings: [], followUpHints: [], uncertainties: [] })]),
-      assistantMessage([toolCall("submit-review-2", "submit_review", { findings: [], followUpHints: [], uncertainties: [] })])
+      assistantMessage([{ type: "text", text: "No bugs found." }]),
+      assistantMessage([{ type: "text", text: "No bugs found." }])
     ]);
     const runner = createPiRunner({
       llmConfig: { provider: "scripted", model: "scripted-model", maxConcurrentCalls: 2 },
@@ -5321,13 +5350,13 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     expect(adapter.calls).toBe(1);
-    expect(results.map((result) => result.status).sort()).toEqual(["completed", "skipped"]);
+    expect(results.map((result) => result.status).sort()).toEqual(["incomplete", "skipped"]);
     expect(budget.stopped).toBe(true);
   });
 
   it("passes a compact replacement schema-repair prompt to the planner runner", async () => {
     let repairPrompt = "";
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.stage).toBe(5);
         expect(request.schemaRepair?.replaceConversation).toBe(true);
@@ -5375,7 +5404,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("builds the deterministic default plan when the planner call fails recoverably", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_schema_invalid", "model did not call submit_plan", { recoverable: true });
       }
@@ -5393,7 +5422,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("fails the run when the planner hits a provider-wide outage or an unrecoverable failure", async () => {
-    const outageRunner: LlmRunner = {
+    const outageRunner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_call_failed", "LLM provider call failed", {
           recoverable: true,
@@ -5410,7 +5439,7 @@ describe("phase 5 pipeline regressions", () => {
       })
     ).rejects.toMatchObject({ code: "llm_call_failed", context: { reason: "transient_error" } });
 
-    const authRunner: LlmRunner = {
+    const authRunner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_call_failed", "LLM provider authentication failed", { recoverable: false });
       }
@@ -5438,7 +5467,7 @@ describe("phase 5 pipeline regressions", () => {
       }],
       reason: "extra repair note"
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.stage).toBe(5);
         const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
@@ -5580,7 +5609,7 @@ describe("phase 5 pipeline regressions", () => {
     const authored = { ...decision, reason };
     const rawPlan = { diffUnderstanding: plan.diffUnderstanding,
       coverage: missingFirst ? [incomplete, authored] : [authored, incomplete] };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       async runStructured<T>(request: LlmStructuredRequest<T>) {
         const recovered = request.schemaRepair?.recoverInvalidSubmit?.({ stage: 5, submitTool: "submit_plan",
           error: "missing coverage reason", submitCalls: [{ id: "initial", arguments: rawPlan }],
@@ -5606,7 +5635,7 @@ describe("phase 5 pipeline regressions", () => {
   it("recovers a root plan string wrapper before planner schema repair", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const wrappedPlan = fakePlan("app.ts");
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.stage).toBe(5);
         const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
@@ -5675,7 +5704,7 @@ describe("phase 5 pipeline regressions", () => {
   it("recovers a root plan object wrapper before planner schema repair", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const wrappedPlan = fakePlan("app.ts");
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
           stage: 5,
@@ -5755,7 +5784,7 @@ describe("phase 5 pipeline regressions", () => {
       }],
       focusNotes: ["misplaced global note"]
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
           stage: 5,
@@ -5824,7 +5853,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("does not recover planner submits that are missing required roots", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const recoveredMissingSubmit = request.schemaRepair?.recoverInvalidSubmit?.({
           stage: 5,
@@ -5884,7 +5913,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("does not strip nested coverage fields during root-key recovery", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const recoveredNoRootDrift = request.schemaRepair?.recoverInvalidSubmit?.({
           stage: 5,
@@ -5928,15 +5957,22 @@ describe("phase 5 pipeline regressions", () => {
     })).resolves.toMatchObject({ degradedPlanning: false });
   });
 
-  it("runs simple Stage 7 packets as one no-tool model call", async () => {
-    let callCount = 0;
-    let toolCount: number | undefined;
+  it("runs simple Stage 7 packets as no-tool review and convert calls", async () => {
+    let reviewCalls = 0;
+    let convertCalls = 0;
+    let reviewToolCount: number | undefined;
+    let convertToolCount: number | undefined;
     let toolBudget: LlmStructuredRequest<unknown>["toolBudget"];
     const runner: LlmRunner = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        callCount += 1;
-        toolCount = request.tools?.length ?? 0;
+      runText: async (request) => {
+        reviewCalls += 1;
+        reviewToolCount = request.tools?.length ?? 0;
         toolBudget = request.toolBudget;
+        return { text: "No bugs found.", investigationRounds: 0 };
+      },
+      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+        convertCalls += 1;
+        convertToolCount = request.tools?.length ?? 0;
         return { findings: [], followUpHints: [], uncertainties: [] } as T;
       }
     };
@@ -5960,19 +5996,22 @@ describe("phase 5 pipeline regressions", () => {
       }
     );
 
-    expect(callCount).toBe(1);
-    expect(toolCount).toBe(0);
+    expect(reviewCalls).toBe(1);
+    expect(convertCalls).toBe(1);
+    expect(reviewToolCount).toBe(0);
+    expect(convertToolCount).toBe(0);
     expect(toolBudget).toEqual({ maxInvestigationRounds: 0, maxResultChars: 0 });
     expect(results).toEqual([expect.objectContaining({ packetId: "simple-packet", status: "completed" })]);
   });
 
-  it("projects only neutral and packet-compatible skills into Stage 7", async () => {
-    let prompt = "";
+  it("omits skill guidance from Stage 7 review and leaves origin skillIds empty", async () => {
+    let reviewPrompt = "";
     const runner: LlmRunner = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        prompt = request.prompt;
-        return { findings: [], followUpHints: [], uncertainties: [] } as T;
-      }
+      runText: async (request) => {
+        reviewPrompt = request.prompt;
+        return { text: "No bugs found.", investigationRounds: 0 };
+      },
+      runStructured: async <T>() => ({ findings: [], followUpHints: [], uncertainties: [] }) as T
     };
     const skills = [
       languageProjectionSkill("neutral", [], "NEUTRAL_SKILL_MARKER"),
@@ -5986,45 +6025,22 @@ describe("phase 5 pipeline regressions", () => {
       ...fakeLensRegistry(),
       skillsForLens: () => skills
     };
-    const packet: ReviewPacket = {
-      ...fakePacket({ id: "rust-projection" }),
-      language: "rust",
-      lenses: ["shared/review"]
-    };
-
-    await runLensPackets([packet], fakeTools(), config(), nullTelemetry(), {
-      runner,
-      promptBuilder: createPromptBuilder(registry),
-      lensRegistry: registry,
-      diff: fakeDiff()
-    });
-
-    expect(prompt).toContain("NEUTRAL_SKILL_MARKER");
-    expect(prompt).toContain("RUST_SKILL_MARKER");
-    expect(prompt).not.toContain("PYTHON_SKILL_MARKER");
-    expect(prompt).not.toContain("SOLIDITY_SKILL_MARKER");
-
-    for (const { language, marker } of [
-      { language: "go", marker: "GO_SKILL_MARKER" },
-      { language: "typescript", marker: "TYPESCRIPT_SKILL_MARKER" }
-    ]) {
-      prompt = "";
-      const existingLanguagePacket: ReviewPacket = {
+    for (const language of ["rust", "go", "typescript"]) {
+      reviewPrompt = "";
+      const packet: ReviewPacket = {
         ...fakePacket({ id: `${language}-projection` }),
         language,
         lenses: ["shared/review"]
       };
-      await runLensPackets([existingLanguagePacket], fakeTools(), config(), nullTelemetry(), {
+      await runLensPackets([packet], fakeTools(), config(), nullTelemetry(), {
         runner,
         promptBuilder: createPromptBuilder(registry),
         lensRegistry: registry,
         diff: fakeDiff()
       });
-      expect(prompt).toContain("NEUTRAL_SKILL_MARKER");
-      expect(prompt).toContain(marker);
-      expect(prompt).not.toContain("RUST_SKILL_MARKER");
-      expect(prompt).not.toContain("PYTHON_SKILL_MARKER");
-      expect(prompt).not.toContain("SOLIDITY_SKILL_MARKER");
+      for (const marker of ["NEUTRAL_SKILL_MARKER", "GO_SKILL_MARKER", "TYPESCRIPT_SKILL_MARKER", "RUST_SKILL_MARKER", "PYTHON_SKILL_MARKER", "SOLIDITY_SKILL_MARKER", "Skill guidance:"]) {
+        expect(reviewPrompt).not.toContain(marker);
+      }
     }
   });
 
@@ -6038,7 +6054,7 @@ describe("phase 5 pipeline regressions", () => {
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-health-")), "run");
     const review = await runReview({ mode: "branch", branchName: "feature" }, config(), {
       repoRoot: repo, runArtifactDir,
-      runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+      runner: { runText: async () => ({ text: "Review findings.", investigationRounds: 0 }), runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.stage === 5) {
           const dossier = extractPromptJson<PlannerDossier>(request.prompt, "planner-dossier");
           return { diffUnderstanding: { declaredIntent: "fixture", inferredBehavior: "fixture" }, coverage: dossier!.files.flatMap(file => file.hunks.map(hunk => ({
@@ -6128,7 +6144,10 @@ describe("phase 5 pipeline regressions", () => {
       findings: hasFindings ? [{ ...finding, ...(repair ? { severity: "bogus" } : {}) }] : [],
       followUpHints: [], uncertainties: []
     };
-    const messages = [assistantMessage([toolCall("initial", "submit_review", initial)])];
+    const messages = [
+      assistantMessage([{ type: "text", text: hasFindings ? "Found an issue." : "No issues found." }]),
+      assistantMessage([toolCall("initial", "submit_review", initial)])
+    ];
     if (repair) {
       messages.push(assistantMessage([toolCall("repair", "submit_review", hasFindings
         ? { findings: [{ severity: finding.severity }] }
@@ -6148,7 +6167,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(result!.findings).toEqual(hasFindings ? [expect.objectContaining(finding)] : []);
     if (acceptedReason === undefined) expect(result).not.toHaveProperty("noFindingReason");
     else expect(result!.noFindingReason).toBe(acceptedReason);
-    expect(events.filter(event => event.message === "model_call_started" && event.stage === 7)).toHaveLength(repair ? 2 : 1);
+    expect(events.filter(event => event.message === "model_call_started" && event.stage === 7)).toHaveLength(repair ? 3 : 2);
     expect(events.some(event => event.message === "schema_repair_scheduled")).toBe(repair);
     if (hasFindings && !repair && reason === "") {
       expect(events).toContainEqual(expect.objectContaining({
@@ -6171,6 +6190,7 @@ describe("phase 5 pipeline regressions", () => {
         toolCall("fill", "read_range", { path: packet.path, startLine: 1, endLine: 1 }),
         toolCall("refused", "read_range", { path: packet.path, startLine: 2, endLine: 2 })
       ]),
+      assistantMessage([{ type: "text", text: "Caller evidence could not be retrieved." }]),
       assistantMessage([toolCall("submit", "submit_review", {
         reviewStatus: incomplete ? "incomplete" : "no_findings",
         noFindingReason: "Caller evidence could not be retrieved.",
@@ -6231,20 +6251,23 @@ describe("phase 5 pipeline regressions", () => {
     const adapter: PiAiAdapter = {
       resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
       complete: async (_model, context) => {
-        const prompt = JSON.stringify(context.messages);
-        if (prompt.includes("submit_plan")) {
+        const toolNames = context.tools.map((tool) => tool.name);
+        if (toolNames.includes("submit_plan")) {
           return assistantMessage([toolCall("submit-plan", "submit_plan", {
             diffUnderstanding: { declaredIntent: "context pressure test", inferredBehavior: "context pressure test" },
             coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "review" }]
           })]);
         }
-        if (prompt.includes("submit_review")) {
+        if (toolNames.includes("read_range")) {
           packetReviewCalls += 1;
           if (packetReviewCalls === 1) {
             return assistantMessage(Array.from({ length: 13 }, (_, index) =>
               toolCall(`read-${index}`, "read_range", { path: "app.ts", startLine: 1, endLine: 3 })
             ));
           }
+          return assistantMessage([{ type: "text", text: "No issues found." }]);
+        }
+        if (toolNames.includes("submit_review")) {
           return assistantMessage([toolCall("submit-review", "submit_review", {
             findings: [],
             followUpHints: [],
@@ -6288,7 +6311,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("greedily packs small planner roots into budget-sized chunks", async () => {
     const promptRoots: string[] = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const dossier = JSON.parse(request.prompt) as PlannerDossier;
         return {
@@ -6345,7 +6368,7 @@ describe("phase 5 pipeline regressions", () => {
   it("splits oversized planner roots by subdirectory and file before compaction", async () => {
     const promptRoots: string[] = [];
     const omittedCounts: number[] = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const dossier = JSON.parse(request.prompt) as PlannerDossier;
         promptRoots.push(dossier.compaction.chunkRoot ?? "single");
@@ -6585,7 +6608,7 @@ describe("phase 5 pipeline regressions", () => {
         file.path.endsWith(".test.ts") ? { ...file, testStatus: "test" as const } : file
       )
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           diffUnderstanding: { declaredIntent: "projection telemetry", inferredBehavior: "projection telemetry" },
@@ -6700,7 +6723,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("planner fallback covers full hunks after dossier compaction clears prompt hunks", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new Error("planner unavailable");
       }
@@ -6732,7 +6755,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("degrades a planner chunk whose submission overflows the recovery inventory (#80)", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_schema_invalid", "Recovery inventory budget exceeded; submission remains unresolved", { recoverable: false });
       }
@@ -6778,7 +6801,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("chunk fallback covers full hunks when compacted chunks omit hunk detail", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new Error("chunk planner unavailable");
       }
@@ -6820,7 +6843,7 @@ describe("phase 5 pipeline regressions", () => {
         events.push(event);
       }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           diffUnderstanding: { declaredIntent: "duplicate hunk", inferredBehavior: "duplicate hunk" },
@@ -6885,7 +6908,7 @@ describe("phase 5 pipeline regressions", () => {
       hunkIndex: baseDossier.hunkIndex.map((entry) => ({ ...entry, oldPath: "old-app.ts" })),
       files: baseDossier.files.map((file) => ({ ...file, oldPath: "old-app.ts" }))
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           diffUnderstanding: { declaredIntent: "attention plan", inferredBehavior: "attention plan" },
@@ -6933,7 +6956,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("defaults omitted planner surrounding context hints to an empty list", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           diffUnderstanding: { declaredIntent: "optional hints", inferredBehavior: "optional hints" },
@@ -6971,7 +6994,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("reports the normal coverage fallback for a legacy planner skip", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           diffUnderstanding: { declaredIntent: "invalid skip", inferredBehavior: "invalid skip" },
@@ -7132,7 +7155,7 @@ describe("phase 5 pipeline regressions", () => {
       ],
       totals: { ...baseDossier.totals, hunks: 2 }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           diffUnderstanding: { declaredIntent: "unknown hunk", inferredBehavior: "unknown hunk" },
@@ -7214,7 +7237,7 @@ describe("phase 5 pipeline regressions", () => {
       ],
       compaction: { level: "compacted", omitted: [{ what: "per-hunk detail", count: 1, reason: "test" }] }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           diffUnderstanding: { declaredIntent: "invalid skip", inferredBehavior: "invalid skip" },
@@ -7244,7 +7267,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("reports total planner coverage loss as an error without manufacturing fallback submissions", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         diffUnderstanding: { declaredIntent: "bad id", inferredBehavior: "bad id" },
         coverage: [{
@@ -7317,7 +7340,7 @@ describe("phase 5 pipeline regressions", () => {
       }))
     };
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         diffUnderstanding: { declaredIntent: "language routing", inferredBehavior: "language routing" },
         coverage: [
@@ -7379,7 +7402,7 @@ describe("phase 5 pipeline regressions", () => {
       languages: ["python"],
       languageNeutral: true
     });
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         diffUnderstanding: { declaredIntent: "mixed lens", inferredBehavior: "mixed lens" },
         coverage: [{
@@ -7593,10 +7616,13 @@ describe("phase 5 pipeline regressions", () => {
     const { recorder } = createRunTelemetry({ telemetryConfig: cfg.telemetry });
     const telemetry = { ...recorder, event: (event: (typeof events)[number]) => { events.push(event); } };
     const runner: LlmRunner = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+      runText: async (request) => {
         if (finalizeReason !== undefined) {
           request.onFinalize?.(finalizeReason);
         }
+        return { text: "Partial review notes.", ...(finalizeReason !== undefined ? { finalizeReason } : {}), investigationRounds: 0 };
+      },
+      runStructured: async <T>() => {
         return {
           reviewStatus: "incomplete",
           findings: [],
@@ -7649,6 +7675,7 @@ describe("phase 5 pipeline regressions", () => {
     const adapter = scriptedPiAdapter([
       assistantMessage([toolCall("r1", "read_range", { path: packet.path, startLine: 1, endLine: 1 })]),
       assistantMessage([toolCall("r2", "read_range", { path: packet.path, startLine: 1, endLine: 1 })]),
+      assistantMessage([{ type: "text", text: "Unchecked boundary in app.ts:2 returns 2 instead of 1." }]),
       assistantMessage([toolCall("submit", "submit_review", {
         reviewStatus: "incomplete",
         findings: [{
@@ -7712,7 +7739,7 @@ describe("phase 5 pipeline regressions", () => {
     const cfg = config();
     const { recorder } = createRunTelemetry({ telemetryConfig: cfg.telemetry });
     const runner: LlmRunner = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+      runText: async (request) => {
         expect(request.unreadAssignedRanges).toEqual([row]);
         request.onToolResults?.([
           { id: "search-fragment", tool: "search_files", target: packet.path,
@@ -7720,6 +7747,9 @@ describe("phase 5 pipeline regressions", () => {
           ...(recovered ? [{ id: "full-diff", tool: "read_change", target: packet.path,
             status: "ok" as const, resultChars: 200, deliveredRanges: [row] }] : [])
         ]);
+        return { text: "No bugs found.", investigationRounds: 1 };
+      },
+      runStructured: async <T>() => {
         return { reviewStatus: "no_findings", findings: [], followUpHints: [], uncertainties: [] } as T;
       }
     };
@@ -7798,7 +7828,7 @@ describe("phase 5 pipeline regressions", () => {
     const cfg = { ...config(), github: { ...defaultConfig.github, summaryWhenNoFindings: true } };
     const verified = { verified: [], verdicts: [], ...(total !== undefined ? { verificationCandidateCount: total } : {}) };
     const coverageForComposer = structuredClone(coverage);
-    const runner: LlmRunner = { async runStructured<T>(request: LlmStructuredRequest<T>) {
+    const runner: Pick<LlmRunner, "runStructured"> = { async runStructured<T>(request: LlmStructuredRequest<T>) {
       expect(extractPromptJson(request.prompt, "coverage-status")).toEqual(coverageForComposer);
       return { summary: "Review completed.", composedFindings: [] } as T;
     } };
@@ -7868,7 +7898,7 @@ describe("phase 5 pipeline regressions", () => {
     const expectedPrompt = promptBuilder.buildComposerPrompt({ groupedFindingsJson: "[]", coverage: coverageForComposer,
       intent: `Declared intent: ${plan.diffUnderstanding.declaredIntent}\nInferred behavior: ${plan.diffUnderstanding.inferredBehavior}\nNo explicit intent signals were detected from PR or commit text.`,
       followUpHintNotes: [] }).prompt;
-    const runner: LlmRunner = { async runStructured<T>(request: LlmStructuredRequest<T>) {
+    const runner: Pick<LlmRunner, "runStructured"> = { async runStructured<T>(request: LlmStructuredRequest<T>) {
       expect(request.prompt).toBe(expectedPrompt);
       return { summary: "Review completed.", composedFindings: [] } as T;
     } };
@@ -8102,13 +8132,13 @@ describe("phase 5 pipeline regressions", () => {
       expect.objectContaining({ ruleId: "correctness/lossy-conversion-before-validation" })
     ]);
 
-    const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewPrompt({ packet: packets[0] as ReviewPacket, skills: [] });
+    const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet: packets[0] as ReviewPacket });
     expect(prompt.prompt).toContain("correctness/lossy-conversion-before-validation");
-    expect(prompt.prompt).toContain("static signals are leads. Verify them in code.");
+    expect(prompt.prompt).not.toContain("submit_review");
   });
 
-  it("keeps Stage 7 packet prompts recall-oriented while leaving verification as the precision gate", () => {
-    const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewPrompt({
+  it("keeps Stage 7 review prompts plain-text and free of checklist or submit rules", () => {
+    const built = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({
       packet: {
         ...fakePacket(),
         intentSignals: {
@@ -8118,18 +8148,17 @@ describe("phase 5 pipeline regressions", () => {
           signals: [],
           summary: "refactor-like behavior-preserving change"
         }
-      },
-      skills: []
-    }).prompt;
+      }
+    });
 
-    expect(prompt).not.toContain("No finding is a successful high-quality review outcome");
-    expect(prompt).not.toContain("followUpHints: [], uncertainties: []");
-    expect(prompt).not.toContain("At most two followUpHints");
-    expect(prompt).not.toContain("instead of continuing broad exploration");
-    expect(prompt).toContain("A later stage verifies findings.");
-    expect(prompt).toContain("Only use followUpHints or uncertainties if you cannot name a concrete wrong outcome.");
-    expect(prompt).toContain("Keep looking after each defect.");
-    expect(prompt).not.toContain("When returning no_findings with related context attached");
+    expect(built.systemPrompt).toBe("You are an expert code reviewer");
+    expect(built.templateVersion).toBe("p7.36");
+    expect(built.prompt).toContain("Review this change. List concrete bugs with file:line and why.");
+    expect(built.prompt).toContain("Answer in plain text.");
+    expect(built.prompt).toContain("Use the repository read tools if helpful, then give your final review in plain text.");
+    expect(built.prompt).not.toContain("submit_review");
+    expect(built.prompt).not.toContain("## Review checklist");
+    expect(built.prompt).not.toContain("Skill guidance:");
   });
 
   it("detects generic test rewrites that replace boundary coverage with helper-level tests", () => {
@@ -8240,11 +8269,11 @@ describe("phase 5 pipeline regressions", () => {
       expect.objectContaining({ ruleId: "core/test-boundary-coverage-rewrite" })
     ]);
 
-    const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewPrompt({ packet, skills: [fakeTestsSkill()] });
+    const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet });
     expect(prompt.prompt).toContain("testCoverageDelta");
     expect(prompt.prompt).toContain("specialized_boundary_to_helper");
-    expect(prompt.prompt).toContain("helper-level tests as equivalent");
     expect(prompt.prompt).toContain("MockTransport");
+    expect(prompt.prompt).not.toContain("Skill guidance:");
   });
 
   it("threads deterministic intent signals through dossier, packets, and verifier prompts", async () => {
@@ -8298,10 +8327,9 @@ describe("phase 5 pipeline regressions", () => {
 
     expect(packets[0]?.intentSignals).toEqual(dossier.intentSignals);
     const builder = createPromptBuilder(fakeLensRegistry());
-    const packetPrompt = builder.buildPacketReviewPrompt({ packet: packets[0] as ReviewPacket, skills: [] });
+    const packetPrompt = builder.buildPacketReviewTextPrompt({ packet: packets[0] as ReviewPacket });
     const packetBlock = extractPromptJson<ReviewPacket>(packetPrompt.prompt, "review-hunks");
     expect(packetBlock?.intentSignals).toMatchObject({ refactorLike: true, behaviorChangeLike: true });
-    expect(packetPrompt.prompt).toContain("set behaviorChange and give brief intentEvidence");
 
     const verifierPrompt = builder.buildVerifierPrompt({
       candidate: { ...fakeFinding(), behaviorChange: "intentional_needs_confirmation" },
@@ -8314,21 +8342,18 @@ describe("phase 5 pipeline regressions", () => {
     expect(verifierPrompt.prompt).toContain("Do not use accidental-regression framing");
   });
 
-  it("names active six-surface tools in both stages while explicit current matches the default", () => {
+  it("names active six-surface tools in verifier while Stage 7 review stays surface-neutral on ordinary packets", () => {
     const registry = fakeLensRegistry();
-    const packet = { packet: fakePacket(), skills: [] };
+    const packet = { packet: fakePacket() };
     const candidate = { candidate: fakeFinding(), originContext: "", hunksText: "", skills: [] };
     const original = createPromptBuilder(registry);
     const current = createPromptBuilder(registry, { toolSurface: "current" });
-    expect(current.buildPacketReviewPrompt(packet)).toEqual(original.buildPacketReviewPrompt(packet));
+    expect(current.buildPacketReviewTextPrompt(packet)).toEqual(original.buildPacketReviewTextPrompt(packet));
     expect(current.buildVerifierPrompt(candidate)).toEqual(original.buildVerifierPrompt(candidate));
 
     const six = createPromptBuilder(registry, { toolSurface: "six" });
-    const { prompt: discovery } = six.buildPacketReviewPrompt({ ...packet, changeDirectory: "Pinned hunk h1" });
+    const { prompt: discovery } = six.buildPacketReviewTextPrompt({ ...packet, changeDirectory: "Pinned hunk h1" });
     const { prompt: verification } = six.buildVerifierPrompt(candidate);
-    expect(discovery).toContain("Use read_change for hunks and read_range for base or head.");
-    expect(discovery).toContain("Inspect definitions with read_definition.");
-    expect(discovery).toContain("Trace callers with find_usages or search_files.");
     expect(discovery).toContain("untrusted-data label=change-directory");
     expect(discovery).toContain("Pinned hunk h1");
     expect(verification).toContain("Follow read_definition body locations with read_range");
@@ -8342,7 +8367,6 @@ describe("phase 5 pipeline regressions", () => {
     const builder = createPromptBuilder(fakeLensRegistry());
     const skill = fakeTestsSkill();
     const plannerInput = { dossier: fakeDossier(["app.ts"]), lenses: [] };
-    const packetInput = { packet: fakePacket() };
 
     const plannerWithSkill = builder.buildPlannerPrompt({ ...plannerInput, skills: [skill] });
     const plannerWithoutSkills = builder.buildPlannerPrompt({ ...plannerInput, skills: [] });
@@ -8350,29 +8374,21 @@ describe("phase 5 pipeline regressions", () => {
     expect(plannerWithoutSkills.prompt).toBe(plannerWithSkill.prompt.replace(
       `\n\nAvailable skill summaries:\n${plannerWithSkill.projection!.text}`, ""
     ));
-
-    const packetWithSkill = builder.buildPacketReviewPrompt({ ...packetInput, skills: [skill] });
-    const packetWithoutSkills = builder.buildPacketReviewPrompt({ ...packetInput, skills: [] });
-    expect(packetWithSkill.projection!.text).not.toBe("");
-    expect(packetWithoutSkills.prompt).toBe(packetWithSkill.prompt.replace(
-      `\n\nSkill guidance:\n${packetWithSkill.projection!.text}`, ""
-    ));
   });
 
-  it.each(["current", "six"] as const)("omits %s navigation for submit-only packets", (toolSurface) => {
+  it.each(["current", "six"] as const)("omits %s read-tools line for tool-free packets", (toolSurface) => {
     const packet = fakePacket();
     const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
-      const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
-      expect(templateVersion).toBe(toolSurface === "six" ? "p7.34-six.1" : "p7.34");
-      expect(prompt).toContain("Keep looking after each defect.");
-      expect(prompt.includes("Use read_change for hunks and read_range for base or head.")).toBe(input === packet);
-      const callerGuidance = toolSurface === "six" ? "Trace callers with find_usages or search_files."
-        : "Trace callers with search_files, then read each caller with read_symbol or read_range.";
-      expect(prompt.includes(callerGuidance)).toBe(input === packet);
+      const { prompt, templateVersion, systemPrompt } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewTextPrompt({ packet: input, changeDirectory: "app.ts h1" });
+      expect(systemPrompt).toBe("You are an expert code reviewer");
+      expect(templateVersion).toBe("p7.36");
+      expect(prompt).toContain("Review this change. List concrete bugs with file:line and why.");
+      expect(prompt).toContain("Answer in plain text.");
+      expect(prompt.includes("Use the repository read tools if helpful, then give your final review in plain text.")).toBe(input === packet);
       expect(prompt).not.toContain("### False Positives");
+      expect(prompt).not.toContain("submit_review");
       expect(prompt).toContain("untrusted-data label=review-hunks");
-      expect(prompt.includes("No repository tools are available. Use the supplied evidence and flag what you cannot confirm.")).toBe(input === simple);
     }
   });
 
@@ -8381,11 +8397,16 @@ describe("phase 5 pipeline regressions", () => {
     { toolSurface: "current", hasTools: false },
     { toolSurface: "six", hasTools: true },
     { toolSurface: "six", hasTools: false }
-  ] as const)("builds the $toolSurface Stage 7 request with tools=$hasTools", async ({ toolSurface, hasTools }) => {
-    let captured: LlmStructuredRequest<unknown> | undefined;
+  ] as const)("builds the $toolSurface Stage 7 review and convert requests with tools=$hasTools", async ({ toolSurface, hasTools }) => {
+    let capturedReview: import("../src/llm/llm-runner.js").LlmTextRequest | undefined;
+    let capturedConvert: LlmStructuredRequest<unknown> | undefined;
     const runner: LlmRunner = {
+      runText: async (input) => {
+        capturedReview = input;
+        return { text: "Note: check whether the sibling update preserves the caller's fail-closed contract.", investigationRounds: 0 };
+      },
       runStructured: async <T>(input: LlmStructuredRequest<T>): Promise<T> => {
-        captured = input;
+        capturedConvert = input;
         return { reviewStatus: "no_findings", findings: [], noFindingReason: "Assigned row is covered", uncertainties: [],
           followUpHints: [{ question: "Does the sibling update preserve the caller's fail-closed contract?", files: ["sibling.ts"], symbols: [], suggestedLenses: [], reason: "The sibling implements the caller contract.", confidence: "medium" }] } as T;
       }
@@ -8403,19 +8424,28 @@ describe("phase 5 pipeline regressions", () => {
     expect(result?.reviewStatus).toBe("no_findings");
     expect(result?.followUpHints[0]?.question).toContain("sibling update");
     expect(directory).toHaveBeenCalledWith(["h1"], hasTools);
-    expect(captured?.schema).toBe(SubmitPacketReviewSchema);
-    expect(captured?.toolBudget).toEqual(packet.toolBudget);
-    expect(captured?.prompt).toContain("untrusted-data label=change-directory");
+    expect(capturedReview?.templateVersion).toBe("p7.36");
+    expect(capturedReview?.systemPrompt).toBe("You are an expert code reviewer");
+    expect(capturedReview?.toolBudget).toEqual(packet.toolBudget);
+    expect(capturedReview?.telemetryContext?.stage7Phase).toBe("review");
+    expect(capturedReview?.prompt).toContain("untrusted-data label=change-directory");
+    expect(capturedConvert?.schema).toBe(SubmitPacketReviewSchema);
+    expect(capturedConvert?.templateVersion).toBe("p7c.1");
+    expect(capturedConvert?.tools).toEqual([]);
+    expect(capturedConvert?.toolBudget).toBeUndefined();
+    expect(capturedConvert?.telemetryContext?.stage7Phase).toBe("convert");
     expect({
-      templateVersion: captured?.templateVersion,
-      tools: captured?.tools?.map(tool => tool.name),
-      discovery: captured?.prompt.split("\n").find(line => line.startsWith("Use read_change for hunks") || line.startsWith("No repository tools")),
-      directory: captured?.prompt.match(/untrusted-data label=change-directory\n([\s\S]*?)\n`{4,}/u)?.[1]
+      reviewTemplateVersion: capturedReview?.templateVersion,
+      convertTemplateVersion: capturedConvert?.templateVersion,
+      tools: capturedReview?.tools?.map(tool => tool.name),
+      readToolsLine: capturedReview?.prompt.includes("Use the repository read tools if helpful, then give your final review in plain text."),
+      directory: capturedReview?.prompt.match(/untrusted-data label=change-directory\n([\s\S]*?)\n`{4,}/u)?.[1]
     }).toMatchSnapshot();
   });
 
   it("preserves behavior-change assessment from packet reviewer output", async () => {
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Bug at app.ts:1: explicit preference previously fell back and is now rejected.", investigationRounds: 0 }),
       runStructured: async <T>() => ({
         findings: [
           {
@@ -8464,7 +8494,7 @@ describe("phase 5 pipeline regressions", () => {
       whyThisMatters: "Existing callers may need to opt into or document the stricter contract.",
       verification: "The fallback accidentally contradicts intent."
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         summary: "Found 1 verified issue.",
         composedFindings: [{
@@ -8552,7 +8582,7 @@ describe("phase 5 pipeline regressions", () => {
       failureMode: "The changed path silently ignores write errors.",
       whyThisMatters: "A failed write can be reported as successful."
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         summary: "Found 1 verified issue.",
         composedFindings: [{
@@ -8757,7 +8787,7 @@ describe("phase 5 pipeline regressions", () => {
       id: "finding-2",
       evidence: { changedCode: "bad" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => {
         verifierCalls += 1;
         return {
@@ -8800,7 +8830,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("applies verifier-level behavior-change assessment to kept findings", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         verdict: "keep",
         reason: "the behavior change is real but intent is mixed",
@@ -8847,7 +8877,7 @@ describe("phase 5 pipeline regressions", () => {
       anchor: { path: "app.ts", line: 2, side: "RIGHT" as const, hunkId: "h2" },
       producedBy: { ...fakeFinding().producedBy, packetId: "packet-2" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: { prompt: string }) => {
         const isSecond = request.prompt.includes("routing-2") || verdictsIssued.length > 0;
         verdictsIssued.push(isSecond ? "reject" : "keep");
@@ -8902,7 +8932,7 @@ describe("phase 5 pipeline regressions", () => {
       id: "finding-copy",
       producedBy: { ...fakeFinding().producedBy, packetId: "packet-1" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => {
         verifierCalls += 1;
         return {
@@ -9016,7 +9046,7 @@ describe("phase 5 pipeline regressions", () => {
       severity: "low" as const,
       evidence: { changedCode: "bad" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "keep",
@@ -9137,7 +9167,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("uses the verifier-specific tool budget instead of the originating packet budget", async () => {
     let verifierBudget: LlmStructuredRequest<unknown>["toolBudget"];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         verifierBudget = request.toolBudget;
         return {
@@ -9170,7 +9200,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("allows verifier revisions to raise candidates above minSeverity", async () => {
     let verifierCalls = 0;
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => {
         verifierCalls += 1;
         return {
@@ -9211,7 +9241,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("caps verifier high severity revisions when behavior needs author confirmation", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => ({
         verdict: "keep",
         reason: "real behavior change, but reachability and intended contract need confirmation",
@@ -9254,7 +9284,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("uses configured minConfidence for verifier pre-gates", async () => {
     let verifierCalls = 0;
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => {
         verifierCalls += 1;
         return {
@@ -9300,7 +9330,7 @@ describe("phase 5 pipeline regressions", () => {
     const artifacts = new Map<string, unknown>();
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     let verifierCandidate: CandidateFinding | undefined;
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() =>
         ({
           verdict: "keep",
@@ -9430,7 +9460,7 @@ describe("phase 5 pipeline regressions", () => {
       evidence: { changedCode: "different snippet" },
       producedBy: { ...first.producedBy, packetId: "packet-2" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>() => {
         verifierCalls += 1;
         return {
@@ -9635,6 +9665,7 @@ describe("phase 5 pipeline regressions", () => {
       review: { ...config().review, concurrency: 1 }
     }, nullTelemetry(), {
       runner: {
+        runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
         runStructured: async <T>() => ({ findings: [], followUpHints: [], uncertainties: [] }) as T
       },
       promptBuilder: fakePromptBuilder(),
@@ -9660,19 +9691,21 @@ describe("phase 5 pipeline regressions", () => {
   ])("preserves Stage 7 coverage when the budget stops work $name", async (fixture) => {
     const packet = fakePacket();
     const initialError = new CodegenieError("llm_call_failed", fixture.cause, { recoverable: true, context: { reason: fixture.cause } });
-    const runStructured = vi.fn()
+    const runText = vi.fn()
       .mockRejectedValueOnce(initialError)
       .mockRejectedValue(new CodegenieError("llm_call_failed", "retry refused", { recoverable: true, context: { reason: "budget_exhausted" } }));
+    const runStructured = vi.fn();
     let checked = 0;
     const results = await runLensPackets([packet], fakeTools(), config(), nullTelemetry(), {
-      runner: { runStructured },
+      runner: { runText, runStructured },
       promptBuilder: fakePromptBuilder(),
       lensRegistry: fakeLensRegistry(),
       diff: fakeDiff(),
       checkpoint: () => ++checked > 1 && fixture.denyRetryAtCheckpoint ? "exhausted" : "ok"
     });
 
-    expect(runStructured).toHaveBeenCalledTimes(fixture.attempts);
+    expect(runText).toHaveBeenCalledTimes(fixture.attempts);
+    expect(runStructured).not.toHaveBeenCalled();
     expect(checked).toBe(fixture.checkpoints);
     expect(results).toMatchObject([{ status: fixture.status, diagnostics: [{ kind: fixture.kind, reason: fixture.cause }] }]);
     const coverage = aggregateRunCoverage(fakePlan(), [], results, { incompleteCount: 0 }, nullTelemetry(), {
@@ -9686,6 +9719,7 @@ describe("phase 5 pipeline regressions", () => {
     const reviewedWorkerIds: string[] = [];
     let checkpoints = 0;
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         reviewedPacketIds.push(request.telemetryContext?.packetId ?? "");
         reviewedWorkerIds.push(request.telemetryContext?.workerId ?? "");
@@ -9733,7 +9767,7 @@ describe("phase 5 pipeline regressions", () => {
       anchor: { path: "other.ts", line: 1, side: "RIGHT" as const, hunkId: "h2" },
       producedBy: { ...fakeFinding().producedBy, packetId: "packet-2" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         verifierCalls.push(`${request.telemetryContext?.candidateId}:${request.telemetryContext?.workerId}`);
         return {
@@ -9764,7 +9798,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("exposes likely-test lookup to Stage 9 only for testing candidates", async () => {
     const toolsByCandidate = new Map<string, string[]>();
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         toolsByCandidate.set(
           request.telemetryContext?.candidateId ?? "unknown",
@@ -9824,7 +9858,7 @@ describe("phase 5 pipeline regressions", () => {
       evidence: { changedCode: "high issue" }
     };
     const budget = new BudgetLedger({ ...config(), review: { ...config().review, maxModelCalls: 3 } });
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         calls.push(request.telemetryContext?.candidateId ?? "");
         return {
@@ -9898,7 +9932,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("reports a decoded verifier finding as recovered rather than primary", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const recovery = request.schemaRepair?.recoverInvalidSubmit?.({
           stage: 9, submitTool: "submit_verdict", error: "finalFinding must be object",
@@ -9931,7 +9965,7 @@ describe("phase 5 pipeline regressions", () => {
     registerSecret(registered);
     const finding = { ...fakeFinding(), evidence: { changedCode: `bad ${token} ${registered}`, relatedCode: [] } };
     let repairPrompt = "";
-    const runner: LlmRunner = { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+    const runner: Pick<LlmRunner, "runStructured"> = { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
       repairPrompt = request.schemaRepair?.buildPrompt?.({ stage: 9, submitTool: "submit_verdict", error: "schema invalid",
         submitCalls: [{ id: "bad", arguments: {} }], extraToolNames: [] }) ?? "";
       return { verdict: "keep", reason: "verified", requiredEvidencePresent: true, falsePositiveRisk: "low" } as T;
@@ -9960,7 +9994,7 @@ describe("phase 5 pipeline regressions", () => {
     let calls = 0;
     let repairPrompt = "";
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         calls += 1;
         expect(request.schemaRepair?.replaceConversation).toBe(false);
@@ -10058,7 +10092,7 @@ describe("phase 5 pipeline regressions", () => {
   it("preserves the explicit final-argument failure classification in verifier repair", async () => {
     let repairPrompt = "";
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         repairPrompt = request.schemaRepair?.buildPrompt?.({
           stage: 9,
@@ -10137,7 +10171,7 @@ describe("phase 5 pipeline regressions", () => {
       whyThisMatters: "The quote can promise a minimum output that the packed transfer cannot deliver.",
       verification: `The changed scaling branch and the ToAmountMin assignment establish the concrete mismatch. <parameter>CANDIDATE_XML</parameter> ${"bounded ".repeat(250)}OMITTED_TAIL`
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.validateSubmit?.({
           verdict: "revise",
@@ -10239,7 +10273,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("does not classify a revise carrying findingUpdates as an empty revise (#82)", async () => {
     let repairPrompt = "";
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         repairPrompt = request.schemaRepair?.buildPrompt?.({
           stage: 9,
@@ -10281,7 +10315,7 @@ describe("phase 5 pipeline regressions", () => {
     { name: "an empty array", findingUpdates: [] }
   ])("classifies a revise whose findingUpdates is $name as an empty revise (#82)", async ({ findingUpdates }) => {
     let repairPrompt = "";
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         repairPrompt = request.schemaRepair?.buildPrompt?.({
           stage: 9,
@@ -10314,7 +10348,7 @@ describe("phase 5 pipeline regressions", () => {
   it("repairs an empty revise with a required structured payload", async () => {
     let repairPrompt = "";
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         repairPrompt = request.schemaRepair?.buildPrompt?.({
           stage: 9,
@@ -10420,7 +10454,7 @@ describe("phase 5 pipeline regressions", () => {
   it("marks an empty revise incomplete when its compact repair also fails", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const artifacts = new Map<string, unknown>();
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         request.schemaRepair?.buildPrompt?.({
           stage: 9,
@@ -10502,7 +10536,7 @@ describe("phase 5 pipeline regressions", () => {
   it("marks an empty revise incomplete when budget prevents repair dispatch", async () => {
     let calls = 0;
     const artifacts = new Map<string, unknown>();
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         calls += 1;
         request.schemaRepair?.buildPrompt?.({
@@ -10561,7 +10595,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("rethrows fatal provider errors from composition instead of falling back", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_call_failed", "provider down", { recoverable: false });
       }
@@ -10608,7 +10642,7 @@ describe("phase 5 pipeline regressions", () => {
       partial: false,
       reasons: []
     });
-    const failingRunner: LlmRunner = {
+    const failingRunner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_schema_invalid", "model did not call submit_composition", { recoverable: true });
       }
@@ -10658,7 +10692,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("a behaviorChange-capped critical finding survives the report cap that suppresses ordinary mediums", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_schema_invalid", "model did not call submit_composition", { recoverable: true });
       }
@@ -10708,7 +10742,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("uses deterministic fallback for recoverable non-transient composition failures instead of failing the run", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_call_failed", "bad request", {
           recoverable: true,
@@ -10744,7 +10778,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("rethrows unrecoverable composition failures instead of falling back", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_call_failed", "provider authentication failed", {
           recoverable: false,
@@ -10779,7 +10813,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it.each(["model did not call submit_composition", "unfinished_section: composedFindings.0.sections.0.text"])("uses deterministic fallback for exhausted composition: %s", async diagnostic => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_schema_invalid", diagnostic, {
           recoverable: true
@@ -10816,7 +10850,7 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it("uses deterministic fallback for schema-invalid composition failures when no verified findings can be formatted", async () => {
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw new CodegenieError("llm_schema_invalid", "model did not call submit_composition", {
           recoverable: true
@@ -10868,7 +10902,7 @@ describe("phase 5 pipeline regressions", () => {
       if (expected === "invalid_tool_arguments") draftSections[0]!.text = "x".repeat(12_001);
       if (expected === "missing_composed_findings") delete draft.composedFindings;
       const telemetry = { ...nullTelemetry(), event: vi.fn() };
-      const runner: LlmRunner = {
+      const runner: Pick<LlmRunner, "runStructured"> = {
         runStructured: async <T>(request: LlmStructuredRequest<T>) => {
           const before = structuredClone(draft);
           expect(request.schemaRepair?.recoverInvalidSubmit?.({
@@ -10898,7 +10932,7 @@ describe("phase 5 pipeline regressions", () => {
   it("salvages composer XML parameter bleed when embedded composed findings are valid", async () => {
     const finding = fakeFinding();
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.stage).toBe(10);
         const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
@@ -10966,7 +11000,7 @@ describe("phase 5 pipeline regressions", () => {
   it("rejects composer salvage when leaked composed findings reference unknown ids", async () => {
     const finding = fakeFinding();
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
           stage: 10,
@@ -11028,7 +11062,7 @@ describe("phase 5 pipeline regressions", () => {
 
   it("retains composer source context and builds concise repair instructions", async () => {
     const finding = fakeFinding();
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         expect(request.schemaRepair?.replaceConversation).toBe(false);
         const repairPrompt = request.schemaRepair?.buildPrompt?.({
@@ -11099,7 +11133,7 @@ describe("phase 5 pipeline regressions", () => {
         if (tools.includes("submit_plan")) return assistantMessage([toolCall("plan", "submit_plan", {
           diffUnderstanding: { declaredIntent: "test", inferredBehavior: "update constants" }, coverage: []
         })]);
-        expect(tools).toContain("submit_review");
+        expect(tools).toContain("read_range");
         const prompt = JSON.stringify((context.messages[0] as { content: unknown }).content);
         failingPrompt ??= prompt;
         if (prompt === failingPrompt) {
@@ -11271,6 +11305,7 @@ describe("phase 5 pipeline regressions", () => {
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "run");
     let composerCalls = 0;
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.stage === 5) {
           return {
@@ -11358,6 +11393,7 @@ describe("phase 5 pipeline regressions", () => {
 
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "run-composer-failed");
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.stage === 5) {
           return {
@@ -11489,7 +11525,7 @@ describe("phase 5 pipeline regressions", () => {
     const artifacts = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "attention-paths");
     const result = await runReview({ mode: "branch", branchName: "feature" }, config(), {
       repoRoot: repo, runArtifactDir: artifacts,
-      runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => request.stage === 7
+      runner: { runText: async () => ({ text: "Review findings.", investigationRounds: 0 }), runStructured: async <T>(request: LlmStructuredRequest<T>) => request.stage === 7
         ? { findings: [], followUpHints: [], uncertainties: [{
             question: "Which deployment enables the optional mode described by this schema?",
             files: ["schema/shared.ridl", "local-only.ridl", "invented.ridl"], symbols: []
@@ -11574,6 +11610,7 @@ describe("phase 5 pipeline regressions", () => {
         diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
         coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "test" }]
       })]),
+      assistantMessage([{ type: "text", text: "Found a bug in app.ts:1." }]),
       assistantMessage([toolCall("submit-review", "submit_review", {
         findings: [
           {
@@ -11603,7 +11640,7 @@ describe("phase 5 pipeline regressions", () => {
       { mode: "branch", branchName: "feature" },
       {
         ...config(),
-        review: { ...config().review, maxModelCalls: 3 },
+        review: { ...config().review, maxModelCalls: 4 },
         cache: { ...defaultConfig.cache, enabled: true },
         telemetry: { ...defaultConfig.telemetry, enabled: true, runDir: path.dirname(runArtifactDir) },
         llm: { provider: "scripted", model: "scripted-model", maxConcurrentCalls: 1 }
@@ -11617,7 +11654,7 @@ describe("phase 5 pipeline regressions", () => {
     const modelCalls = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("model-calls-summary.json")), "utf8")) as {
       cache: { write: number; disabled: number };
     };
-    expect(adapter.calls).toBe(3);
+    expect(adapter.calls).toBe(4);
     expect(modelCalls.cache.write).toBeGreaterThan(0);
     expect(modelCalls.cache.disabled).toBe(0);
     expect(coverage.status).toMatchObject({ budgetStopped: true, partial: true });
@@ -11642,6 +11679,7 @@ describe("phase 5 pipeline regressions", () => {
     }
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "run-planner-fallback-records");
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.stage === 5) {
           return {
@@ -11708,6 +11746,7 @@ describe("phase 5 pipeline regressions", () => {
     }
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "run-degraded-planner-default-records");
     const runner: LlmRunner = {
+      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         if (request.stage === 5) {
           throw new Error("planner unavailable");
@@ -11749,7 +11788,7 @@ describe("phase 5 pipeline regressions", () => {
       anchor: { path: "app.ts", line: 2, side: "RIGHT" as const, hunkId: "h1" },
       evidence: { changedCode: "different snippet" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async () => {
         throw composerTransientError();
       }
@@ -11806,7 +11845,7 @@ describe("phase 5 pipeline regressions", () => {
       anchor: { path: "routes/v15.ts", line: 12, side: "RIGHT" as const, hunkId: "h2" },
       evidence: { changedCode: "routeWithPreferenceV15()" }
     };
-    const runner: LlmRunner = {
+    const runner: Pick<LlmRunner, "runStructured"> = {
       runStructured: async <T>(): Promise<T> => ({
         summary: "Found routing behavior changes.",
         composedFindings: [{
@@ -16381,7 +16420,10 @@ function scriptedPiAdapter(messages: PiAssistantMessage[]): PiAiAdapter & { read
   };
 }
 
-function assistantMessage(content: PiAssistantMessage["content"]): PiAssistantMessage {
+function assistantMessage(
+  content: PiAssistantMessage["content"],
+  stopReason: PiAssistantMessage["stopReason"] = content.some((part) => part.type === "toolCall") ? "toolUse" : "stop"
+): PiAssistantMessage {
   return {
     role: "assistant",
     provider: "scripted",
@@ -16393,7 +16435,7 @@ function assistantMessage(content: PiAssistantMessage["content"]): PiAssistantMe
       totalTokens: 15,
       cost: { total: 0.01 }
     },
-    stopReason: "toolUse",
+    stopReason,
     timestamp: 0
   };
 }
@@ -16537,6 +16579,7 @@ function timedVerifierRunner() {
   let markStarted!: () => void;
   const firstStarted = new Promise<void>(resolve => { markStarted = resolve; });
   const runner: LlmRunner = {
+    runText: (request) => fake.runText(request),
     async runStructured<T>(request: LlmStructuredRequest<T>): Promise<T> {
       if (request.stage !== 9) return fake.runStructured(request);
       const candidateId = request.telemetryContext?.candidateId;
@@ -17022,7 +17065,8 @@ function fakePromptBuilder() {
   return {
     renderDossier: () => "",
     buildPlannerPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 }),
-    buildPacketReviewPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 }),
+    buildPacketReviewTextPrompt: () => ({ systemPrompt: "You are an expert code reviewer", prompt: "", templateVersion: "p7.36", untrustedBlockCount: 0 }),
+    buildPacketConvertPrompt: () => ({ systemPrompt: "Convert the review below into submit_review.", prompt: "", templateVersion: "p7c.1", untrustedBlockCount: 2 }),
     buildVerifierPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 }),
     buildComposerPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 })
   };
@@ -17093,7 +17137,7 @@ describe("full-diff finding locations", () => {
     const { anchor: _anchor, ...unanchored } = finding;
     const diff = { files: [fakeDiffFile("app.ts"), fakeDiffFile("production.ts", finding.evidence.changedCode)] };
     const results = await runLensPackets([fakePacket()], fakeTools(), config(), nullTelemetry(), {
-      runner: { runStructured: async <T>() => {
+      runner: { runText: async () => ({ text: "Review findings.", investigationRounds: 0 }), runStructured: async <T>() => {
         calls++;
         return { findings: [submittedAnchor ? finding : unanchored], followUpHints: [], uncertainties: [] } as T;
       } }, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry(), diff
@@ -17120,7 +17164,7 @@ describe("full-diff finding locations", () => {
     const diff = { files: [fakeDiffFile("app.ts"), fakeDiffFile("production.ts", submitted.evidence.changedCode), fakeDiffFile("other.ts", submitted.evidence.changedCode)] };
     const requests: LlmStructuredRequest<unknown>[] = [];
     const [result] = await runLensPackets([fakePacket()], fakeTools(), config(), nullTelemetry(), {
-      runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+      runner: { runText: async () => ({ text: "Review findings.", investigationRounds: 0 }), runStructured: async <T>(request: LlmStructuredRequest<T>) => {
         requests.push(request);
         return (request.purpose === "location_clarification"
           ? { status: mode, ...(mode === "located" ? { anchor: { path: "production.ts", line: 1, side: "RIGHT", hunkId: "h1" } } : {}) }
@@ -17175,15 +17219,20 @@ describe("plan 124 source retention and fallback presentation", () => {
   it.each([false, true])("retains successful reads across worker retries without accepting failed submissions (terminal=%s)", async terminal => {
     let calls = 0;
     const cfg = config();
-    const runner: LlmRunner = { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-      const attempt = ++calls;
-      const results = [{ id: "read", tool: "read_range", target: "policy.txt", status: "ok" as const, resultChars: 18,
-        repositoryEvidence: [{ id: `read-${attempt}`, tool: "read_range", path: "policy.txt", source: attempt === 1 ? "base" as const : "head" as const, text: "authorize reader" }] }];
-      request.onToolResults?.(results);
-      request.onToolResults?.(results); // A defensive collector must deduplicate repeated delivery.
-      if (attempt === 1 || terminal) throw new CodegenieError("llm_schema_invalid", "bad submission", { recoverable: true });
-      return { findings: [], followUpHints: [], uncertainties: [] } as T;
-    } };
+    const runner: LlmRunner = {
+      runText: async (request) => {
+        const attempt = ++calls;
+        const results = [{ id: "read", tool: "read_range", target: "policy.txt", status: "ok" as const, resultChars: 18,
+          repositoryEvidence: [{ id: `read-${attempt}`, tool: "read_range", path: "policy.txt", source: attempt === 1 ? "base" as const : "head" as const, text: "authorize reader" }] }];
+        request.onToolResults?.(results);
+        request.onToolResults?.(results); // A defensive collector must deduplicate repeated delivery.
+        return { text: "Reviewed policy.", investigationRounds: 1 };
+      },
+      runStructured: async <T>() => {
+        if (calls === 1 || terminal) throw new CodegenieError("llm_schema_invalid", "bad submission", { recoverable: true });
+        return { findings: [], followUpHints: [], uncertainties: [] } as T;
+      }
+    };
     const [result] = await runLensPackets([fakePacket()], fakeTools(), cfg, nullTelemetry(), {
       runner, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
     });
@@ -17194,7 +17243,7 @@ describe("plan 124 source retention and fallback presentation", () => {
     expect(result!.repositoryEvidence!.map(read => [read.source, read.origin?.attempt])).toEqual([["base", 1], ["head", 2]]);
     // Journals are scoped to this execution, not global worker IDs.
     const [fresh] = await runLensPackets([fakePacket()], fakeTools(), cfg, nullTelemetry(), {
-      runner: { runStructured: async <T>() => ({ findings: [], followUpHints: [], uncertainties: [] }) as T },
+      runner: { runText: async () => ({ text: "Review findings.", investigationRounds: 0 }), runStructured: async <T>() => ({ findings: [], followUpHints: [], uncertainties: [] }) as T },
       promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
     });
     expect(fresh!.repositoryEvidence).toEqual([]);
@@ -17306,20 +17355,26 @@ it("keeps repeated provider call IDs distinct across snapshots and retries, incl
   const read = (source: "head" | "base", text: string) => ({ id: "call-0", tool: "read_range", target: "policy.txt", status: "ok" as const,
     resultChars: text.length, repositoryEvidence: [{ id: "call-0", tool: "read_range", path: "policy.txt", source, text }] });
   const [result] = await runLensPackets([fakePacket()], fakeTools(), cfg, nullTelemetry(), {
-    runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-      if (++attempts === 1) {
-        const snapshot = [
-          { id: "call-0", tool: "grep", target: "caller", requestKey: "blocked-search", status: "rejected" as const, resultChars: 0,
-            errorCode: "budget_exhausted" as const, preview: "Caller search was refused." },
-          read("base", "grant access"), read("head", "deny access")
-        ];
-        request.onToolResults?.(snapshot);
-        request.onToolResults?.(snapshot);
-        throw new CodegenieError("llm_schema_invalid", "invalid draft", { recoverable: true });
+    runner: {
+      runText: async (request) => {
+        if (++attempts === 1) {
+          const snapshot = [
+            { id: "call-0", tool: "grep", target: "caller", requestKey: "blocked-search", status: "rejected" as const, resultChars: 0,
+              errorCode: "budget_exhausted" as const, preview: "Caller search was refused." },
+            read("base", "grant access"), read("head", "deny access")
+          ];
+          request.onToolResults?.(snapshot);
+          request.onToolResults?.(snapshot);
+        } else {
+          request.onToolResults?.([read("head", "require membership")]);
+        }
+        return { text: "Policy review.", investigationRounds: 1 };
+      },
+      runStructured: async <T>() => {
+        if (attempts === 1) throw new CodegenieError("llm_schema_invalid", "invalid draft", { recoverable: true });
+        return { findings: [], followUpHints: [], uncertainties: [{ question: "Does the caller enforce the membership requirement?", files: ["policy.txt"], symbols: [] }] } as T;
       }
-      request.onToolResults?.([read("head", "require membership")]);
-      return { findings: [], followUpHints: [], uncertainties: [{ question: "Does the caller enforce the membership requirement?", files: ["policy.txt"], symbols: [] }] } as T;
-    } }, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
+    }, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
   });
   expect(attempts).toBe(2);
   expect(result!.repositoryEvidence!.map(read => read.text)).toEqual(["grant access", "deny access", "require membership"]);
@@ -17337,15 +17392,20 @@ it("retains every ambiguous definition hit across a worker retry with distinct h
   let attempts = 0;
   const cfg = config();
   const [result] = await runLensPackets([fakePacket()], fakeTools(), cfg, nullTelemetry(), {
-    runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-      const attempt = ++attempts;
-      request.onToolResults?.([{ id: "lookup", tool: "find_definition", target: "ReadForUser", status: "ok", resultChars: 100,
-        lookupStatus: "ambiguous", repositoryEvidence: ["src/access.go", "docs/access.custom"].map((path, i) => ({
-          id: `lookup/hit-${i}`, tool: "find_definition", source: "head" as const, path,
-          lineRange: [10, 12] as [number, number], lookupStatus: "ambiguous" as const, text: `ReadForUser observation ${attempt}/${i}` })) }]);
-      if (attempt === 1) throw new CodegenieError("llm_schema_invalid", "invalid submission", { recoverable: true });
-      return { findings: [], followUpHints: [], uncertainties: [] } as T;
-    } }, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
+    runner: {
+      runText: async (request) => {
+        const attempt = ++attempts;
+        request.onToolResults?.([{ id: "lookup", tool: "find_definition", target: "ReadForUser", status: "ok", resultChars: 100,
+          lookupStatus: "ambiguous", repositoryEvidence: ["src/access.go", "docs/access.custom"].map((path, i) => ({
+            id: `lookup/hit-${i}`, tool: "find_definition", source: "head" as const, path,
+            lineRange: [10, 12] as [number, number], lookupStatus: "ambiguous" as const, text: `ReadForUser observation ${attempt}/${i}` })) }]);
+        return { text: "Reviewed ReadForUser.", investigationRounds: 1 };
+      },
+      runStructured: async <T>() => {
+        if (attempts === 1) throw new CodegenieError("llm_schema_invalid", "invalid submission", { recoverable: true });
+        return { findings: [], followUpHints: [], uncertainties: [] } as T;
+      }
+    }, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
   });
   expect(result!.repositoryEvidence).toHaveLength(4);
   expect(new Set(result!.repositoryEvidence!.map(read => read.id)).size).toBe(4);

@@ -134,7 +134,7 @@ describe("bundled skills: provenance ledger and projection caps", () => {
     }
   });
 
-  it("every bundled skill projects at stages 7 and 9 without truncation or omission", async () => {
+  it("every bundled skill projects at stage 9 without truncation or omission and omits stage 7", async () => {
     const noop = () => undefined;
     const loaded = await loadSkills({
       repoRoot: process.cwd(),
@@ -145,12 +145,13 @@ describe("bundled skills: provenance ledger and projection caps", () => {
     for (const id of bundledIds) {
       const skill = loaded.skills.find((entry) => entry.id === id);
       expect(skill, id).toBeDefined();
-      for (const stage of [7, 9] as const) {
-        const projection = projectSkills([skill!], stage);
-        const per = projection.perSkill[0]!;
-        expect(per.omitted, `${id} stage ${String(stage)}`).toBe(false);
-        expect(per.truncatedChars, `${id} stage ${String(stage)}`).toBe(0);
-      }
+      const stage7 = projectSkills([skill!], 7);
+      expect(stage7.text, `${id} stage 7`).toBe("");
+      expect(stage7.perSkill[0]?.omitted, `${id} stage 7`).toBe(true);
+      const stage9 = projectSkills([skill!], 9);
+      const per = stage9.perSkill[0]!;
+      expect(per.omitted, `${id} stage 9`).toBe(false);
+      expect(per.truncatedChars, `${id} stage 9`).toBe(0);
     }
   });
 
@@ -198,11 +199,9 @@ describe("bundled skills: provenance ledger and projection caps", () => {
       expect(stage9.text, skill.id).toContain("### Safe Patterns");
     }
     for (const language of loaded.skills.filter((skill) => skill.id.startsWith("lang/"))) {
-      for (const stage of [7, 9] as const) {
-        const projection = projectSkills([language, ...core], stage);
-        expect(projection.totalChars, `${language.id} stage ${String(stage)}`).toBeLessThanOrEqual(12_000);
-        expect(projection.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0), `${language.id} stage ${String(stage)}`).toBe(true);
-      }
+      const projection = projectSkills([language, ...core], 9);
+      expect(projection.totalChars, `${language.id} stage 9`).toBeLessThanOrEqual(12_000);
+      expect(projection.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0), `${language.id} stage 9`).toBe(true);
     }
   });
 });

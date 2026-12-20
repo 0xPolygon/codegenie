@@ -41,7 +41,7 @@ type PlannerOptions = {
 };
 
 type RunPlannerOptions = {
-  runner: LlmRunner;
+  runner: Pick<LlmRunner, "runStructured">;
   promptBuilder: PromptBuilder;
   lenses: LensDescriptor[];
   skills: Skill[];

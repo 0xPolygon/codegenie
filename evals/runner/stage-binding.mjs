@@ -19,7 +19,12 @@ export function assertStageBinding(effectiveLLM, expectedCalls, modelCalls, read
   if (!Array.isArray(modelCalls)) throw new Error('effective stage binding missing');
   const { provider, modelId, reasoning } = reviewStageSelection(effectiveLLM);
   const initial = expected.filter((call) => call.kind === 'initial' && call.purpose === undefined);
-  if (initial.length !== 1 || initial[0].provider !== provider || initial[0].modelId !== modelId || initial[0].reasoningSelected !== reasoning ||
+  const legacyInitial = initial.length === 1 && initial[0].stage7Phase === undefined;
+  const phasedInitial = initial.length === 2 &&
+    initial.some((call) => call.stage7Phase === 'review') &&
+    initial.some((call) => call.stage7Phase === 'convert');
+  if ((!legacyInitial && !phasedInitial) ||
+      initial.some((call) => call.provider !== provider || call.modelId !== modelId || call.reasoningSelected !== reasoning) ||
       expected.some((call) => call.provider !== provider || call.modelId !== modelId)) throw new Error('effective stage binding mismatch');
   for (const row of modelCalls.filter((call) => call.stage === 7)) {
     let purpose = row.purpose;
@@ -27,7 +32,12 @@ export function assertStageBinding(effectiveLLM, expectedCalls, modelCalls, read
       if (typeof readDebug !== 'function' || readDebug(row.callId)?.request?.promptTemplateVersion !== 'location-clarification-v1') throw new Error('native stage binding mismatch');
       purpose = 'location_clarification';
     }
-    const matches = expected.filter((call) => call.kind === row.kind && (call.purpose ?? null) === (purpose ?? null));
+    const rowPhase = purpose === 'location_clarification' ? null : (row.stage7Phase ?? null);
+    const matches = expected.filter((call) =>
+      call.kind === row.kind &&
+      (call.purpose ?? null) === (purpose ?? null) &&
+      (call.stage7Phase ?? null) === rowPhase
+    );
     if (matches.length !== 1 || row.provider !== matches[0].provider || row.model !== matches[0].modelId ||
         row.reasoningSelected !== matches[0].reasoningSelected) throw new Error('native stage binding mismatch');
   }

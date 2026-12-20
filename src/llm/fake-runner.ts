@@ -1,5 +1,5 @@
 import type { CompositionSource } from "../pipeline/composition-content.js";
-import type { LlmRunner, LlmStructuredRequest } from "./llm-runner.js";
+import type { LlmRunner, LlmStructuredRequest, LlmTextRequest, LlmTextResult } from "./llm-runner.js";
 import type {
   CandidateFinding,
   Confidence,
@@ -40,7 +40,11 @@ export function createFakeRunner(): LlmRunner {
         default:
           return {} as T;
       }
-    }
+    },
+    runText: async (request: LlmTextRequest): Promise<LlmTextResult> => ({
+      text: fakePacketReviewText(request.prompt),
+      investigationRounds: 0
+    })
   };
 }
 
@@ -72,32 +76,71 @@ function fakePlan(prompt: string): unknown {
   };
 }
 
-function fakePacketReview(prompt: string): unknown {
+type FakePacketHeader = {
+  packetId?: string;
+  path?: string;
+  oldPath?: string;
+  hunks?: Array<{
+    id?: string;
+    base?: { start?: number; lines?: number };
+    head?: { start?: number; lines?: number };
+  }>;
+};
+
+function fakePacketReviewText(prompt: string): string {
   const packet = extractJsonBlock<ReviewPacket>(prompt, "review-hunks");
   if (!packet) {
+    return "No concrete bugs found.";
+  }
+  const sections: string[] = [];
+  const triggerLine = firstTriggeredLine(packet);
+  if (triggerLine) {
+    const loc = triggerLine.newLine !== undefined ? `${packet.path}:${triggerLine.newLine}` : packet.path;
+    sections.push(
+      `Bug at ${loc} (hunk ${triggerLine.hunk.hunkId}): deterministic fake finding.\n` +
+      `Changed code: ${triggerLine.content}`
+    );
+  }
+  const hasHint = packet.hunks.some((hunk) => hunk.contentWithLineNumbers.includes("CODEGENIE_FAKE_HINT"));
+  if (hasHint) {
+    sections.push(`Note: CODEGENIE_FAKE_HINT in ${packet.path} (lenses: ${packet.lenses.join(", ")}).`);
+  }
+  return sections.length > 0 ? sections.join("\n\n") : "No concrete bugs found.";
+}
+
+function fakePacketReview(prompt: string): unknown {
+  const header = extractJsonBlock<FakePacketHeader>(prompt, "packet-header");
+  const reviewText = extractTextBlock(prompt, "original-review");
+  if (!header?.path || reviewText === undefined) {
     return { findings: [], followUpHints: [], uncertainties: [] };
   }
 
-  const triggerLine = firstTriggeredLine(packet);
-  const findings = triggerLine
-    ? [
+  const bugMatch = reviewText.match(/^Bug at ([^\n]+?) \(hunk ([^)]+)\): deterministic fake finding\.\nChanged code: ([^\n]*)/mu);
+  const findings = bugMatch
+    ? (() => {
+      const loc = bugMatch[1] ?? header.path!;
+      const hunkId = bugMatch[2] ?? header.hunks?.[0]?.id;
+      const content = bugMatch[3] ?? "";
+      const lineMatch = loc.match(/:(\d+)$/u);
+      const newLine = lineMatch ? Number(lineMatch[1]) : undefined;
+      return [
         {
-          title: `Fake finding in ${packet.path}`,
-          severity: fakeSeverity(triggerLine.content),
-          confidence: fakeConfidence(triggerLine.content),
-          path: packet.path,
+          title: `Fake finding in ${header.path}`,
+          severity: fakeSeverity(content),
+          confidence: fakeConfidence(content),
+          path: header.path,
           anchor:
-            triggerLine.newLine !== undefined
+            newLine !== undefined && hunkId !== undefined
               ? {
-                  path: packet.path,
-                  line: triggerLine.newLine,
+                  path: header.path,
+                  line: newLine,
                   side: "RIGHT",
-                  hunkId: triggerLine.hunk.hunkId
+                  hunkId
                 }
               : undefined,
           category: "correctness",
           evidence: {
-            changedCode: triggerLine.content
+            changedCode: content
           },
           failureMode: "The fake runner was asked to produce a deterministic finding for this changed line.",
           whyThisMatters: "This exercises candidate, verification, composition, renderer, and artifact flow.",
@@ -105,19 +148,21 @@ function fakePacketReview(prompt: string): unknown {
           suggestedTest: "Keep a fixture that asserts this deterministic fake finding reaches the final review.",
           verification: "The trigger text appears in a changed line."
         }
-      ]
+      ];
+    })()
     : [];
 
-  const hasHint = packet.hunks.some((hunk) => hunk.contentWithLineNumbers.includes("CODEGENIE_FAKE_HINT"));
+  const hintMatch = reviewText.match(/^Note: CODEGENIE_FAKE_HINT in [^\n]+ \(lenses: ([^)]*)\)\./mu);
+  const hintLenses = hintMatch?.[1]?.split(",").map((lens) => lens.trim()).filter(Boolean) ?? defaultFakeLenses(header.path);
   return {
     findings,
-    followUpHints: hasHint
+    followUpHints: hintMatch
       ? [
           {
             question: "Check the fake follow-up hint path.",
-            files: [packet.path],
+            files: [header.path],
             symbols: [],
-            suggestedLenses: packet.lenses,
+            suggestedLenses: hintLenses,
             reason: "The packet contains CODEGENIE_FAKE_HINT.",
             confidence: "medium"
           }
@@ -226,26 +271,34 @@ function fakeConfidence(content: string): Confidence {
   return "medium";
 }
 
-function extractJsonBlock<T>(prompt: string, label: string): T | undefined {
+function extractTextBlock(prompt: string, label: string): string | undefined {
   const marker = `untrusted-data label=${label}`;
   const markerIndex = prompt.indexOf(marker);
   if (markerIndex === -1) {
     return undefined;
   }
-  const jsonStart = prompt.indexOf("\n", markerIndex);
-  if (jsonStart === -1) {
+  const contentStart = prompt.indexOf("\n", markerIndex);
+  if (contentStart === -1) {
     return undefined;
   }
-  const afterStart = jsonStart + 1;
+  const afterStart = contentStart + 1;
   const fenceStart = prompt.lastIndexOf("\n", markerIndex);
   const fence = fenceStart === -1 ? "" : prompt.slice(fenceStart + 1, markerIndex).trim().replace(/untrusted-data.*/u, "");
   const endPattern = fence && /^`+$/u.test(fence) ? `\n${fence}` : "\n````";
-  const jsonEnd = prompt.indexOf(endPattern, afterStart);
-  if (jsonEnd === -1) {
+  const contentEnd = prompt.indexOf(endPattern, afterStart);
+  if (contentEnd === -1) {
+    return undefined;
+  }
+  return prompt.slice(afterStart, contentEnd);
+}
+
+function extractJsonBlock<T>(prompt: string, label: string): T | undefined {
+  const raw = extractTextBlock(prompt, label);
+  if (raw === undefined) {
     return undefined;
   }
   try {
-    return JSON.parse(prompt.slice(afterStart, jsonEnd)) as T;
+    return JSON.parse(raw) as T;
   } catch {
     return undefined;
   }

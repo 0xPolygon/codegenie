@@ -47,26 +47,29 @@ describe('planner replay', () => {
         hunks: actualDossier.hunkIndex.flatMap((entry) => entry.hunkIds.map((hunkId) => ({ path: entry.path, hunkId }))) };
       const fake = createFakeRunner(), stages: number[] = [], secondDir = path.join(root, 'second');
       await runReview({ mode: 'head', baseRef: base, headRef: head }, cfg, { repoRoot: repo, runArtifactDir: secondDir, plannerReplay: replay,
-        runner: { runStructured: async <T>(request: Parameters<typeof fake.runStructured<T>>[0]) => { stages.push(request.stage); return fake.runStructured(request); } } });
+        runner: {
+          runStructured: async <T>(request: Parameters<typeof fake.runStructured<T>>[0]) => { stages.push(request.stage); return fake.runStructured(request); },
+          runText: async (request) => { stages.push(request.stage); return fake.runText(request); }
+        } });
       expect(stages).not.toContain(5); expect(stages).toContain(7);
       expect(readdirSync(path.join(secondDir, 'stages/06-packets/packets')).sort()).toEqual(readdirSync(path.join(firstDir, 'stages/06-packets/packets')).sort());
       const calls = vi.fn();
       await expect(runReview({ mode: 'head', baseRef: base, headRef: head }, cfg, { repoRoot: repo, runArtifactDir: path.join(root, 'bad'), plannerReplay: { ...replay, diffSHA256: '0'.repeat(64) },
-        runner: { runStructured: calls } })).rejects.toMatchObject({ code: 'config_error', context: { reason: 'binding_mismatch' } });
+        runner: { runStructured: calls, runText: calls } })).rejects.toMatchObject({ code: 'config_error', context: { reason: 'binding_mismatch' } });
       expect(calls).not.toHaveBeenCalled();
       const invalidPlan = { ...actualPlan, intentSignals: {} };
       const invalidCapture = JSON.stringify({ result: { plan: invalidPlan, plannerCoverage: { submittedEntries: 0, acceptedEntries: 0, acceptedUniqueHunks: 0, rejectedUnknownHunk: 0 }, degradedPlanning: false, chunked: false },
         telemetry: [{ kind: 'artifact', name: 'review-plan.json', data: invalidPlan }] });
       const invalidDir = path.join(root, 'invalid-intent');
       await expect(runReview({ mode: 'head', baseRef: base, headRef: head }, cfg, { repoRoot: repo, runArtifactDir: invalidDir,
-        plannerReplay: { ...replay, capture: invalidCapture, captureSHA256: sha256Hex(invalidCapture) }, runner: { runStructured: calls } }))
+        plannerReplay: { ...replay, capture: invalidCapture, captureSHA256: sha256Hex(invalidCapture) }, runner: { runStructured: calls, runText: calls } }))
         .rejects.toMatchObject({ code: 'config_error', context: { reason: 'binding_mismatch' } });
       expect(calls).not.toHaveBeenCalled();
       expect(existsSync(path.join(invalidDir, 'stages/06-packets/packets'))).toBe(false);
       expect(existsSync(path.join(invalidDir, 'stages/05-planner/review-plan.json'))).toBe(false);
       const emptyDir = path.join(root, 'empty');
       await expect(runReview({ mode: 'head', baseRef: head, headRef: head }, cfg, { repoRoot: repo, runArtifactDir: emptyDir, plannerReplay: replay,
-        runner: { runStructured: calls } })).rejects.toMatchObject({ code: 'config_error', context: { reason: 'binding_mismatch' } });
+        runner: { runStructured: calls, runText: calls } })).rejects.toMatchObject({ code: 'config_error', context: { reason: 'binding_mismatch' } });
       expect(calls).not.toHaveBeenCalled(); expect(existsSync(path.join(emptyDir, 'final-review.json'))).toBe(false);
       const normal = await runReview({ mode: 'head', baseRef: head, headRef: head }, cfg, { repoRoot: repo, runArtifactDir: path.join(root, 'normal-empty'), runner: createFakeRunner() });
       expect(normal.noFindings).toBe(true);

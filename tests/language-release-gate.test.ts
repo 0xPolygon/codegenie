@@ -73,29 +73,26 @@ describe("Plan 98 cross-language release gate", () => {
         fixture.lensId
       ]);
 
-      const stage7 = promptBuilder.buildPacketReviewPrompt({ packet, skills: selectedSkills });
+      const stage7 = promptBuilder.buildPacketReviewTextPrompt({ packet });
+      expect(stage7.prompt).not.toContain("Skill guidance:");
+      expect(stage7.projection).toBeUndefined();
       const stage9 = promptBuilder.buildVerifierPrompt({
         candidate: releaseCandidate(packet, fixture.lensId),
         originContext: packet.contextText,
         hunksText: packet.hunks[0]!.contentWithLineNumbers,
         skills: selectedSkills
       });
-      for (const [prompt, expectedMarker, excludedMarkers] of [
-        [stage7, fixture.stage7Marker, fixture.stage7ExcludedMarkers],
-        [stage9, fixture.stage9Marker, fixture.stage9ExcludedMarkers]
-      ] as const) {
-        expect(prompt.prompt).toContain(expectedMarker);
-        for (const marker of excludedMarkers) {
-          expect(prompt.prompt).not.toContain(marker);
-        }
-        expect(prompt.projection?.perSkill.map((entry) => entry.skillId)).toEqual([
-          "core/code-review",
-          "core/tests",
-          fixture.lensId
-        ]);
-        expect(prompt.projection?.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0)).toBe(true);
-        expect(prompt.projection?.totalChars).toBeLessThanOrEqual(12_000);
+      expect(stage9.prompt).toContain(fixture.stage9Marker);
+      for (const marker of fixture.stage9ExcludedMarkers) {
+        expect(stage9.prompt).not.toContain(marker);
       }
+      expect(stage9.projection?.perSkill.map((entry) => entry.skillId)).toEqual([
+        "core/code-review",
+        "core/tests",
+        fixture.lensId
+      ]);
+      expect(stage9.projection?.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0)).toBe(true);
+      expect(stage9.projection?.totalChars).toBeLessThanOrEqual(12_000);
     }
   });
 });

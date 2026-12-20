@@ -291,21 +291,20 @@ Exercise normal YAML list frontmatter.
   });
 
   it("projects skills deterministically and fences hostile backtick content safely", () => {
-    const longChecks = Array.from({ length: 220 }, (_, index) => `- check ${index}: validate a concrete failure mode.`).join("\n");
+    const longGuidance = Array.from({ length: 220 }, (_, index) => `- check ${index}: validate a concrete failure mode.`).join("\n");
     const skill = testSkill({
       id: "team/long",
-      checks: longChecks,
-      falsePositives: "Do not report theoretical issues.",
-      examples: "Report only reproducible defects."
+      falsePositives: longGuidance,
+      safePatterns: "Report only reproducible defects."
     });
     const harness = phase4Harness();
 
-    const first = projectSkills([skill], 7, { telemetry: harness.telemetry });
-    const second = projectSkills([skill], 7);
+    const first = projectSkills([skill], 9, { telemetry: harness.telemetry });
+    const second = projectSkills([skill], 9);
     expect(first).toEqual(second);
     expect(first.perSkill[0]).toMatchObject({
       skillId: "team/long",
-      includedSections: ["checks", "examples"],
+      includedSections: ["falsePositives", "safePatterns"],
       omitted: false
     });
     expect(first.perSkill[0]?.truncatedChars).toBeGreaterThan(0);
@@ -315,7 +314,7 @@ Exercise normal YAML list frontmatter.
     expect(harness.events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          stage: 7,
+          stage: 9,
           message: "skill_projection_truncated",
           data: expect.objectContaining({ skillId: "team/long", omitted: false })
         })
@@ -329,19 +328,18 @@ Exercise normal YAML list frontmatter.
   });
 
   it("keeps skill projection markers inside total caps and reports omissions", () => {
-    const longChecks = Array.from({ length: 240 }, (_, index) => `- check ${index}: validate a concrete failure mode.`).join("\n");
+    const longGuidance = Array.from({ length: 240 }, (_, index) => `- check ${index}: validate a concrete failure mode.`).join("\n");
     const skills = [0, 1, 2, 3].map((index) =>
       testSkill({
         id: `team/long-${index}`,
-        checks: longChecks,
-        falsePositives: "Do not report theoretical issues.",
-        examples: "Report only reproducible defects."
+        falsePositives: longGuidance,
+        safePatterns: "Report only reproducible defects."
       })
     );
     const harness = phase4Harness();
     const events: Array<{ skillId: string; omitted: boolean }> = [];
 
-    const projection = projectSkills(skills, 7, {
+    const projection = projectSkills(skills, 9, {
       telemetry: harness.telemetry,
       onEvent: (event) => events.push({ skillId: event.skillId, omitted: event.omitted })
     });
@@ -367,10 +365,10 @@ Exercise normal YAML list frontmatter.
   });
 
   it("records each projected skill once, including non-empty truncated skills", () => {
-    const longChecks = Array.from({ length: 240 }, (_, index) => `- check ${index}: validate a concrete failure mode.`).join("\n");
-    const long = testSkill({ id: "team/long", checks: longChecks });
-    const short = testSkill({ id: "team/short", checks: "- check the concrete failure" });
-    const projection = projectSkills([long, long, short], 7);
+    const longGuidance = Array.from({ length: 240 }, (_, index) => `- check ${index}: validate a concrete failure mode.`).join("\n");
+    const long = testSkill({ id: "team/long", falsePositives: longGuidance });
+    const short = testSkill({ id: "team/short", falsePositives: "- check the concrete failure" });
+    const projection = projectSkills([long, long, short], 9);
 
     expect(projection.perSkill.map((entry) => entry.skillId)).toEqual(["team/long", "team/short"]);
     expect(projection.perSkill[0]?.truncatedChars).toBeGreaterThan(0);
@@ -1514,10 +1512,16 @@ ${input.checks}
 `;
 }
 
-function testSkill(input: { id: string; checks: string; falsePositives?: string; examples?: string }): Skill {
-  const sections: Skill["sections"] = { checks: input.checks };
+function testSkill(input: { id: string; checks?: string; falsePositives?: string; safePatterns?: string; examples?: string }): Skill {
+  const sections: Skill["sections"] = {};
+  if (input.checks !== undefined) {
+    sections.checks = input.checks;
+  }
   if (input.falsePositives !== undefined) {
     sections.falsePositives = input.falsePositives;
+  }
+  if (input.safePatterns !== undefined) {
+    sections.safePatterns = input.safePatterns;
   }
   if (input.examples !== undefined) {
     sections.examples = input.examples;

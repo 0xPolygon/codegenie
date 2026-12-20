@@ -85,7 +85,13 @@ export async function runWorker(options, { fetchImpl = globalThis.fetch, workerC
     const fetchForCall = (call) => {
       const packetCall = packetBindings !== undefined && call.stage === 7 && call.purpose !== 'location_clarification';
       const expected = resolveExpectedCall(expectedCalls, call, packetBindings);
-      if (packetCall) packetCalls.push({ callId: call.callId, packetId: call.packetId, kind: call.kind, templateVersion: call.templateVersion });
+      if (packetCall) packetCalls.push({
+        callId: call.callId,
+        packetId: call.packetId,
+        kind: call.kind,
+        templateVersion: call.templateVersion,
+        ...(call.stage7Phase !== undefined ? { stage7Phase: call.stage7Phase } : {})
+      });
       const transport = makePhysicalTransport({ ledger, call, expected, attemptPrefix, fetchImpl, AdmissionError: TransportAdmissionError });
       const preflight = () => {
         if (integrity !== undefined) {

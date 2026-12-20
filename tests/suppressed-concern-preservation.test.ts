@@ -1007,7 +1007,7 @@ function extractFirstConcernId(prompt: string): string {
   return first.id;
 }
 
-function resolvingComposerRunner(findings: CandidateFinding[], supportingRef: string, unresolvedConcernId?: string): LlmRunner {
+function resolvingComposerRunner(findings: CandidateFinding[], supportingRef: string, unresolvedConcernId?: string): Pick<LlmRunner, "runStructured"> {
   return {
     runStructured: async <T>(req: LlmStructuredRequest<T>) => {
       const concernId = extractFirstConcernId(req.prompt);
