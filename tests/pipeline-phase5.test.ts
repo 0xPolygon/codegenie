@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"1ae84313080fcf66032d6b626f2df3574d96afddea0f3be3c60292c519249ad1"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"18afd8c26712e394fdab161e7f7620e4e8310f20d1c2329d2d0bb70168338ace"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -157,7 +157,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"0fce064e61942e24245eccf21383ebfe52e7d13d0c77011a0719d3dd18896f3f"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"15fd92d8e20370a85c756a12b28a70979dd68470dd2ae36bf667ef0201ccf2dc"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {
@@ -4766,7 +4766,7 @@ describe("phase 5 pipeline regressions", () => {
     }));
     for (const toolSurface of ["current", "six"] as const) {
       const built = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet, skills: [] });
-      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.27-six.1" : "p7.33");
+      expect(built.templateVersion).toBe(toolSurface === "six" ? "p7.35-six.1" : "p7.35");
       expect(built.prompt).toContain("Context loss: some patch text was omitted");
       expect(built.prompt).toContain(toolSurface === "six" ? "read_change using hunkId" : "read_diff_blocks using packetId");
       expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
@@ -8364,7 +8364,7 @@ describe("phase 5 pipeline regressions", () => {
     const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
       const { prompt, templateVersion } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewPrompt({ packet: input, skills: [fakeTestsSkill()], changeDirectory: "app.ts h1" });
-      expect(templateVersion).toBe(toolSurface === "six" ? "p7.26-six.1" : "p7.32");
+      expect(templateVersion).toBe(toolSurface === "six" ? "p7.34-six.1" : "p7.34");
       expect(prompt).toContain("Keep looking after each defect.");
       expect(prompt.includes("Use read_change for hunks and read_range for base or head.")).toBe(input === packet);
       const callerGuidance = toolSurface === "six" ? "Trace callers with find_usages or search_files."

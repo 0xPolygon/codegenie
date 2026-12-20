@@ -1036,7 +1036,10 @@ describe("stage 9 eval diagnostics and prompts", () => {
     }).prompt;
 
     expect(packetPrompt).toContain("Use high confidence for proven failures, medium for one unchecked fact and low for unclear intent or reachability.");
-    expect(packetPrompt).toContain("For docs, show how following the changed text gives a wrong or unsafe result.");
+    expect(packetPrompt).toContain("contradiction with inspected head code (or another statement in this change) is itself the wrong outcome—no further harm is needed");
+    expect(packetPrompt).toContain("including an unchanged doc comment on a symbol whose behavior the change altered");
+    expect(packetPrompt).toContain("Default severity low; raise only for false security or safety guarantees.");
+    expect(packetPrompt).not.toContain("For docs, show how following the changed text gives a wrong or unsafe result.");
     expect(verifierPrompt).toContain("As a final verification decision, assess each final suggestion");
     expect(verifierPrompt).toContain("Select one concrete supported remedy");
     expect(verifierPrompt).toContain("findingUpdates.suggestedFix containing only the supported branch");
@@ -1048,9 +1051,13 @@ describe("stage 9 eval diagnostics and prompts", () => {
     expect(verifierPrompt).toContain("explain the result in the existing assessment rationale");
     expect(verifierPrompt).toContain("Checking two values against their separate expected values");
     expect(verifierPrompt).toContain("A remedy-specific test may cover one explicitly identified alternative");
-    expect(verifierPrompt).toContain("specific instruction or decision the reader would get wrong");
-    expect(verifierPrompt).toContain("hypothetical monitoring/implementation mistake alone does not establish material impact");
-    expect(verifierPrompt).toContain("Read the surrounding example and corrective instructions");
+    expect(verifierPrompt).toContain("a statement is false when the inspected code at head contradicts it for a reachable case");
+    expect(verifierPrompt).toContain("Leaving out a detail the text never claims is not false.");
+    expect(verifierPrompt).toContain("Read the surrounding text and referenced code before calling a claim false; quote the exact claim and cite the inspected head source or executable example that contradicts it.");
+    expect(verifierPrompt).toContain("Keep confirmed false-at-head claims at severity low by default, raising severity only when the false claim is a security or safety guarantee.");
+    expect(verifierPrompt).toContain("Reject omissions and underspecification ('should also mention X'), future designs, external facts the repository cannot show, text that is true at head, and pure grammar or style preferences that do not change meaning.");
+    expect(verifierPrompt).toContain("(for documentation findings, the confirmed contradiction against inspected head code or another statement in the same change)");
+    expect(verifierPrompt).not.toContain("Do not promote wording-only corrections as findings");
     expect(verifierPrompt).toContain("do not assert downstream failure without support");
     expect(verifierPrompt).toContain("A supported fix does not make its test supported");
     expect(verifierPrompt).toContain("otherwise leave the test unverified");
