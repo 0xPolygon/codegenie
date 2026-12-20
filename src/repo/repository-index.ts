@@ -274,6 +274,8 @@ export class RepositoryToolsFacade implements RepositoryToolsHost {
         const deliveredEnd = startLine + records.length - 1;
         const omittedLines = Math.max(0, requestedEnd - deliveredEnd);
         const refused = omittedLines > 0 && records.length === 0;
+        const oversizedLine = omittedLines > 0 && (lines[deliveredEnd]?.length ?? 0) > READ_RANGE_MAX_CHARS
+          ? deliveredEnd + 1 : undefined;
         // Preserve the legacy trailing separator without counting it as another source line.
         const keepTerminalNewline = terminalNewline && endLine > totalLines && deliveredEnd === totalLines &&
           records.length > 0 && records.length < READ_RANGE_MAX_LINES && chars < READ_RANGE_MAX_CHARS;
@@ -288,6 +290,13 @@ export class RepositoryToolsFacade implements RepositoryToolsHost {
           requestedRange: { path, startLine, endLine },
           totalLines,
           ...(records.length > 0 ? { deliveredLineRange: [startLine, deliveredEnd] } : {}),
+          ...(oversizedLine !== undefined ? {
+            oversizedRanges: [{ path, side: source.kind, lineRange: [oversizedLine, oversizedLine] }],
+            ...(oversizedLine < totalLines ? { recovery: {
+              tool: "read_range", path, source: source.kind, startLine: oversizedLine + 1, endLine: Math.max(oversizedLine + 1, requestedEnd),
+              reason: "continue after the explicitly omitted oversized line"
+            } } : {})
+          } : {}),
           ...(omittedLines > 0 ? {
             truncated: true,
             omittedCount: omittedLines,

@@ -90,8 +90,7 @@ export const rawConfigSchema = z
         model: z.string().min(1).optional(),
         reasoning: reasoningLevelSchema.optional(),
         stages: stageSelectionsSchema.optional(),
-        maxConcurrentCalls: positiveIntSchema.optional(),
-        forceSubmitToolChoice: z.boolean().optional()
+        maxConcurrentCalls: positiveIntSchema.optional()
       })
       .strict()
       .optional(),
@@ -176,8 +175,7 @@ export const codegenieConfigSchema = z
         model: z.string().min(1).optional(),
         reasoning: reasoningLevelSchema.optional(),
         stages: stageSelectionsSchema.optional(),
-        maxConcurrentCalls: positiveIntSchema,
-        forceSubmitToolChoice: z.boolean().optional()
+        maxConcurrentCalls: positiveIntSchema
       })
       .strict(),
     cache: z
@@ -238,8 +236,7 @@ export const defaultConfig: CodegenieConfig = {
     pathRules: []
   },
   llm: {
-    maxConcurrentCalls: 6,
-    forceSubmitToolChoice: true
+    maxConcurrentCalls: 6
   },
   cache: {
     enabled: false,

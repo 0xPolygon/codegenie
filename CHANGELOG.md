@@ -5,9 +5,12 @@
 ### Changed
 
 - Stage 7 and Stage 9 prompts now report documentation, comments, docstrings, README/CHANGELOG entries, examples, specs/plans, runbooks, and config docs that contradict inspected code at head (including unchanged doc comments made stale by a changed symbol) or another statement in the change, at default severity low (higher only for false security or safety guarantees), while excluding omissions, future designs, unverifiable external facts, and pure grammar/style. [#652](https://github.com/0xPolygon/codegenie/issues/652)
+- Removed the legacy forced-submit `tool_choice` path (`llm.forceSubmitToolChoice`, forced-submit option mapping, and forced-probe downgrade telemetry); all submit calls now use automatic tool choice with existing host validation and retry nudges. Existing configs containing `llm.forceSubmitToolChoice` continue to load with the retired key ignored. [#665](https://github.com/0xPolygon/codegenie/issues/665)
 
 ### Fixed
 
+- Forced finalization and mid-session field repair on adaptive Anthropic routes (direct and OpenRouter) now keep wire tool declarations byte-identical (instead of narrowing to the submit tool or swapping its schema/description mid-session), return explicit `is_error` tool results for refused repository calls during finalization, and set `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` with the `thinking-binding-controls-2026-08-01` beta so preserved thinking stays valid. Other routes retain submit-only finalization. [#661](https://github.com/0xPolygon/codegenie/issues/661)
+- Anthropic models served by OpenRouter now receive the selected adaptive-thinking effort in top-level `output_config.effort`. [#659](https://github.com/0xPolygon/codegenie/issues/659)
 - HTTP 429 rate-limit retries without a usable `Retry-After` header now use exponential equal-jitter backoff on a multi-second scale (5–10 s, 10–20 s, 20–40 s, capped at 60 s) instead of sub-second full jitter, while still honoring `Retry-After`, task aborts, soft deadlines, and review budgets. [#649](https://github.com/0xPolygon/codegenie/issues/649)
 
 ## 0.15.2

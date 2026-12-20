@@ -1,4 +1,5 @@
-import { mergeDeliveredRanges } from "../util/delivered-source.js";
+import { mergeDeliveredRanges, unreadSourceRanges } from "../util/delivered-source.js";
+import type { DeliveredSourceRange } from "../types.js";
 import { assertRepositoryToolArguments, normalizeRepositoryToolArguments } from "./tool-definitions.js";
 import { withMeta } from "./repository-tool-guidance.js";
 import { isTextFallbackHit } from "../repo/repository-index.js";
@@ -9,7 +10,15 @@ import { packUsageToolResult } from "./usage-result-packing.js";
 import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-repair.js";
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
-import { applyModelOverrides, effortWireProtocol, modelProviderRouting, requiresAutomaticSubmitToolChoice } from "../provider/models-override.js";
+import {
+  ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR,
+  ANTHROPIC_THINKING_BINDING_BETA,
+  anthropicThinkingBindingRequired,
+  applyModelOverrides,
+  effortWireProtocol,
+  modelProviderRouting,
+  requiresStableWireTools
+} from "../provider/models-override.js";
 import { localCatalogStatus, supplementalCatalogEntry, type LocalModelEntry } from "../provider/local-models.js";
 import { createStreamProgress, type StreamProgress } from "./stream-progress.js";
 import { observeOpenRouterResponse } from "./openrouter-response-observer.js";
@@ -111,7 +120,7 @@ type ProviderCallResult =
 
 type ProviderLimit = <T>(fn: () => Promise<T>) => Promise<T>;
 
-type ToolChoiceMode = "auto" | { type: "tool"; name: string };
+type ToolChoiceMode = "auto";
 
 type ModelCallCacheDiagnostics = {
   keyPrefix: string;
@@ -152,6 +161,7 @@ type ToolRejectionReason =
   | "usage_scan_limit"
   | "per_round_tool_call_limit"
   | "investigation_round_budget_exhausted"
+  | "finalize_refused"
   | "unknown_tool";
 
 type ModelCallKind = "initial" | "tool-continuation" | "repair" | "finalize";
@@ -316,7 +326,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
   let modelCallSeq = 0;
   const nextModelCallId = (): string => `mc-${String(++modelCallSeq).padStart(6, "0")}`;
   const recordedPromptCacheStages = new Set<ReviewStage>();
-  const protocolFlags = { providerProtocolRecorded: false, downgradeWarned: false };
+  const protocolFlags = { providerProtocolRecorded: false };
   const flagsByModel = new Map<string, typeof protocolFlags>();
 
   return {
@@ -330,7 +340,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
       const opts = selection ? { ...runnerOpts, llmConfig: { ...runnerOpts.llmConfig, reasoning: selection.reasoning } } : runnerOpts;
       if (request.stage === 10 && selection?.explicitReasoning) request = { ...request, compositionReasoningStepDown: false };
       const modelKey = `${model.provider}/${model.id}`;
-      const modelFlags = stages ? (flagsByModel.get(modelKey) ?? (() => { const flags = { providerProtocolRecorded: false, downgradeWarned: false }; flagsByModel.set(modelKey, flags); return flags; })()) : protocolFlags;
+      const modelFlags = stages ? (flagsByModel.get(modelKey) ?? (() => { const flags = { providerProtocolRecorded: false }; flagsByModel.set(modelKey, flags); return flags; })()) : protocolFlags;
       const runOpts = request.signal
         ? { ...opts, runSignal: AbortSignal.any([opts.runSignal, request.signal]) }
         : opts;
@@ -338,6 +348,11 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
       const submitTool = buildSubmitTool(request);
       const repositoryTools = request.tools ?? [];
       const allTools = [...repositoryTools, submitTool];
+      // Keep wire tool declarations byte-identical across a conversation on
+      // adaptive Anthropic routes so preserved thinking blocks stay valid (#661).
+      // Other routes (including DeepSeek) retain submit-only finalization.
+      const stableWireTools = requiresStableWireTools(model.raw as Model<Api>);
+      let wireTools = allTools;
       const softBudget = request.toolBudget ?? NO_REPOSITORY_TOOL_BUDGET;
       const budget = hardToolBudget(softBudget);
       const providerPromptCache = providerPromptCacheOptions(opts.telemetry.runId, request.stage, request.telemetryContext?.workerId);
@@ -347,12 +362,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         // This probe describes the first request before provider constraints apply.
         const firstRequestEffort = selectReasoningEffort(opts.llmConfig.reasoning ?? "high",
           modelThinkingLevels(model.raw), callReasoningPolicy(request, "initial"));
-        const forcedProbe = describeProviderProtocol(
-          model,
-          { type: "tool", name: submitTool.name },
-          firstRequestEffort,
-          opts.llmConfig.forceSubmitToolChoice !== false
-        );
         opts.telemetry.event({
           stage: request.stage,
           level: "info",
@@ -362,9 +371,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             model: model.id,
             api: (model.raw as { api?: string }).api,
             sessionKeyGranularity: "worker",
-            forceSubmitToolChoice: opts.llmConfig.forceSubmitToolChoice !== false,
-            forcedToolChoiceEffective: forcedProbe.toolChoiceEffective,
-            toolChoiceDowngraded: forcedProbe.toolChoiceDowngraded,
+            toolChoice: "auto",
             firstRequestEffort
           }
         });
@@ -467,9 +474,15 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
         }
         const semanticRepairDetails = repair.cause instanceof SubmitSemanticValidationError
           ? fenceUntrusted(withoutRejectedArguments(repair.cause.message), "semantic-validation-error") : "";
-        const fieldPrompt = nextFieldRepair?.prompt ?? (nextFieldRepair ? `Call ${submitTool.name} exactly once to supply the missing or invalid field values listed below. You may return a nested partial update, the literal field-path keys shown in the diagnostics, or the full object. Prefer only the needed updates. Supplied values replace older overlapping values; omitted fields and existing object-array items are retained. Arrays of objects address the original indices; do not reorder or delete those objects. Supplied arrays of scalar values replace the entire list and may remove invalid entries. Optional schema fields remain optional unless stage validation conditionally requires them, as identified by the diagnostics or validation error. Required fields must exist in the final merged submission; fields already retained need not be repeated. Newly created objects and new array entries must include every required field. The tool schema describes an update, while each diagnostic describes the required final field shape. Alternative representation groups: ${stableJson(request.schemaRepair?.replacementGroups ?? [])}. Supplying exactly one member replaces any retained alternative; omit all to retain the existing representation.${request.schemaRepair?.replacementGroups?.some(group => group.length === 1) ? " For a one-member group, supplying the field replaces its full value. Preserve all valid items in that field." : ""} Check spelling, case and types. Do not call repository tools. Validation category: ${repair.repairClassification ?? "schema_invalid"}. ${semanticRepairDetails}\n${fenceUntrusted(stableJson(nextFieldRepair.diagnostics), "repair-field-diagnostics")}\n${fenceUntrusted(stableJson(nextFieldRepair.baseline), "retained-submission")}` : undefined);
+        const willReplaceConversation = (nextFieldRepair?.replaceConversation ?? repair.replaceConversationOverride)
+          ?? (request.schemaRepair?.replaceConversation === true);
+        const fieldSchemaGuidance = !stableWireTools || willReplaceConversation
+          ? "The tool schema describes an update, while each diagnostic describes the required final field shape."
+          : "The tool schema stays unchanged to preserve session history; supply only the needed updates (nested partial object or literal field-path keys from the diagnostics) or a full corrected object, while each diagnostic describes the required final field shape.";
+        const fieldPrompt = nextFieldRepair?.prompt ?? (nextFieldRepair ? `Call ${submitTool.name} exactly once to supply the missing or invalid field values listed below. You may return a nested partial update, the literal field-path keys shown in the diagnostics, or the full object. Prefer only the needed updates. Supplied values replace older overlapping values; omitted fields and existing object-array items are retained. Arrays of objects address the original indices; do not reorder or delete those objects. Supplied arrays of scalar values replace the entire list and may remove invalid entries. Optional schema fields remain optional unless stage validation conditionally requires them, as identified by the diagnostics or validation error. Required fields must exist in the final merged submission; fields already retained need not be repeated. Newly created objects and new array entries must include every required field. ${fieldSchemaGuidance} Alternative representation groups: ${stableJson(request.schemaRepair?.replacementGroups ?? [])}. Supplying exactly one member replaces any retained alternative; omit all to retain the existing representation.${request.schemaRepair?.replacementGroups?.some(group => group.length === 1) ? " For a one-member group, supplying the field replaces its full value. Preserve all valid items in that field." : ""} Check spelling, case and types. Do not call repository tools. Validation category: ${repair.repairClassification ?? "schema_invalid"}. ${semanticRepairDetails}\n${fenceUntrusted(stableJson(nextFieldRepair.diagnostics), "repair-field-diagnostics")}\n${fenceUntrusted(stableJson(nextFieldRepair.baseline), "retained-submission")}` : undefined);
+        let replacedConversation: boolean;
         try {
-          queueSchemaRepair({
+          replacedConversation = queueSchemaRepair({
             opts,
             request,
             messages,
@@ -492,6 +505,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
           throw cause;
         }
         fieldRepair = nextFieldRepair;
+        if (replacedConversation) {
+          wireTools = fieldRepair ? [buildFieldRepairSubmitTool(submitTool, fieldRepair)] : [submitTool];
+        }
         if (fieldRepair) recordFidelity("field_repair_scheduled", { paths: fieldRepair.paths, obligationId: obligation!.id });
         if (obligation && !fieldRepair) messages.push({ role: "user", timestamp: 0, content:
           `Schema-only repair: preserve every schema-defined existing item, array order, and valid field exactly. Omit unexpected keys; they have been discarded locally. Supply all missing required fields and correct remaining invalid fields; do not summarize, delete schema-defined evidence, or change existing decisions. Return the WHOLE submission, not a fragment.\nCheck spelling and case against the exact schema keys. Removed unexpected values are retained below as diagnostic context: check whether a misspelled or misplaced key supplies a missing required value. Do not reintroduce unsupported keys. Return complete schema-valid data; missing required fields cannot be omitted.\n${fenceUntrusted(stableJson(focusedRepairDiagnostics(request.schema, obligation.original)), "repair-field-diagnostics")}\n${fenceUntrusted(stableJson(cleanupSubmitShape(request.schema, obligation.original).arguments), "original-complete-submission")}` });
@@ -553,9 +569,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               candidateDrafted
             });
           }
-          const activeSubmitTool = fieldRepair ? { ...submitTool, parameters: fieldRepair.schema,
-            description: fieldRepair.prompt ? "Apply the constrained repair using the permitted schema keys and repair instructions. Supplied values update only the permitted fields; omitted fields are retained. The assembled submission must pass full validation." : "Update the retained submission. Return missing/invalid fields as nested partial objects, literal field-path keys, or a full object. Optional fields are optional; final required fields are validated after merging." } : submitTool;
-          const activeTools = forceFinalize ? [activeSubmitTool] : allTools;
+          const validationSubmitTool = fieldRepair ? { ...submitTool, parameters: fieldRepair.schema } : submitTool;
+          const activeSubmitTool = fieldRepair ? buildFieldRepairSubmitTool(submitTool, fieldRepair) : submitTool;
+          const activeTools = stableWireTools ? wireTools : (forceFinalize ? [activeSubmitTool] : allTools);
           const activeRequest: LlmStructuredRequest<unknown> = fieldRepair ? { ...providerRequest, normalizeSubmit: value => fieldRepair!.prompt ? undefined : normalizeRepairArguments(request, fieldRepair!, value), schema: fieldRepair.schema,
             validateSubmit: values => {
               try {
@@ -567,9 +583,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
           const kind = forceFinalize ? schemaRepairUsed ? "repair" : "finalize" : messages.length === 1 ? "initial" : "tool-continuation";
           const finalizeMode = forceFinalize ? "full" : undefined;
           const finalizeTarget = forceFinalize ? candidateDrafted ? "candidate_or_unknown" : "no_findings" : undefined;
-          const toolChoice = forceFinalize || repositoryTools.length === 0
-            ? { type: "tool" as const, name: submitTool.name }
-            : "auto";
+          const toolChoice: ToolChoiceMode = "auto";
           let providerResult: ProviderCallResult;
           const investigationTimeout = !forceFinalize && repositoryTools.length > 0
             ? timeoutSignal(taskTimeout.signal, Math.max(0, softDeadlineAt - Date.now()))
@@ -679,7 +693,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             try {
               let effectiveSubmitCall = submitCall;
               if (fieldRepair) {
-                const patch = validateSubmitCall(adapter, activeRequest, activeSubmitTool, submitCall);
+                const patch = validateSubmitCall(adapter, activeRequest, validationSubmitTool, submitCall);
                 effectiveSubmitCall = { ...submitCall, arguments: fieldRepair.merge(patch as Record<string, unknown>) };
               }
               const validated = validateSubmitCall(adapter, request, submitTool, effectiveSubmitCall);
@@ -867,6 +881,34 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             if (!schemaRepairUsed && !finalizeSubmitRetryUsed && !softDeadlineFinalize) {
               finalizeSubmitRetryUsed = true;
               recordFinalizeMissingSubmitRetry(opts, request, submitTool.name, kind, toolCalls);
+              // Every refused tool_use needs an explicit is_error tool_result
+              // so the wire history stays valid without Pi's generic placeholder (#661).
+              for (const toolCall of toolCalls) {
+                const budgetState = toolBudgetState({
+                  toolCallsUsed,
+                  investigationRounds,
+                  resultCharsUsed,
+                  budget,
+                  softBudget,
+                  toolName: toolCall.name,
+                  sourceRead: isSourceReadTool(toolCall.name, toolCall.arguments)
+                });
+                const outcome = rejectedToolOutcome(
+                  toolCall,
+                  "finalize_refused",
+                  finalizeToolRejectionMessage(submitTool.name),
+                  budgetState
+                );
+                recordToolCall(opts, request, providerResult.callId, toolCall, outcome, []);
+                messages.push({
+                  role: "toolResult",
+                  toolCallId: toolCall.id,
+                  toolName: toolCall.name,
+                  content: [{ type: "text", text: fenceUntrusted(outcome.result.text, `tool-result-${safeFenceLabelPart(toolCall.name)}`) }],
+                  isError: outcome.result.isError === true,
+                  timestamp: 0
+                });
+              }
               messages.push({
                 role: "user",
                 content: `The previous response did not call ${submitTool.name}. You must call ${submitTool.name} now with schema-valid arguments. Do not call repository tools, ask for more context, or answer in plain text. ${noResultInstruction(request)}`,
@@ -893,6 +935,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
             investigationRounds += 1;
             const toolResults: ConversationMessage[] = [];
             let resultPoolExhausted = false;
+            let firstBlockedRequest: DeliveredSourceRange | undefined;
+            let clippedRequest: DeliveredSourceRange | undefined;
+            let deliveredClippedSource = false;
             let roundCallsAttempted = 0;
             for (const toolCall of toolCalls) {
               const tool = repositoryTools.find((candidate) => candidate.name === toolCall.name);
@@ -919,7 +964,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 budgetRejected
                   ? rejectedToolOutcome(toolCall, localBudgetReason, localBudgetReason === "tool_result_budget_exhausted" &&
                     (resultPoolExhausted || budgetState.remainingResultChars === 0)
-                    ? spentResultBudgetNotice(budgetState.remainingResultChars) +
+                    ? spentResultBudgetNotice(budgetState.remainingResultChars, firstBlockedRequest) +
                       " This tool call was not executed. This is not a zero-match result."
                     : toolRejectionMessage(localBudgetReason), budgetState)
                   : tool
@@ -934,8 +979,9 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               if (consumedCall) toolCallsUsed += 1;
               else if (localBudgetReason !== "per_round_tool_call_limit") rejectedToolCalls += 1;
               // Fixed budget-status messages are control information, not source content.
-              if (!budgetRejected && (outcome.result.definitionPage || outcome.result.usagePage || outcome.result.searchResults || outcome.result.filePaths || outcome.result.outline || outcome.result.packable)) {
-                const canonical = outcome.result;
+              const canonical = outcome.result;
+              const requestedSource = firstRequestedSource(canonical);
+              if (!budgetRejected && (canonical.definitionPage || canonical.usagePage || canonical.searchResults || canonical.filePaths || canonical.outline || canonical.packable)) {
                 outcome.result = packRepositoryToolResult(canonical, remainingResultChars);
                 if (outcome.result.isError) {
                   outcome.status = "rejected";
@@ -947,7 +993,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                   resultPoolExhausted = !usageScanLimited && packedResultExhaustedPool(canonical, remainingResultChars,
                     budgetState.remainingResultChars, initialLimit);
                   if (resultPoolExhausted) {
-                    outcome.result.text = `${spentResultBudgetNotice(budgetState.remainingResultChars)}\nDetails for a later investigation:\n${outcome.result.text}`;
+                    firstBlockedRequest ??= requestedSource;
+                    outcome.result.text = spentResultBudgetNotice(budgetState.remainingResultChars, firstBlockedRequest);
                   } else if (!usageScanLimited && !canonical.isError) {
                     outcome.result.text = `This request has a ${remainingResultChars}-character delivery limit. Hard result characters remaining: ${budgetState.remainingResultChars}.\n${outcome.result.text}`;
                   }
@@ -968,7 +1015,8 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                   const initialLimit = toolResultCharLimit(sourceRead, budget, budget.maxResultChars);
                   resultPoolExhausted ||= remainingResultChars === budgetState.remainingResultChars
                     && initialLimit > remainingResultChars && originalLength <= initialLimit;
-                  const reason = resultPoolExhausted ? spentResultBudgetNotice(budgetState.remainingResultChars)
+                  if (resultPoolExhausted) firstBlockedRequest ??= requestedSource;
+                  const reason = resultPoolExhausted ? spentResultBudgetNotice(budgetState.remainingResultChars, firstBlockedRequest)
                     : `This tool result does not fit its ${remainingResultChars}-character delivery limit. Hard result characters remaining: ${budgetState.remainingResultChars}.`;
                   resultText = `${reason} No result was delivered; this is not a zero-match result.`;
                   // A backend continuation can point beyond source that this
@@ -988,8 +1036,15 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
                 resultCharsUsed += resultText.length;
               }
               const deliveredRanges = deliveredToolRanges(toolCall, outcome);
+              if (outcome.result.meta?.truncated && deliveredRanges.length > 0) {
+                deliveredClippedSource = true;
+                // Diff results have disjoint base/head records, not one requested interval.
+                const requested = toolCall.name === "read_change" ? canonical.packable?.recordRanges?.flat() ?? []
+                  : requestedSource ? [requestedSource] : [];
+                clippedRequest ??= unreadSourceRanges(requested, deliveredRanges)[0];
+              }
               recordToolCall(opts, request, providerResult.callId, toolCall, outcome, deliveredRanges);
-              toolResultSummaries.push(summarizeToolResult(toolCall, outcome, resultText));
+              toolResultSummaries.push({ ...summarizeToolResult(toolCall, outcome, resultText), deliveredRanges });
               recordedToolResultSummaries.push({
                 ...summarizeToolResult(toolCall, outcome, resultText, true), deliveredRanges
               });
@@ -1003,10 +1058,16 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               });
             }
             messages.push(...toolResults);
+            const delivered = toolResultSummaries.flatMap(result => result.deliveredRanges ?? []);
+            const oversized = toolResultSummaries.flatMap(result => result.oversizedRanges ?? []);
+            const unreadAssigned = unreadSourceRanges(request.unreadAssignedRanges ?? [], delivered);
+            const readableAssigned = unreadSourceRanges(unreadAssigned, oversized);
+            const readableRequest = clippedRequest ? unreadSourceRanges([clippedRequest], [...delivered, ...oversized])[0] : undefined;
             const feedback = remainingToolBudgetFeedback(toolBudgetState({
               toolCallsUsed, investigationRounds, resultCharsUsed, budget, softBudget,
               toolName: "read_range"
-            }), rejectedToolCalls, resultPoolExhausted);
+            }), rejectedToolCalls, resultPoolExhausted, unreadAssigned[0] ?? firstBlockedRequest,
+            deliveredClippedSource ? { range: readableAssigned[0] ?? readableRequest, isAssigned: readableAssigned.length > 0 } : undefined);
             if (feedback.text) messages.push({ role: "user", content: feedback.text, timestamp: 0 });
             opts.telemetry.event(definedRecord({
               stage: request.stage, level: "debug", message: "tool_budget_remaining",
@@ -1102,14 +1163,8 @@ export function createRealPiAiAdapter(deps: RealPiAiAdapterDeps = {}): RealPiAiA
           return observer?.(event, requestModel);
         };
       }
-      // Forced submits use the same simple path as ordinary calls, so Pi's
-      // model-aware reasoning mapping applies to both; only the tool choice is
-      // mapped here (Pi's simple adapters forward it to the native request).
-      const simpleOptions = (raw: Model<Api>, options: SimpleStreamOptions & Record<string, unknown>): SimpleStreamOptions => {
-        if (isForcedToolChoice(options.toolChoice)) return mapForcedSubmitOptions(raw, options) as SimpleStreamOptions;
-        const { forceSubmitToolChoice: _forceSubmit, ...rest } = options;
-        return rest;
-      };
+      const simpleOptions = (raw: Model<Api>, options: SimpleStreamOptions & Record<string, unknown>): SimpleStreamOptions =>
+        withAnthropicThinkingBinding(raw, options) as SimpleStreamOptions;
       let stream: AssistantMessageEventStream;
       if (deps.streamSimple !== undefined) {
         const prepared = await prepareInjectedCompletion(model, completeOptions, models);
@@ -1340,6 +1395,7 @@ function summarizeToolResult(toolCall: PiToolCall, outcome: ToolRunOutcome, resu
     truncated: meta?.truncated,
     lookupStatus: meta?.lookupStatus,
     deliveryStatus: meta?.deliveryStatus,
+    oversizedRanges: meta?.oversizedRanges,
     recovery: meta?.recovery
   }) as LlmToolResultSummary;
 }
@@ -1408,7 +1464,7 @@ type CompleteWithCacheInput = {
   budgetExempt?: boolean;
   finalizeMode?: "compact" | "full" | undefined;
   finalizeTarget?: "no_findings" | "candidate_or_unknown" | undefined;
-  protocolFlags?: { providerProtocolRecorded: boolean; downgradeWarned: boolean };
+  protocolFlags?: { providerProtocolRecorded: boolean };
   compositionAttempts: { used: number };
   deadlineSource?: string;
   repairDeadlineAt?: number;
@@ -1509,29 +1565,16 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
   const reasoningConfigured = opts.llmConfig.reasoning ?? "high";
   const reasoningPolicy = callReasoningPolicy(request, kind);
   const reasoning = selectReasoningEffort(reasoningConfigured, modelThinkingLevels(model.raw), reasoningPolicy);
-  const forceSubmit = opts.llmConfig.forceSubmitToolChoice !== false;
-  const forcedSubmitThinkingOff = anthropicForcedSubmitCall(model, toolChoice, forceSubmit);
-  const wireProtocol = effortWireProtocol(model.raw, forcedSubmitThinkingOff ? undefined : reasoning, tools.length);
-  const protocol = { ...describeProviderProtocol(
-    model,
-    toolChoice,
-    forcedSubmitThinkingOff ? undefined : reasoning,
-    forceSubmit
-  ), reasoningConfigured, reasoningSelected: reasoning, reasoningPolicy, ...wireProtocol };
-  if (protocol.toolChoiceDowngraded && input.protocolFlags !== undefined && !input.protocolFlags.downgradeWarned) {
-    input.protocolFlags.downgradeWarned = true;
-    opts.telemetry.event({
-      stage: request.stage,
-      level: "warn",
-      message: "tool_choice_downgraded",
-      data: {
-        provider: model.provider,
-        model: model.id,
-        toolChoiceRequested: protocol.toolChoiceRequested,
-        toolChoiceEffective: protocol.toolChoiceEffective
-      }
-    });
-  }
+  const wireProtocol = effortWireProtocol(model.raw, reasoning, tools.length);
+  const protocol: ProviderProtocolFields = {
+    toolChoiceRequested: toolChoice,
+    toolChoiceEffective: toolChoice,
+    ...(reasoning !== undefined ? { reasoningRequested: reasoning } : {}),
+    reasoningConfigured,
+    reasoningSelected: reasoning,
+    reasoningPolicy,
+    ...wireProtocol
+  };
   const canonicalRequest = canonicalModelRequest({
     cacheSchemaVersion: MODEL_CALL_CACHE_SCHEMA_VERSION,
     runFingerprint: opts.cache?.runFingerprint ?? null,
@@ -1539,11 +1582,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
     provider: model.provider,
     model: model.id,
     providerRouting: modelProviderRouting(model.raw),
-    effectiveToolChoice: protocol.toolChoiceDowngraded ? protocol.toolChoiceEffective : undefined,
-    // Cache-key honesty: Anthropic forced-submit calls run with thinking
-    // disabled (plan 86 step 3), which is a different request than the same
-    // messages at the configured reasoning level.
-    reasoning: forcedSubmitThinkingOff ? "forced-submit-no-thinking" : reasoning,
+    reasoning,
     ...wireProtocol,
     stage: request.stage,
     templateVersion: request.templateVersion,
@@ -1853,8 +1892,7 @@ async function completeWithCacheAttempt(input: CompleteWithCacheInput): Promise<
                 }),
               maxRetries: 0,
               onUsageReported: (reported: boolean) => { usageReported = reported; },
-              ...(forcedSubmitThinkingOff ? {} : { reasoning }),
-              forceSubmitToolChoice: forceSubmit,
+              reasoning,
               submitToolName: submitToolNameForStage(request.stage),
               toolChoice,
               sessionId: providerPromptCache.sessionId,
@@ -2196,7 +2234,6 @@ async function modelCallCacheWriteStatus(
 }
 
 function canonicalModelRequest(input: {
-  effectiveToolChoice?: string | undefined;
   providerRouting?: ReturnType<typeof modelProviderRouting>;
   cacheSchemaVersion: number;
   runFingerprint: string | null;
@@ -2207,6 +2244,7 @@ function canonicalModelRequest(input: {
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
   configurationUpdate?: false;
+  prefixMismatchBehavior?: "drop_block";
   stage: ReviewStage;
   templateVersion: string;
   schemaName: string;
@@ -2231,6 +2269,7 @@ function canonicalModelRequest(input: {
     ...(input.wireEffort === undefined ? {} : { wireEffort: input.wireEffort }),
     ...(input.toolPlacement === undefined ? {} : { toolPlacement: input.toolPlacement }),
     ...(input.configurationUpdate === undefined ? {} : { configurationUpdate: input.configurationUpdate }),
+    ...(input.prefixMismatchBehavior === undefined ? {} : { prefixMismatchBehavior: input.prefixMismatchBehavior }),
     stage: input.stage,
     templateVersion: input.templateVersion,
     schemaName: input.schemaName,
@@ -2240,7 +2279,6 @@ function canonicalModelRequest(input: {
     finalizeMode: input.finalizeMode,
     finalizeTarget: input.finalizeTarget,
     toolChoice: input.toolChoice,
-    ...(input.effectiveToolChoice !== undefined ? { effectiveToolChoice: input.effectiveToolChoice } : {}),
     messages: input.messages,
     tools: input.tools
       .map((tool) => {
@@ -2287,82 +2325,6 @@ function safeFenceLabelPart(input: string): string {
   return input.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "tool";
 }
 
-function isForcedToolChoice(choice: unknown): choice is Extract<ToolChoiceMode, { type: "tool" }> {
-  return Boolean(choice && typeof choice === "object" && (choice as { type?: unknown }).type === "tool");
-}
-
-// True when this call runs Anthropic's forced-submit protocol (plan 86 step
-// 3): thinking is disabled for the call so the forced tool choice is legal.
-// Keyed on the mapped choice, so a call downgraded to auto keeps its reasoning.
-function anthropicForcedSubmitCall(model: PiModelRef, toolChoice: ToolChoiceMode, forceSubmit: boolean): boolean {
-  const raw = model.raw as Model<Api>;
-  return raw.api === "anthropic-messages" && isForcedToolChoice(mapProviderToolChoice(raw, toolChoice, forceSubmit));
-}
-
-// Forced submits travel the simple path (see createRealPiAiAdapter), so Pi
-// maps reasoning natively; only the tool choice is translated here. Pi's
-// public SimpleStreamOptions.toolChoice type is "auto" | "none", but every
-// Pi 1.5.2 simple adapter forwards options.toolChoice to its native stream;
-// tests/forced-reasoning.test.ts pins that untyped passthrough.
-function mapForcedSubmitOptions(model: Model<Api>, options: SimpleStreamOptions & Record<string, unknown>): Record<string, unknown> {
-  const mapped: Record<string, unknown> = { ...options };
-  const forceSubmit = options.forceSubmitToolChoice !== false;
-  const toolChoice = mapProviderToolChoice(model, options.toolChoice, forceSubmit);
-  delete mapped.toolChoice;
-  delete mapped.forceSubmitToolChoice;
-  if (model.api === "anthropic-messages" && isForcedToolChoice(toolChoice)) {
-    // Plan 86 step 3: Anthropic's forced choice runs with thinking off; Pi's
-    // simple adapter disables thinking when no reasoning is requested.
-    delete mapped.reasoning;
-  }
-  if (toolChoice !== undefined) {
-    if (model.api === "openai-responses" || model.api === "azure-openai-responses" || model.api === "openai-codex-responses") {
-      mapped.onPayload = withToolChoicePayload(options.onPayload, toolChoice);
-    } else {
-      mapped.toolChoice = toolChoice;
-    }
-  }
-  return mapped;
-}
-
-
-function mapProviderToolChoice(model: Model<Api>, choice: unknown, forceSubmit = true): unknown {
-  if (choice === "auto") {
-    return "auto";
-  }
-  if (!isForcedToolChoice(choice)) {
-    return undefined;
-  }
-  if (requiresAutomaticSubmitToolChoice(model)) return "auto";
-  switch (model.api) {
-    case "anthropic-messages":
-      // Forced tool_choice conflicts with extended thinking on the Anthropic
-      // API. Plan 86 step 3: finalize/repair/no-tool calls (the only calls
-      // that request forcing) disable thinking instead, so the forcing is
-      // honored for real. llm.forceSubmitToolChoice=false restores the old
-      // downgrade-to-auto behavior as an escape hatch.
-      return forceSubmit ? { type: "tool", name: choice.name } : "auto";
-    case "bedrock-converse-stream": {
-      // Like Pi's Bedrock adapter, recognize Claude in the display name for
-      // application inference profiles whose ARN omits the model family.
-      const isClaude = /anthropic[./]claude/iu.test(model.id) || /claude/iu.test(model.name);
-      return !forceSubmit || isClaude ? "auto" : { type: "tool", name: choice.name };
-    }
-    case "google-generative-ai":
-    case "google-vertex":
-      return "any";
-    case "mistral-conversations":
-    case "openai-completions":
-      return { type: "function", function: { name: choice.name } };
-    case "openai-responses":
-    case "azure-openai-responses":
-    case "openai-codex-responses":
-      return { type: "function", name: choice.name };
-    default:
-      return "required";
-  }
-}
-
 // Per-call provider response diagnostics (slowness debugging): ttfbMs is
 // measured from dispatch to response headers, not to the first model token.
 // Streaming progress distinguishes observed content from a quiet connection. rateLimit carries any
@@ -2400,50 +2362,12 @@ type ProviderProtocolFields = {
   reasoningPolicy?: ReasoningPolicy;
   toolChoiceRequested: string;
   toolChoiceEffective: string;
-  toolChoiceDowngraded: boolean;
   reasoningRequested?: string;
   wireEffort?: string;
   toolPlacement?: "top_level" | "none";
   configurationUpdate?: false;
+  prefixMismatchBehavior?: "drop_block";
 };
-
-// Describes the protocol for this call (plan 86): requested vs effective tool
-// choice (the forced-submit downgrade becomes visible instead of silent) and
-// the reasoning level requested. Pi maps that level onto each provider's wire
-// fields; codegenie does not restate the mapping (#77).
-function describeProviderProtocol(
-  model: PiModelRef,
-  toolChoice: ToolChoiceMode,
-  reasoning: string | undefined,
-  forceSubmit = true
-): ProviderProtocolFields {
-  const raw = model.raw as Model<Api>;
-  const requested = isForcedToolChoice(toolChoice) ? `forced:${toolChoice.name}` : "auto";
-  const mapped = mapProviderToolChoice(raw, toolChoice, forceSubmit);
-  const effective = mapped === "auto"
-    ? "auto"
-    : mapped === "any" || mapped === "required"
-      ? String(mapped)
-      : mapped && typeof mapped === "object"
-        ? `forced:${forcedToolChoiceName(mapped) ?? "tool"}`
-        : requested;
-  return definedRecord({
-    toolChoiceRequested: requested,
-    toolChoiceEffective: effective,
-    toolChoiceDowngraded: requested.startsWith("forced:") && effective === "auto",
-    reasoningRequested: reasoning
-  }) as ProviderProtocolFields;
-}
-
-function forcedToolChoiceName(mapped: object): string | undefined {
-  const direct = (mapped as { name?: unknown }).name;
-  if (typeof direct === "string") {
-    return direct;
-  }
-  const fn = (mapped as { function?: { name?: unknown } }).function?.name;
-  return typeof fn === "string" ? fn : undefined;
-}
-
 
 // Pi appends the rejected payload after "Received arguments:". Keep only the
 // reason; a message with nothing before the marker gets a generic reason.
@@ -2452,20 +2376,51 @@ function withoutRejectedArguments(message: string): string {
   return reason.length > 0 ? reason : "validation failed (rejected arguments omitted)";
 }
 
-function withToolChoicePayload(
-  existing: unknown,
-  toolChoice: unknown
-): (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined> {
-  return async (payload, model) => {
-    const next = typeof existing === "function"
-      ? await (existing as (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined>)(payload, model)
-      : undefined;
-    const target = next ?? payload;
-    if (target && typeof target === "object") {
-      (target as Record<string, unknown>).tool_choice = toolChoice;
+function withAnthropicThinkingBinding(model: Model<Api>, options: Record<string, unknown>): Record<string, unknown> {
+  const optionsHeaders = isRecord(options.headers) ? options.headers : undefined;
+  if (!anthropicThinkingBindingRequired(model, optionsHeaders)) {
+    return options;
+  }
+  const existing = options.onPayload;
+  return {
+    ...options,
+    onPayload: async (payload: unknown, requestModel: Model<Api>) => {
+      let patched = payload;
+      if (isRecord(payload) && isRecord(payload.thinking) && payload.thinking.type === "adaptive" && payload.thinking.block_binding === undefined) {
+        const existingBetas = Array.isArray(payload.betas) ? payload.betas.filter((beta): beta is string => typeof beta === "string") : [];
+        const betas = existingBetas.includes(ANTHROPIC_THINKING_BINDING_BETA)
+          ? existingBetas
+          : [...existingBetas, ANTHROPIC_THINKING_BINDING_BETA];
+        patched = {
+          ...payload,
+          betas,
+          thinking: {
+            ...payload.thinking,
+            block_binding: { prefix_mismatch_behavior: ANTHROPIC_PREFIX_MISMATCH_BEHAVIOR }
+          }
+        };
+      }
+      if (typeof existing === "function") {
+        const next = await (existing as (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined>)(patched, requestModel);
+        return next ?? patched;
+      }
+      return patched;
     }
-    return target;
   };
+}
+
+function buildFieldRepairSubmitTool(submitTool: ToolDefinition, fieldRepair: FieldRepair): ToolDefinition {
+  return {
+    ...submitTool,
+    parameters: fieldRepair.schema,
+    description: fieldRepair.prompt
+      ? "Apply the constrained repair using the permitted schema keys and repair instructions. Supplied values update only the permitted fields; omitted fields are retained. The assembled submission must pass full validation."
+      : "Update the retained submission. Return missing/invalid fields as nested partial objects, literal field-path keys, or a full object. Optional fields are optional; final required fields are validated after merging."
+  };
+}
+
+function finalizeToolRejectionMessage(submitToolName: string): string {
+  return `finalization is active; repository tools are closed. This tool call was not executed; no source data was retrieved. This is not a zero-match result and provides no evidence that the requested code or behavior is absent. Call ${submitToolName} now.`;
 }
 
 function toolCallsNamed(message: PiAssistantMessage, name: string): PiSubmitCall[] {
@@ -2677,7 +2632,7 @@ function localBudgetRejectionReason(input: {
   budget: {
     maxInvestigationRounds: number;
   };
-}): Exclude<ToolRejectionReason, "unknown_tool"> | undefined {
+}): Exclude<ToolRejectionReason, "unknown_tool" | "finalize_refused"> | undefined {
   if (input.resultCharLimit <= 0) {
     return "tool_result_budget_exhausted";
   }
@@ -2690,7 +2645,7 @@ function localBudgetRejectionReason(input: {
   return undefined;
 }
 
-function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool">): string {
+function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool" | "finalize_refused">): string {
   let message: string;
   switch (reason) {
     case "usage_scan_limit":
@@ -2709,11 +2664,27 @@ function toolRejectionMessage(reason: Exclude<ToolRejectionReason, "unknown_tool
 
 type LocalToolBudgetState = ToolBudgetState & { softLimits: Pick<ToolBudget, "maxInvestigationRounds"> };
 
-function spentResultBudgetNotice(remaining: number): string {
-  return `The result budget is used up; further calls will be refused. Hard result characters remaining: ${remaining}.`;
+function firstRequestedSource(result: ToolExecutionResult): DeliveredSourceRange | undefined {
+  const meta = result.meta;
+  if (meta?.requestedRange && meta.sourceUsed) {
+    const { path, startLine, endLine } = meta.requestedRange;
+    return { path, side: meta.sourceUsed, lineRange: [startLine, endLine] };
+  }
+  return result.packable?.recordRanges?.find(rows => rows.length)?.[0];
 }
 
-function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false) {
+function rangeLocation(range: DeliveredSourceRange): string {
+  return `${JSON.stringify(range.path)}@${range.side}:${range.lineRange.join("-")}`;
+}
+
+function spentResultBudgetNotice(remaining: number, unread?: DeliveredSourceRange): string {
+  return `The result budget is used up; further calls will be refused. Hard result characters remaining: ${remaining}.`
+    + " Submit your result now and disclose any required source that remains unread."
+    + (unread ? `\nFirst unread source:\n${fenceUntrusted(rangeLocation(unread), "unread-source")}` : "");
+}
+
+function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls = 0, resultPoolExhausted = false,
+  unread?: DeliveredSourceRange, nextRead?: { range: DeliveredSourceRange | undefined; isAssigned: boolean }) {
   const target = state.softLimits;
   const softTargetReached = target.maxInvestigationRounds > 0 && state.investigationRoundsUsed >= target.maxInvestigationRounds;
   const remaining = {
@@ -2732,11 +2703,19 @@ function remainingToolBudgetFeedback(state: LocalToolBudgetState, rejectedCalls 
     ...(resultPoolExhausted ? { resultPoolExhausted: true } : {})
   };
   if (resultPoolExhausted || remaining.hardRemaining.resultChars === 0) {
-    return { text: spentResultBudgetNotice(remaining.hardRemaining.resultChars) + " Submit your result now.", remaining };
+    return { text: spentResultBudgetNotice(remaining.hardRemaining.resultChars, unread), remaining };
   }
   const exhausted = remaining.hardRemaining.investigationRounds === 0 || rejectedCalls >= remaining.rejectionLimit;
   if (exhausted) {
     return { text: "No further repository tool calls are allowed; submit your result now.", remaining };
+  }
+  if (nextRead?.range) {
+    const { path, side, lineRange: [line] } = nextRead.range;
+    const note = nextRead.isAssigned ? "Read the first unread assigned line before optional context."
+      : "If the unread requested source is still needed, continue from its first missing line.";
+    return { text: `${note} Use a smaller read_range:\n${fenceUntrusted(JSON.stringify({
+      path, source: { kind: side }, startLine: line, endLine: line
+    }), "source-location")}`, remaining };
   }
   return { remaining };
 }
@@ -3196,7 +3175,7 @@ function queueSchemaRepair(input: {
   repairClassification?: LlmSubmitFailureClassification;
   replaceConversationOverride?: boolean;
   cause?: unknown;
-}): void {
+}): boolean {
   const error = truncateDiagnostic(input.error);
   if (input.repairBudgetExhausted) {
     if (input.request.stage === 7) {
@@ -3335,6 +3314,7 @@ function queueSchemaRepair(input: {
       })
     }) as Parameters<CreateRunnerOptions["telemetry"]["event"]>[0]);
   }
+  return replaceConversation;
 }
 
 function defaultSchemaRepairPrompt(
@@ -3900,10 +3880,11 @@ function schemaValidityForResponse(
   kind: ModelCallKind,
   message: PiAssistantMessage
 ): { valid: boolean | undefined; error?: string } {
-  const submitTool = tools.find((tool) => tool.name === submitToolNameForStage(request.stage));
-  if (!submitTool) {
+  const wireSubmitTool = tools.find((tool) => tool.name === submitToolNameForStage(request.stage));
+  if (!wireSubmitTool) {
     return { valid: undefined };
   }
+  const submitTool = { ...wireSubmitTool, parameters: request.schema };
   const submitCalls = toolCallsNamed(message, submitTool.name);
   const disciplineError = submitResponseDisciplineError(request, submitTool.name, submitCalls);
   if (disciplineError !== undefined) {

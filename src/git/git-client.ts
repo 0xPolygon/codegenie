@@ -15,12 +15,13 @@ import {
   type GitCappedCommandOptions
 } from "./subprocess.js";
 
-export type GrepResults = SearchResult[] & { omittedLines?: number; firstOmitted?: Pick<SearchResult, "path" | "line">; emptyScope?: boolean };
 export type GrepPosition = Pick<SearchResult, "path" | "line">;
+export type GrepResults = SearchResult[] & { omittedLines?: number; firstOmitted?: GrepPosition; emptyScope?: boolean };
 type GrepOptions = {
   glob?: string; paths?: string[]; maxResults?: number; caseSensitive?: boolean; fixedString?: boolean; word?: boolean;
   startAt?: GrepPosition;
   positioned?: boolean;
+  includeOversizedMatches?: boolean;
   timeoutMs?: number;
 };
 
@@ -172,7 +173,9 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
       const maxResults = grepOpts.maxResults ?? 50;
       const startAt = grepOpts.startAt;
       const startPath = startAt ? Buffer.from(startAt.path) : undefined;
-      if ((grepOpts.paths?.length ?? 0) > 20_000) throw new CodegenieError("budget_exhausted", "pathGlob expands to more than 20000 tracked paths; narrow the scope before searching (no files searched)");
+      if ((grepOpts.paths?.length ?? 0) > 20_000) throw new CodegenieError("budget_exhausted",
+        "pathGlob expands to more than 20000 tracked paths; narrow the scope before searching (no files searched)",
+        { context: { reason: "search_scope_limit" } });
       const chunks: string[][] = [[]];
       let chunkBytes = 0;
       for (const path of grepOpts.paths ?? []) {
@@ -189,6 +192,7 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
       const results: GrepResults = [];
       let omittedLines = 0;
       for (const paths of chunks) {
+        const oversizedHits: SearchResult[] = [];
         const parseLine = (line: string) => parseGrepLine(line, ref, grepOpts.positioned);
         const args = ["grep", "-I", "-n", "--column", "--no-color",
           ...(grepOpts.positioned ? ["-z"] : []),
@@ -213,12 +217,14 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
               const pathOrder = Buffer.compare(Buffer.from(hit.path), startPath);
               return pathOrder > 0 || (pathOrder === 0 && hit.line >= startAt.line);
             } } : {}),
-            onOmittedLine: prefix => {
-              omittedLines++;
-              if (!results.firstOmitted) {
-                const hit = parseLine(prefix);
-                if (hit) results.firstOmitted = { path: hit.path, line: hit.line };
+            onOmittedLine: (prefix, oversized) => {
+              const hit = parseLine(prefix);
+              if (oversized && grepOpts.includeOversizedMatches && hit && hit.column && oversizedHits.length < maxResults - results.length) {
+                oversizedHits.push({ ...hit, matchText: "", oversized: true, excerpt: true });
+                return;
               }
+              omittedLines++;
+              if (!results.firstOmitted && hit) results.firstOmitted = { path: hit.path, line: hit.line };
             },
             ...(grepOpts.timeoutMs !== undefined ? { timeoutMs: grepOpts.timeoutMs } : {}),
             allowedExitCodes: [0, 1], errorCode: "git_ref_missing"
@@ -232,9 +238,12 @@ export function createGitClient(repoRoot: string, opts: CreateGitClientOptions =
         }
         const records = grepOpts.positioned ? (stdout.match(/[^\0]+\0\d+\0\d+\0[^\n]*(?:\n|$)/gu) ?? [])
           : stdout.split("\n").filter(Boolean);
-        results.push(...records
-          .slice(0, maxResults - results.length).map(parseLine)
-          .filter((result): result is SearchResult => result !== undefined));
+        const hits = records.map(parseLine).filter((result): result is SearchResult => result !== undefined);
+        if (oversizedHits.length) {
+          hits.push(...oversizedHits);
+          hits.sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)) || a.line - b.line);
+        }
+        results.push(...hits.slice(0, maxResults - results.length));
         if (results.length >= maxResults) break;
       }
       if (omittedLines) results.omittedLines = omittedLines;

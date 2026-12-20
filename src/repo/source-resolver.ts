@@ -88,6 +88,7 @@ export class SourceResolver {
       word?: boolean;
       startAt?: GrepPosition;
       positioned?: boolean;
+      includeOversizedMatches?: boolean;
       timeoutMs?: number;
     } = {}
   ): Promise<import("../git/git-client.js").GrepResults> {
@@ -103,6 +104,7 @@ export class SourceResolver {
       ...(opts.word !== undefined ? { word: opts.word } : {}),
       ...(opts.startAt ? { startAt: opts.startAt } : {}),
       ...(opts.positioned ? { positioned: true } : {}),
+      ...(opts.includeOversizedMatches ? { includeOversizedMatches: true } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {})
     });
     if (paths?.length === 0) results.emptyScope = true;

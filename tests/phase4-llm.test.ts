@@ -1,6 +1,9 @@
 import { projectShardRow } from "../src/provider/local-models.js";
 import { renderCodegenieError } from "../src/cli/render-error.js";
 import { parseDiff } from "../src/git/diff-parser.js";
+import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
+import { ReadChangeService } from "../src/repo/read-change.js";
+import { TreeSitterService } from "../src/repo/tree-sitter/tree-sitter-service.js";
 import { buildAttentionReconciliation, attentionResolutionErrors, createAttentionResolutionRepair } from "../src/pipeline/attention-reconciliation.js";
 import { assessFinalSuggestions } from "../src/pipeline/suggestion-assessment.js";
 import { defaultConfig } from "../src/config/schema.js";
@@ -1624,11 +1627,11 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     await runner.runStructured(submitReviewRequest("packet-protocol"));
 
     expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
-      toolChoiceEffective: "required",
-      toolChoiceDowngraded: false,
+      toolChoiceRequested: "auto",
+      toolChoiceEffective: "auto",
       reasoningRequested: "high"
     });
+    expect(telemetry.modelCalls[0]).not.toHaveProperty("toolChoiceDowngraded");
     // #77: the wire mechanism is Pi's; codegenie no longer restates a guess of it.
     expect(telemetry.modelCalls[0]).not.toHaveProperty("reasoningMechanism");
     expect(telemetry.modelCalls[0]).not.toHaveProperty("reasoningLevelEffective");
@@ -1636,10 +1639,13 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(protocolEvents).toHaveLength(1);
     expect(protocolEvents[0]?.data).toMatchObject({
       api: "faux",
-      forcedToolChoiceEffective: "required",
-      toolChoiceDowngraded: false
+      toolChoice: "auto",
+      firstRequestEffort: "high"
     });
     expect(protocolEvents[0]?.data).not.toHaveProperty("reasoningMechanism");
+    expect(protocolEvents[0]?.data).not.toHaveProperty("forceSubmitToolChoice");
+    expect(protocolEvents[0]?.data).not.toHaveProperty("forcedToolChoiceEffective");
+    expect(protocolEvents[0]?.data).not.toHaveProperty("toolChoiceDowngraded");
     expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(0);
   });
 
@@ -1731,78 +1737,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect((telemetry.modelCalls[0] as { rateLimit?: Record<string, string> }).rateLimit).not.toHaveProperty("content-type");
   });
 
-  it("runs anthropic submit turns with real forcing and thinking off by default (plan 86 step 3)", async () => {
-    const telemetry = fakeTelemetry();
-    const scripted = scriptedAdapter([
-      assistant([
-        { type: "toolCall", id: "submit-1", name: "submit_review", arguments: { findings: [], followUpHints: [], uncertainties: [] } }
-      ])
-    ]);
-    const adapter: typeof scripted = {
-      ...scripted,
-      resolveModel: () => ({ provider: "anthropic", id: "fake-opus", raw: { id: "fake-opus", api: "anthropic-messages" } })
-    };
-    const runner = createPiRunner({
-      llmConfig: { provider: "anthropic", model: "fake-opus", maxConcurrentCalls: 1 },
-      telemetry: telemetry.recorder,
-      logger: fakeLogger(),
-      runSignal: new AbortController().signal,
-      adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-    });
-
-    await runner.runStructured(submitReviewRequest("packet-anthropic-protocol"));
-
-    expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
-      toolChoiceEffective: "forced:submit_review",
-      toolChoiceDowngraded: false
-    });
-    // The forced-submit call runs with thinking disabled: no reasoning is requested.
-    expect(telemetry.modelCalls[0]).not.toHaveProperty("reasoningRequested");
-    expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(0);
-    const protocolEvent = telemetry.events.find((event) => event.message === "provider_protocol");
-    expect(protocolEvent?.data).toMatchObject({
-      forceSubmitToolChoice: true,
-      forcedToolChoiceEffective: "forced:submit_review",
-      toolChoiceDowngraded: false
-    });
-  });
-
-  it("surfaces the anthropic downgrade when forceSubmitToolChoice is disabled", async () => {
-    const telemetry = fakeTelemetry();
-    const scripted = scriptedAdapter([
-      assistant([
-        { type: "toolCall", id: "submit-1", name: "submit_review", arguments: { findings: [], followUpHints: [], uncertainties: [] } }
-      ])
-    ]);
-    const adapter: typeof scripted = {
-      ...scripted,
-      resolveModel: () => ({ provider: "anthropic", id: "fake-opus", raw: { id: "fake-opus", api: "anthropic-messages" } })
-    };
-    const runner = createPiRunner({
-      llmConfig: { provider: "anthropic", model: "fake-opus", maxConcurrentCalls: 1, forceSubmitToolChoice: false },
-      telemetry: telemetry.recorder,
-      logger: fakeLogger(),
-      runSignal: new AbortController().signal,
-      adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-    });
-
-    await runner.runStructured(submitReviewRequest("packet-anthropic-downgrade"));
-
-    expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
-      toolChoiceEffective: "auto",
-      toolChoiceDowngraded: true,
-      reasoningRequested: "high"
-    });
-    const downgraded = telemetry.events.filter((event) => event.message === "tool_choice_downgraded");
-    expect(downgraded).toHaveLength(1);
-    expect(downgraded[0]?.level).toBe("warn");
-  });
-
-  it("submits with automatic tool choice and configured reasoning when the model cannot disable thinking (issue #46)", async () => {
+  it("submits with automatic tool choice and configured reasoning across Anthropic models (#665)", async () => {
     const telemetry = fakeTelemetry();
     const scripted = scriptedAdapter([
       assistant([
@@ -1824,20 +1759,19 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
     });
 
-    await runner.runStructured(submitReviewRequest("packet-anthropic-thinking-always-on"));
+    await runner.runStructured(submitReviewRequest("packet-anthropic-auto-submit"));
 
-    expect(scripted.options[0]).toMatchObject({ reasoning: "high", toolChoice: { type: "tool", name: "submit_review" } });
+    expect(scripted.options[0]).toMatchObject({ reasoning: "high", toolChoice: "auto" });
+    expect(scripted.options[0]).not.toHaveProperty("forceSubmitToolChoice");
     expect(telemetry.modelCalls[0]).toMatchObject({
-      toolChoiceRequested: "forced:submit_review",
+      toolChoiceRequested: "auto",
       toolChoiceEffective: "auto",
-      toolChoiceDowngraded: true,
       reasoningRequested: "high"
     });
-    expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(1);
+    expect(telemetry.events.filter((event) => event.message === "tool_choice_downgraded")).toHaveLength(0);
     expect(telemetry.events.find((event) => event.message === "provider_protocol")?.data).toMatchObject({
-      forceSubmitToolChoice: true,
-      forcedToolChoiceEffective: "auto",
-      toolChoiceDowngraded: true
+      toolChoice: "auto",
+      firstRequestEffort: "high"
     });
   });
 
@@ -3955,7 +3889,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
 
     expect(adapter.toolNames[0]).toEqual(["read_range", "submit_verdict"]);
     expect(adapter.toolNames[1]).toEqual(["submit_verdict"]);
-    expect(adapter.options[1]).toMatchObject({ toolChoice: { type: "tool", name: "submit_verdict" } });
+    expect(adapter.options[1]).toMatchObject({ toolChoice: "auto" });
     expect(adapter.contexts[1]).toContain("supply the missing or invalid field values");
     expect(adapter.contexts[1]).toContain("Optional schema fields remain optional");
     expect(adapter.contexts[1]).not.toContain(originalPromptMarker);
@@ -4936,10 +4870,10 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
     expect(investigative.options.map((options) => options.toolChoice)).toEqual([
       "auto",
-      { type: "tool", name: "submit_review" }
+      "auto"
     ]);
 
-    const submitOnly = scriptedAdapter([assistant([validSubmitReviewCall("submit-forced-initial")])]);
+    const submitOnly = scriptedAdapter([assistant([validSubmitReviewCall("submit-auto-initial")])]);
     const submitOnlyRunner = createPiRunner({
       llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
       telemetry: fakeTelemetry().recorder,
@@ -4950,7 +4884,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     await submitOnlyRunner.runStructured(submitReviewRequest("packet-submit-only"));
-    expect(submitOnly.options[0]?.toolChoice).toEqual({ type: "tool", name: "submit_review" });
+    expect(submitOnly.options[0]?.toolChoice).toBe("auto");
   });
 
   it("uses full forced finalization for no-candidate packet closeout", async () => {
@@ -6800,7 +6734,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       ? createPackableToolResult({ open: "", records: ["405\t" + "x".repeat(150)], separator: "\n", close: "" }, {
         ...meta, totalLines: 469, requestedRange: { path: args.path, startLine: 405, endLine: 469 }, deliveredLineRange: [405, 405]
       })
-      : { text: "x".repeat(args.path === "src/git/review-input-resolver.ts" ? 12_000 : 11_895) });
+      : { text: "x".repeat(args.path === "src/git/review-input-resolver.ts" ? 12_000 : 11_899) });
     const tool: ToolDefinition = { name: "read_range", description: "read", execute,
       parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }) };
     const read = (id: string, path: string, startLine = 1, endLine = 200) => ({
@@ -6818,16 +6752,87 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       toolBudget: { maxInvestigationRounds: 4, maxResultChars: 24_000 } });
     expect(execute).toHaveBeenCalledTimes(3);
     expect(telemetry.events.filter(event => event.message === "tool_budget_remaining")[0]?.data).toMatchObject({
-      hardRemaining: { investigationRounds: 7, resultChars: 105 }
+      hardRemaining: { investigationRounds: 7, resultChars: 101 }
     });
     expect(adapter.contexts[2]).toContain("The result budget is used up; further calls will be refused.");
-    expect(adapter.contexts[2]).toContain("next undelivered line: 405");
+    expect(adapter.contexts[2]).toContain('src/git/git-client.ts\\"@head:405-469');
+    expect(adapter.contexts[2]).toContain("Submit your result now and disclose any required source that remains unread");
+    expect(adapter.contexts[2]).not.toContain("Narrow the request");
     expect(adapter.toolNames[2]).toEqual(["submit_review"]);
     expect(telemetry.toolCalls.at(-1)).toMatchObject({ status: "rejected", backendExecuted: false,
-      degradationReason: "tool_result_budget_exhausted", budgetState: { remainingResultChars: 105 } });
+      degradationReason: "tool_result_budget_exhausted", budgetState: { remainingResultChars: 101 } });
     expect(telemetry.events).toEqual(expect.arrayContaining([expect.objectContaining({
       message: "tool_budget_remaining", data: expect.objectContaining({ resultPoolExhausted: true })
     })]));
+  });
+
+  it("steers the next read to the assigned line after a wide page is clipped with budget remaining", async () => {
+    const path = "src/mob_spawning.ts";
+    const meta = { backend: "text" as const, precision: "exact" as const, degraded: false, sourceUsed: "head" as const,
+      lookupStatus: "found" as const, deliveryStatus: "full" as const };
+    const tool: ToolDefinition = { name: "read_range", description: "read",
+      parameters: Type.Object({ path: Type.String(), startLine: Type.Integer(), endLine: Type.Integer() }),
+      execute: async input => {
+        const { startLine, endLine } = input as { startLine: number; endLine: number };
+        const records = Array.from({ length: endLine - startLine + 1 }, (_, i) => `${startLine + i}\t${"x".repeat(180)}`);
+        return createPackableToolResult({ open: "", records, separator: "\n", close: "" }, {
+          ...meta, requestedRange: { path, startLine, endLine }, totalLines: 6, deliveredLineRange: [startLine, endLine]
+        });
+      }
+    };
+    const read = (id: string, startLine: number, endLine: number) => ({
+      type: "toolCall" as const, id, name: tool.name, arguments: { path, startLine, endLine }
+    });
+    const adapter = scriptedAdapter([
+      assistant([read("wide", 1, 6)]), assistant([read("assigned", 5, 5)]), assistant([validSubmitReviewCall("done")])
+    ]);
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: fakeTelemetry().recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    await runner.runStructured({ ...submitReviewRequest("case-24-steer"), tools: [tool],
+      unreadAssignedRanges: [{ path, side: "head", lineRange: [5, 5] }],
+      toolBudget: { maxInvestigationRounds: 4, maxResultChars: 4000, maxSingleToolResultChars: 850 } });
+    expect(adapter.contexts[1]).toContain("Read the first unread assigned line before optional context");
+    expect(adapter.contexts[1]).toContain('\\"startLine\\":5,\\"endLine\\":5');
+    expect(JSON.parse(adapter.contexts[2]!).filter((message: { content: unknown }) => typeof message.content === "string"
+      && message.content.startsWith("Read the first unread assigned line"))).toHaveLength(1);
+  });
+
+  it.each([true, false])("offers a smaller read after a clipped read_change (assigned location: %s)", async assigned => {
+    const path = "src/mob_spawning.ts";
+    const source = Array.from({ length: 6 }, (_, index) => `const row${index + 1} = "${"x".repeat(220)}";\n`).join("");
+    const fixture = await textRepository({ "README.md": "base revision\n" }, { [path]: source });
+    try {
+      const { resolver } = fixture;
+      const diff = parseDiff(await resolver.git.diff(resolver.binding.baseCommit, resolver.binding.headCommit));
+      const changes = new ReadChangeService(diff, resolver, new LanguageAdapterRegistry(new TreeSitterService()));
+      const tools = buildRepositoryToolDefinitions({
+        ...fakeRepositoryTools(),
+        readChange: (input, currentHunks) => changes.read(input, currentHunks),
+        readRange: (...args) => fixture.tools.readRange(...args)
+      }).filter(tool => tool.name === "read_change" || tool.name === "read_range");
+      const telemetry = fakeTelemetry();
+      const adapter = scriptedAdapter([
+        assistant([{ type: "toolCall", id: "diff", name: "read_change", arguments: { path } }]),
+        assistant([validSubmitReviewCall("done")])
+      ]);
+      const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+        hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+      await runner.runStructured({ ...submitReviewRequest("case-24-clipped-change"), tools,
+        ...(assigned ? { unreadAssignedRanges: [{ path, side: "head", lineRange: [5, 5] }] } : {}),
+        toolBudget: { maxInvestigationRounds: 4, maxResultChars: 4000, maxSingleToolResultChars: 850 } });
+      expect(telemetry.toolCalls[0]).toMatchObject({
+        deliveryStatus: "truncated", deliveredRanges: [{ path, side: "head", lineRange: [1, 1] }]
+      });
+      expect(adapter.contexts[1]).toContain("cursor=");
+      expect(adapter.contexts[1]).not.toContain("The result budget is used up");
+      expect(adapter.contexts[1]).toContain(assigned ? "Read the first unread assigned line" : "continue from its first missing line");
+      const line = assigned ? 5 : 2;
+      expect(adapter.contexts[1]).toContain(`\\"startLine\\":${line},\\"endLine\\":${line}`);
+    } finally {
+      fixture.dispose();
+    }
   });
 
   it.each(["find_definition", "read_symbol", "read_range", "read_diff_blocks", "read_file_outline",
@@ -9432,29 +9437,27 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(optionsSeen[0]).not.toHaveProperty("onRejectedArguments");
   });
 
-  it("delivers rejected-argument diagnostics through both real Pi streaming paths", async () => {
-    for (const toolChoice of ["auto", { type: "tool", name: "submit_review" }]) {
-      const onRejectedArguments = vi.fn();
-      const providerOptions: Record<string, unknown>[] = [];
-      const stream = ((_model: unknown, _context: unknown, options: unknown) => {
-        providerOptions.push(options as Record<string, unknown>);
-        return streamForMessage(assistant([validSubmitReviewCall("malformed")]), '{"findings":');
-      });
-      const adapter = createRealPiAiAdapter({ streamSimple: stream as PiStreamSimpleForTest });
-      const result = await adapter.complete({ provider: "fake", id: "fake-model", raw: { id: "fake-model", api: "openai-completions" } },
-        { messages: [], tools: [] }, { toolChoice, submitToolName: "submit_review", onRejectedArguments });
-      expect(onRejectedArguments).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "malformed", prefix: '{"findings":' }));
-      expect(result.content[0]).toMatchObject({ type: "invalidToolCall", syntaxDiagnostic: { excerpt: '{"findings":' } });
-      expect(result.content[0]).not.toHaveProperty("arguments");
-      expect(providerOptions[0]).not.toHaveProperty("onRejectedArguments");
-    }
+  it("delivers rejected-argument diagnostics through the real Pi streaming path", async () => {
+    const onRejectedArguments = vi.fn();
+    const providerOptions: Record<string, unknown>[] = [];
+    const stream = ((_model: unknown, _context: unknown, options: unknown) => {
+      providerOptions.push(options as Record<string, unknown>);
+      return streamForMessage(assistant([validSubmitReviewCall("malformed")]), '{"findings":');
+    });
+    const adapter = createRealPiAiAdapter({ streamSimple: stream as PiStreamSimpleForTest });
+    const result = await adapter.complete({ provider: "fake", id: "fake-model", raw: { id: "fake-model", api: "openai-completions" } },
+      { messages: [], tools: [] }, { toolChoice: "auto", submitToolName: "submit_review", onRejectedArguments });
+    expect(onRejectedArguments).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "malformed", prefix: '{"findings":' }));
+    expect(result.content[0]).toMatchObject({ type: "invalidToolCall", syntaxDiagnostic: { excerpt: '{"findings":' } });
+    expect(result.content[0]).not.toHaveProperty("arguments");
+    expect(providerOptions[0]).not.toHaveProperty("onRejectedArguments");
   });
 
-  it("sends forced submit calls through Pi streamSimple with the mapped tool choice and native reasoning", async () => {
+  it("sends submit calls through Pi streamSimple with automatic tool choice and native reasoning (#665)", async () => {
     const optionsSeen: Record<string, unknown>[] = [];
     const streamSimple = ((_model, _context, options) => {
       optionsSeen.push(options as Record<string, unknown>);
-      return streamForMessage(assistant([validSubmitReviewCall("submit-simple-forced")]));
+      return streamForMessage(assistant([validSubmitReviewCall("submit-simple-auto")]));
     }) as PiStreamSimpleForTest;
     const adapter = createRealPiAiAdapter({ streamSimple });
 
@@ -9465,73 +9468,17 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         raw: { api: "openai-completions", provider: "openai", id: "gpt-test", maxTokens: 4096, reasoning: true }
       },
       { messages: [], tools: [] },
-      { apiKey: "fake-api-key", reasoning: "high", toolChoice: { type: "tool", name: "submit_review" }, maxRetries: 0, submitToolName: "submit_review" }
+      { apiKey: "fake-api-key", reasoning: "high", toolChoice: "auto", maxRetries: 0, submitToolName: "submit_review" }
     );
 
     expect(optionsSeen).toEqual([
       expect.objectContaining({
         apiKey: "fake-api-key",
-        reasoning: "high",
-        toolChoice: { type: "function", function: { name: "submit_review" } }
-      })
-    ]);
-    expect(optionsSeen[0]).not.toHaveProperty("reasoningEffort");
-    expect(optionsSeen[0]).not.toHaveProperty("forceSubmitToolChoice");
-  });
-
-  it("runs Anthropic forced submits with thinking off by omitting reasoning (plan 86 step 3)", async () => {
-    const optionsSeen: Record<string, unknown>[] = [];
-    const streamSimple = ((_model, _context, options) => {
-      optionsSeen.push(options as Record<string, unknown>);
-      return streamForMessage(assistant([validSubmitReviewCall("submit-anthropic-forced")]));
-    }) as PiStreamSimpleForTest;
-    const adapter = createRealPiAiAdapter({ streamSimple });
-
-    await adapter.complete(
-      {
-        provider: "anthropic",
-        id: "claude-test",
-        raw: { api: "anthropic-messages", provider: "anthropic", id: "claude-test", maxTokens: 4096, reasoning: true }
-      },
-      { messages: [], tools: [] },
-      { apiKey: "fake-api-key", reasoning: "high", toolChoice: { type: "tool", name: "submit_review" }, maxRetries: 0, submitToolName: "submit_review" }
-    );
-
-    expect(optionsSeen).toEqual([
-      expect.objectContaining({
-        apiKey: "fake-api-key",
-        toolChoice: { type: "tool", name: "submit_review" }
-      })
-    ]);
-    // Pi's Anthropic simple adapter sends thinking disabled when no reasoning is requested.
-    expect(optionsSeen[0]).not.toHaveProperty("reasoning");
-    expect(optionsSeen[0]).not.toHaveProperty("forceSubmitToolChoice");
-  });
-
-  it("keeps the legacy Anthropic downgrade when forceSubmitToolChoice is disabled", async () => {
-    const optionsSeen: Record<string, unknown>[] = [];
-    const streamSimple = ((_model, _context, options) => {
-      optionsSeen.push(options as Record<string, unknown>);
-      return streamForMessage(assistant([validSubmitReviewCall("submit-anthropic-downgraded")]));
-    }) as PiStreamSimpleForTest;
-    const adapter = createRealPiAiAdapter({ streamSimple });
-
-    await adapter.complete(
-      {
-        provider: "anthropic",
-        id: "claude-test",
-        raw: { api: "anthropic-messages", provider: "anthropic", id: "claude-test", maxTokens: 4096, reasoning: true }
-      },
-      { messages: [], tools: [] },
-      { reasoning: "high", toolChoice: { type: "tool", name: "submit_review" }, maxRetries: 0, forceSubmitToolChoice: false, submitToolName: "submit_review" }
-    );
-
-    expect(optionsSeen).toEqual([
-      expect.objectContaining({
         reasoning: "high",
         toolChoice: "auto"
       })
     ]);
+    expect(optionsSeen[0]).not.toHaveProperty("reasoningEffort");
   });
 
   it("refreshes stored OAuth credentials through Pi helpers and persists updates", async () => {

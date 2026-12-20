@@ -91,15 +91,18 @@ export function requiredDiagnosticsAfterComposition(diagnostic: ReviewDiagnostic
 }
 
 /** Operational recovery requires the same complete request to succeed, not just a valid final payload. */
-export function unresolvedToolDiagnostic(stage: number, results: LlmToolResultSummary[], workItem: string, completedPacket = false): ReviewDiagnostic | undefined {
+export function unresolvedToolDiagnostic(stage: number, results: LlmToolResultSummary[], workItem: string,
+  completedPacket = false, onlyOptionalFollowUpsRemain = false): ReviewDiagnostic | undefined {
   const failures = results.filter((result, index) => result.errorCode &&
     !["invalid_args", "path_outside_repo"].includes(result.errorCode) &&
     !results.slice(index + 1).some(later => result.requestKey !== undefined && later.requestKey === result.requestKey && later.status === "ok" && !later.truncated));
   const failed = failures.find(result => result.errorCode !== "budget_exhausted" && result.errorCode !== "timeout") ?? failures[0];
   if (!failed) return undefined;
   const diagnostic = toolFailureDiagnostic(stage, failed, workItem);
-  if (completedPacket && isLocalToolBudgetRejectionReason(failed.rejectionReason)) {
-    const requiredFailure = failures.find(result => !isLocalToolBudgetRejectionReason(result.rejectionReason));
+  const optionalAfterCompletion = (result: LlmToolResultSummary) => isLocalToolBudgetRejectionReason(result.rejectionReason)
+    || (onlyOptionalFollowUpsRemain && result.degradationReason === "search_scope_limit");
+  if (completedPacket && optionalAfterCompletion(failed)) {
+    const requiredFailure = failures.find(result => !optionalAfterCompletion(result));
     completedPacketDiagnosticReplacements.set(diagnostic, requiredFailure ? [toolFailureDiagnostic(stage, requiredFailure, workItem)] : []);
   }
   return diagnostic;

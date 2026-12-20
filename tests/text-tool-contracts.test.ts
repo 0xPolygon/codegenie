@@ -441,7 +441,7 @@ describe("text tools: exact range and model-facing argument contracts", () => {
     const wide = await fixture.call("read_range", { path: "wide.custom", startLine: 1, endLine: 1 });
     expect(wide).toMatchObject({ isError: true, errorCode: "budget_exhausted",
       meta: { deliveryStatus: "budget_rejected", truncated: true, omittedCount: 1 } });
-    expect(wide.text).toContain("Source line 1 exceeds the source character limit");
+    expect(wide.text).toContain("Source line 1 exceeds the whole-line character limit");
 
     const characterCap = await fixture.call("read_range", { path: "character-cap.ts", startLine: 1, endLine: 8 });
     expect(characterCap.meta).toMatchObject({ deliveryStatus: "truncated", omittedCount: 2, deliveredLineRange: [1, 2] });
@@ -584,16 +584,16 @@ describe("search delivery accounting over committed source", () => {
     expect(incomplete.text).toContain('next: "cmd/serve/admin.go"@head:3, cursor=');
     const exact = packSearchToolResult(await search("needle", { pathGlob: "src/oversized.ts" }), 4000);
     expect(exact.meta).toMatchObject({
-      degradationReason: "search_result_limit", omittedCount: 1, omittedCountIsLowerBound: false,
-      searchDelivery: { deliveredCount: 1, scanIncomplete: false, discoveryOmittedCount: 0, backendOmittedCount: 1 }
+      degradationReason: "search_result_limit", omittedCount: 0, omittedCountIsLowerBound: false,
+      searchDelivery: { deliveredCount: 2, scanIncomplete: false, discoveryOmittedCount: 0, backendOmittedCount: 0, shortenedExcerpts: 1 }
     });
     expect(exact.meta?.discoveryLimited).not.toBe(true);
-    expect(exact.searchResults).toMatchObject([{ line: 2 }]);
-    expect(exact.text).toContain('matching lines omitted by the Git output cap: 1; inspect "src/oversized.ts"@head:1');
+    expect(exact.searchResults).toMatchObject([{ line: 1, oversized: true, excerpt: true }, { line: 2 }]);
+    expect(exact.text).toContain("oversized line; match excerpt");
     const mixed = packSearchToolResult(await search("needle", { pathGlob: "src/{excerpt,oversized}.ts", maxResults: 1 }), 4000);
     expect(mixed.meta).toMatchObject({
-      degradationReason: "search_discovery_limit", discoveryLimited: true, omittedCount: 2, omittedCountIsLowerBound: true,
-      searchDelivery: { deliveredCount: 1, scanIncomplete: true, discoveryOmittedCount: 1, backendOmittedCount: 1 }
+      degradationReason: "search_discovery_limit", discoveryLimited: true, omittedCount: 1, omittedCountIsLowerBound: true,
+      searchDelivery: { deliveredCount: 1, scanIncomplete: true, discoveryOmittedCount: 1, backendOmittedCount: 0 }
     });
     const excerpt = packSearchToolResult(await search("needle", { pathGlob: "src/excerpt.ts" }), 4000);
     expect(excerpt.meta).toMatchObject({ deliveryStatus: "truncated", omittedCount: 0, searchDelivery: { shortenedExcerpts: 1 } });

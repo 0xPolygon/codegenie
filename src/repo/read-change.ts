@@ -1,6 +1,6 @@
 import { diffRowRanges } from "../util/delivered-source.js";
 import type { DiffRecordGroups, ToolResultRecords } from "../llm/llm-runner.js";
-import type { DiffFile, DiffHunk, PacketLine, ToolResultMeta, UnifiedDiff } from "../types.js";
+import type { DeliveredSourceRange, DiffFile, DiffHunk, PacketLine, ToolResultMeta, UnifiedDiff } from "../types.js";
 import { CodegenieError } from "../util/errors.js";
 import { changeFunctionContext, parseChangeFunctions, selectChangeFunctions,
   type ChangeSource, type FunctionContext, type FunctionPair } from "./change-function-context.js";
@@ -175,6 +175,16 @@ export class ReadChangeService {
     const deliveredFiles = new Set<DiffFile>();
     let next: Position | undefined;
     let remaining = MAX_SOURCE_CHARS;
+    let oversizedRanges: DeliveredSourceRange[] | undefined;
+    const skipOversized = (locator: string, block: number, row: number, rows: PacketLine[]): void => {
+      groups.oversizedRow = locator;
+      const { file } = targets[block]!;
+      const { oldLine, newLine } = rows[row]!;
+      oversizedRanges = diffRowRanges(file.path, file.oldPath, oldLine, newLine);
+      const following = targets[block + 1];
+      next = row + 1 < rows.length ? { block, row: row + 1 } : following ? { block: block + 1, row: 0 } : undefined;
+      if (next) groups.next = next.block === block ? "the row after the omission" : targetLabel(following!);
+    };
     for (let block = start.block; block < targets.length; block++) {
       const target = targets[block]!;
       const { file, hunks } = target;
@@ -194,6 +204,11 @@ export class ReadChangeService {
         (rowOffset ? "\nContinued from " + firstLocation : "");
       const headerCost = header.length + 1;
       const firstLineCost = renderNumberedDiffLine(available[0]!).length + 1;
+      if (groups.rendered.length < MAX_BLOCKS
+        && (firstLineCost > MAX_SOURCE_CHARS || (!packable.records.length && headerCost + firstLineCost > MAX_SOURCE_CHARS))) {
+        skipOversized(firstLocation, block, rowOffset, source.rows);
+        break;
+      }
       if (groups.rendered.length >= MAX_BLOCKS || headerCost + firstLineCost > remaining) {
         next = { block, row: rowOffset };
         groups.next = firstLocation;
@@ -213,8 +228,11 @@ export class ReadChangeService {
         const locator = rowLabel(file, scope, line);
         const position = { block, row: rowOffset + i };
         if (rendered.length + 1 > remaining) {
-          next = position;
-          groups.next = locator;
+          if (rendered.length + 1 > MAX_SOURCE_CHARS) skipOversized(locator, block, position.row, source.rows);
+          else {
+            next = position;
+            groups.next = locator;
+          }
           break;
         }
         appendRecord(packable, rendered, locator, encodeToolCursor(binding, position), false);
@@ -224,14 +242,15 @@ export class ReadChangeService {
         groups.lineEnds.push([baseEnd, headEnd]);
         remaining -= rendered.length + 1;
       }
-      if (next) break;
+      if (next || groups.oversizedRow) break;
     }
-    if (next) {
-      groups.nextCursor = encodeToolCursor(binding, next);
-      const firstOmitted = next.block + Number(groups.rendered.at(-1)?.label === targetLabel(targets[next.block]!));
+    if (next || groups.oversizedRow) {
+      if (next) groups.nextCursor = encodeToolCursor(binding, next);
+      const firstOmitted = next ? next.block + Number(groups.rendered.at(-1)?.label === targetLabel(targets[next.block]!)) : targets.length;
       groups.omittedLabels = targets.slice(firstOmitted, firstOmitted + MAX_OMITTED_DIFF_LABELS).map(target => targetLabel(target));
-      if (!packable.records.length) packable.open = "No whole diff line fits the result limit. Narrow the selection or use read_range at the stated source location.";
-      return { meta: deliveryMeta(packable.records.length, true, targets.length - firstOmitted), packable };
+      if (!packable.records.length && !groups.oversizedRow) packable.open = "This diff page could not fit. Narrow the selection or read the stated source location.";
+      const meta = deliveryMeta(packable.records.length, true, targets.length - firstOmitted);
+      return { meta: oversizedRanges ? { ...meta, degradationReason: "oversized_diff_row", oversizedRanges } : meta, packable };
     }
     return { meta: deliveryMeta(packable.records.length, false, 0), packable };
   }

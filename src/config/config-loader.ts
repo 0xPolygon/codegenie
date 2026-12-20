@@ -78,7 +78,6 @@ const DEFAULT_SOURCE_PATHS = [
   "github.reviewMode",
   "classification.pathRules",
   "llm.maxConcurrentCalls",
-  "llm.forceSubmitToolChoice",
   "cache.enabled",
   "cache.dir",
   "telemetry.enabled",
@@ -211,6 +210,10 @@ export function removeRetiredReviewOptions(parsed: unknown): void {
   if (parsed && typeof parsed === "object" && "review" in parsed &&
       parsed.review && typeof parsed.review === "object" && "adaptiveThinking" in parsed.review) {
     delete parsed.review.adaptiveThinking;
+  }
+  if (parsed && typeof parsed === "object" && "llm" in parsed &&
+      parsed.llm && typeof parsed.llm === "object" && "forceSubmitToolChoice" in parsed.llm) {
+    delete parsed.llm.forceSubmitToolChoice;
   }
   if (parsed && typeof parsed === "object" && "review" in parsed &&
       parsed.review && typeof parsed.review === "object" && "traceDependents" in parsed.review) {

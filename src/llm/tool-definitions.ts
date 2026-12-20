@@ -43,6 +43,7 @@ export type RepositoryToolDefinitionOptions = {
   toolSurface?: ReviewToolSurface;
   currentHunks?: readonly string[];
   changedDiff?: UnifiedDiff;
+  searchScopePaths?: Partial<Record<SourceSelector["kind"], readonly string[]>>;
 };
 
 const SIX_TOOL_NAMES = ["read_change", "read_range", "read_definition", "find_usages", "search_files", "list_files"] as const;
@@ -323,19 +324,18 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
       description: "Search committed text at head (default) or base with case-sensitive POSIX ERE: name|other, [0-9], [[:space:]]. Escape literal punctuation, for example name\\( or return \\{. No lookarounds or Perl digit classes. Set caseSensitive=false to ignore case. pathGlob uses list_files glob semantics, including {api,data}/** alternatives. Results include 1-based line/column locations for read_range. " + searchContextGuidance + " Works without syntax support. Defaults to 50 matches, at most 200, also bounded by output budgets. Invalid syntax is an error; empty or truncated results do not prove repository-wide absence."
         + (tools.searchFilesPage ? " Continue with the returned cursor and the same search arguments." : ""),
       parameters: searchParameters,
-      ...(currentStage7 ? {
-        normalizeArguments: defaultSearchContext,
-        resultCacheScope: (args: Record<string, unknown>) => args.contextMode === "symbols" ? "innermost-search-symbol" : undefined
-      } : {}),
+      ...(currentStage7 ? { normalizeArguments: defaultSearchContext } : {}),
+      resultCacheScope: args => searchCacheScope(args, options, currentStage7),
       execute: (args, signal) => wrapTool(signal, async () => {
         const input = (currentStage7 ? defaultSearchContext(args) : args) as SearchPageOptions & { query: string };
         if (tools.searchFilesPage) {
-          const { query, ...options } = input;
+          const { query, ...pageOptions } = input;
           const page = await runWithoutFacadeRecording(tools, () => tools.searchFilesPage!(query, {
-            ...options,
-            ...(currentStage7 && options.contextMode === "symbols" ? { innermostSymbol: true } : {})
+            ...pageOptions,
+            ...searchScopeOptions(options, pageOptions),
+            ...(currentStage7 && pageOptions.contextMode === "symbols" ? { innermostSymbol: true } : {})
           }));
-          return renderSearchPage(page, options.source?.kind ?? "head");
+          return renderSearchPage(page, pageOptions.source?.kind ?? "head");
         }
         const result = await runWithoutFacadeRecording(tools, () => tools.searchFiles(input.query, optionalOptions({
           pathGlob: input.pathGlob,
@@ -512,12 +512,14 @@ async function wrapTool(signal: AbortSignal, run: () => Promise<ToolExecutionRes
       throw error;
     }
     if (isCodegenieError(error)) {
-      const message = error.context?.reason === "invalid_search_regex" ? stripCredentialsAtSink(error.message) : error.message;
+      const message = error.context?.reason === "invalid_search_regex" || error.context?.reason === "search_scope_limit"
+        ? stripCredentialsAtSink(error.message) : error.message;
       return {
         text: `tool error: ${error.code}: ${message}${hint?.(error) ?? ""}`,
         isError: true,
         errorCode: error.code,
-        meta: error instanceof SearchBudgetError ? error.meta : { backend: "text", precision: "text", degraded: true, degradationReason: error.code }
+        meta: error instanceof SearchBudgetError ? error.meta : { backend: "text", precision: "text", degraded: true,
+          degradationReason: error.context?.reason === "search_scope_limit" ? "search_scope_limit" : error.code }
       };
     }
     throw error;
@@ -585,7 +587,7 @@ function buildBoundedReadRangeTool(tools: RepositoryTools, options: RepositoryTo
       const { text, meta } = await runWithoutFacadeRecording(tools, () => tools.readRange(input.path, input.startLine, input.endLine, input.source));
       if (meta.deliveryStatus === "budget_rejected") {
         return {
-          text: renderMeta(`Source line ${input.startLine} exceeds the source character limit. Use search_files scoped to this file to locate a match.`, meta),
+          text: renderMeta(`Source line ${input.startLine} exceeds the whole-line character limit. It was not delivered.`, meta),
           meta,
           isError: true,
           errorCode: "budget_exhausted"
@@ -714,7 +716,18 @@ function renderSourceFileMap(map: SourceFileMap): ToolExecutionResult {
   }, meta);
 }
 
-export function buildSixSearchTool(tools: RepositoryTools): ToolDefinition {
+function searchScopeOptions(options: RepositoryToolDefinitionOptions, args: SearchPageOptions): { scopePaths?: readonly string[] } {
+  const scopePaths = args.pathGlob === undefined ? undefined : options.searchScopePaths?.[args.source?.kind ?? "head"];
+  return scopePaths?.length ? { scopePaths } : {};
+}
+
+function searchCacheScope(args: Record<string, unknown>, options: RepositoryToolDefinitionOptions, currentStage7 = false): string | undefined {
+  const inner = currentStage7 && args.contextMode === "symbols" ? "innermost-search-symbol" : undefined;
+  const { scopePaths } = searchScopeOptions(options, args as SearchPageOptions);
+  return scopePaths ? JSON.stringify([inner, scopePaths]) : inner;
+}
+
+export function buildSixSearchTool(tools: RepositoryTools, recoveryOptions: RepositoryToolDefinitionOptions = {}): ToolDefinition {
   const parameters = Type.Object({
     query: Type.String({ minLength: 1, maxLength: MAX_QUERY_CHARS }),
     mode: Type.Optional(Type.Union([Type.Literal("regex"), Type.Literal("literal")])),
@@ -727,10 +740,13 @@ export function buildSixSearchTool(tools: RepositoryTools): ToolDefinition {
     name: "search_files",
     description: 'Search pinned repository source. Pass source as {"kind":"head"} (default) or {"kind":"base"}. Pass pathGlob, mode and contextMode at the top level beside source. Use mode "regex" for POSIX ERE (default, e.g. "track\\(") or mode "literal" for source text (e.g. "track("). Continue with the returned cursor and the same query, mode, source, pathGlob and contextMode.',
     parameters,
+    resultCacheScope: args => searchCacheScope(args, recoveryOptions),
     execute: (args, signal) => wrapTool(signal, async () => {
       const { query, ...options } = args as SearchPageOptions & { query: string };
       if (!tools.searchFilesPage) throw new CodegenieError("config_error", "This repository cannot produce search pages.");
-      const page = await runWithoutFacadeRecording(tools, () => tools.searchFilesPage!(query, { ...options, mode: options.mode ?? "regex" }));
+      const page = await runWithoutFacadeRecording(tools, () => tools.searchFilesPage!(query, {
+        ...options, ...searchScopeOptions(recoveryOptions, options), mode: options.mode ?? "regex"
+      }));
       return renderSearchPage(page, options.source?.kind ?? "head");
     }, error => literalSearchRetryHint(error, parameters, args))
   };
@@ -740,7 +756,8 @@ function renderSearchPage(page: SearchPage, revision: SourceSelector["kind"]): T
   const full = renderSearchRows(page, revision);
   if (page.meta.deliveryStatus === "empty") {
     const text = page.meta.searchDelivery?.emptyScope ? `No tracked files match pathGlob at ${revision}.`
-      : `No matches in the selected ${revision} scope.`;
+      : `No matches in the selected ${revision} scope.${page.pathGlob === undefined
+        ? "" : ` This result is limited to pathGlob ${JSON.stringify(page.pathGlob)}.`}`;
     return { ...full, budgetFallback: { ...full, text } };
   }
   const firstContext = page.rows.find(({ hit }) => hasSearchContext(hit));
@@ -768,7 +785,9 @@ function renderSearchRows(page: SearchPage, revision: SourceSelector["kind"], no
     files.add(hit.path);
     const before = hit.contextBefore ?? [];
     const after = hit.contextAfter ?? [];
-    const excerpt = hit.excerpt ? ` (excerpt starts at byte column ${hit.excerptStartColumn})` : "";
+    const excerpt = hit.oversized
+      ? hit.excerptStartColumn === undefined ? " (oversized line omitted)" : ` (oversized line; match excerpt starts at byte column ${hit.excerptStartColumn})`
+      : hit.excerpt ? ` (excerpt starts at byte column ${hit.excerptStartColumn})` : "";
     const enclosing = hit.enclosingSymbol;
     return [
       ...header,

@@ -115,7 +115,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"2a3af4565f9b4235603f6cd1837b7d92c860fa3c01ff8fca61f96a225f63cecc"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"18afd8c26712e394fdab161e7f7620e4e8310f20d1c2329d2d0bb70168338ace"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -7701,6 +7701,33 @@ describe("phase 5 pipeline regressions", () => {
         findingsCount: 1
       })
     }));
+  });
+
+  it.each([false, true])("requires complete delivery of an oversized assigned row (covered by source: %s)", async recovered => {
+    const original = fakePacket();
+    const packet: ReviewPacket = { ...original, hunks: original.hunks.map(hunk => ({ ...hunk,
+      omittedChangedRanges: { old: [], new: [[24, 24]] }
+    })) };
+    const row = { path: packet.path, side: "head" as const, lineRange: [24, 24] as [number, number] };
+    const cfg = config();
+    const { recorder } = createRunTelemetry({ telemetryConfig: cfg.telemetry });
+    const runner: LlmRunner = {
+      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+        expect(request.unreadAssignedRanges).toEqual([row]);
+        request.onToolResults?.([
+          { id: "search-fragment", tool: "search_files", target: packet.path,
+            status: "ok", resultChars: 500, oversizedRanges: [row], deliveredRanges: [] },
+          ...(recovered ? [{ id: "full-diff", tool: "read_change", target: packet.path,
+            status: "ok" as const, resultChars: 200, deliveredRanges: [row] }] : [])
+        ]);
+        return { reviewStatus: "no_findings", findings: [], followUpHints: [], uncertainties: [] } as T;
+      }
+    };
+    const [result] = await runLensPackets([packet], fakeTools("line 1\n"), cfg, recorder, {
+      runner, promptBuilder: fakePromptBuilder(), lensRegistry: fakeLensRegistry()
+    });
+    expect(result?.status).toBe(recovered ? "completed" : "incomplete");
+    if (!recovered) expect(result?.incompleteReason).toContain(`${packet.path}@head:24`);
   });
 
   it("formats incompleteReason in coverage.unreviewedHunksByPath without mangling underscores and caps long text", () => {

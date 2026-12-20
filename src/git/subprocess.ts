@@ -25,7 +25,7 @@ export type GitCappedCommandOptions = {
   gitEnv?: GitEnvironment;
   /** Skip complete oversized records, retaining other lines within the same allowance. */
   lineLimitBytes?: number;
-  onOmittedLine?: (prefix: string) => void;
+  onOmittedLine?: (prefix: string, oversized: boolean) => void;
   includeLine?: (prefix: string) => boolean;
   /** A record can contain newlines in its NUL-delimited header. */
   nulHeaderFields?: number;
@@ -94,7 +94,7 @@ export async function runGitCapped(
     const finishLine = () => {
       if (!opts.includeLine || opts.includeLine(pending.toString("utf8", 0, OMITTED_LINE_PREFIX_BYTES))) {
         if (oversized || collectedBytes + pending.length + 1 > opts.maxBytes) {
-          if (opts.onOmittedLine) opts.onOmittedLine(pending.toString("utf8", 0, OMITTED_LINE_PREFIX_BYTES));
+          opts.onOmittedLine?.(pending.toString("utf8", 0, OMITTED_LINE_PREFIX_BYTES), oversized);
         } else {
           chunks.push(pending, Buffer.from("\n"));
           collectedBytes += pending.length + 1;
