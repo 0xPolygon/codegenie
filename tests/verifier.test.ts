@@ -1003,7 +1003,7 @@ describe("stage 9 eval diagnostics and prompts", () => {
       skills: []
     }).prompt;
 
-    expect(packetPrompt).toContain("Review this change. List concrete bugs with file:line and why.");
+    expect(packetPrompt).toContain("Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.");
     expect(packetPrompt).not.toContain("submit_review");
     expect(packetPrompt).not.toContain("## Review checklist");
     expect(verifierPrompt).toContain("As a final verification decision, assess each final suggestion");

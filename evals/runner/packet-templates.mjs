@@ -41,10 +41,11 @@ export function validatePacketTemplates(bindings, packetIds, { toolSurface = 'cu
   const legacyVersions = ['p7.20', 'p7.21', 'p7.22', 'p7.23', 'p7.26', 'p7.27', 'p7.34', 'p7.35'];
   if (toolSurface === 'current') legacyVersions.push('p7.28', 'p7.29', 'p7.32', 'p7.33');
   const legacyAllowed = legacyVersions.flatMap((value) => traces.map((trace) => value + suffix + trace));
-  const phasedAllowed = { review: ['p7.36'], convert: ['p7c.1'] };
+  const phasedAllowed = { review: ['p7.36', 'p7.37'], convert: ['p7c.1'] };
   if (!Array.isArray(bindings) || !Array.isArray(packetIds) || !packetIds.length || new Set(packetIds).size !== packetIds.length || bindings.length !== packetIds.length) throw new Error('packet template binding mismatch');
   const ids = new Set();
   let mode;
+  let phasedReviewVersion;
   for (const binding of bindings) {
     if (!binding || typeof binding.packetId !== 'string' || !packetIds.includes(binding.packetId) || ids.has(binding.packetId) || !isPlainObject(binding.templates)) throw new Error('packet template binding mismatch');
     ids.add(binding.packetId);
@@ -61,6 +62,8 @@ export function validatePacketTemplates(bindings, packetIds, { toolSurface = 'cu
           if (!own(phaseTemplates, kind) || !phasedAllowed[phase].includes(value) || value !== phaseTemplates.initial) throw new Error('packet template binding mismatch');
         }
       }
+      if (phasedReviewVersion === undefined) phasedReviewVersion = binding.templates.review.initial;
+      else if (phasedReviewVersion !== binding.templates.review.initial) throw new Error('packet template binding mismatch');
     } else {
       if (Object.keys(binding.templates).length !== kinds.length) throw new Error('packet template binding mismatch');
       for (const kind of kinds) {

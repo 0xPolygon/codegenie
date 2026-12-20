@@ -7,7 +7,7 @@ exports[`phase 5 pipeline regressions > builds the current Stage 7 review and co
 sibling.ts h2
 Omitted 3 change entries.",
   "readToolsLine": false,
-  "reviewTemplateVersion": "p7.36",
+  "reviewTemplateVersion": "p7.37",
   "tools": [],
 }
 `;
@@ -19,7 +19,7 @@ exports[`phase 5 pipeline regressions > builds the current Stage 7 review and co
 sibling.ts h2
 Omitted 3 change entries; use read_change without a selector to page through the directory.",
   "readToolsLine": true,
-  "reviewTemplateVersion": "p7.36",
+  "reviewTemplateVersion": "p7.37",
   "tools": [
     "read_change",
     "read_range",
@@ -40,7 +40,7 @@ exports[`phase 5 pipeline regressions > builds the six Stage 7 review and conver
 sibling.ts h2
 Omitted 3 change entries.",
   "readToolsLine": false,
-  "reviewTemplateVersion": "p7.36",
+  "reviewTemplateVersion": "p7.37",
   "tools": [],
 }
 `;
@@ -52,7 +52,7 @@ exports[`phase 5 pipeline regressions > builds the six Stage 7 review and conver
 sibling.ts h2
 Omitted 3 change entries; use read_change without a selector to page through the directory.",
   "readToolsLine": true,
-  "reviewTemplateVersion": "p7.36",
+  "reviewTemplateVersion": "p7.37",
   "tools": [
     "read_change",
     "read_range",

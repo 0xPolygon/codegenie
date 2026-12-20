@@ -82,7 +82,7 @@ export type PromptBuilder = {
 
 export const PROMPT_TEMPLATE_VERSIONS: Record<5 | 7 | 9 | 10, string> = {
   5: "p5.10",
-  7: "p7.36",
+  7: "p7.37",
   9: "p9.34",
   10: "p10.27"
 };
@@ -90,7 +90,7 @@ export const PROMPT_TEMPLATE_VERSIONS: Record<5 | 7 | 9 | 10, string> = {
 export const STAGE7_CONVERT_PROMPT_VERSION = "p7c.1";
 export const STAGE7_TEXT_FINISH = "Give your final review in plain text now using the evidence available. Do not call more tools.";
 const STAGE7_REVIEW_SYSTEM_PROMPT = "You are an expert code reviewer";
-const STAGE7_REVIEW_INSTRUCTION = "Review this change. List concrete bugs with file:line and why.";
+const STAGE7_REVIEW_INSTRUCTION = "Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.";
 const STAGE7_REVIEW_PLAIN_TEXT = "Answer in plain text.";
 const STAGE7_REVIEW_READ_TOOLS_INSTRUCTION = "Use the repository read tools if helpful, then give your final review in plain text.";
 const STAGE7_CONVERT_SYSTEM_PROMPT = "Convert the review below into submit_review. Include every finding it reports, and nothing it doesn't. Make one complete submitted finding for each reportable finding in the review, preserving its stated claim, evidence, and caveats, and leave notes as notes.";
@@ -134,7 +134,7 @@ export const PROMPT_TEMPLATE_WHY_LEDGER: Record<5 | 7 | 9 | 10, PromptLedgerEntr
   7: [
     SHARED_SUBMIT_KEY_CHECK,
     SHARED_FOCUSED_REPAIR,
-    { surface: "Stage 7 plain-text review (p7.36)", reason: "Runs packet review in plain text with repository read tools and no submit contract so recall is not suppressed by structured submission rules.", evidence: "Plan 150 / bench readout 4115 (Opus 10/10 exact vs 1-3/10; DeepSeek 9/27 vs 5/27)" },
+    { surface: "Stage 7 plain-text review (p7.37)", reason: "Runs packet review in plain text with repository read tools and no submit contract so recall is not suppressed by structured submission rules, while scoping findings to the packet's assigned hunks or bugs caused by them.", evidence: "Plan 150 / bench readout 4115 (Opus 10/10 exact vs 1-3/10; DeepSeek 9/27 vs 5/27); Plan 151 (H1 8-PR aggregates: unscoped RTC sent 362/539 DeepSeek and 65/327 Opus candidates to different files, raising Stage 9 calls 888->2,770 and 295->1,069)" },
     { surface: "Stage 7 review-to-submit conversion (p7c.1)", reason: "Converts plain-text review output into submit_review in a fresh tool-free conversation while preserving claims, evidence, caveats, and notes.", evidence: "Plan 150 / bench readout 4115 (179/181 sealed R findings preserved, 1 invented)" },
     { surface: "shortened packet patch notice", reason: "Makes omitted or partial assigned rows visible and names recovery tools for pinned coordinates.", evidence: "#262 stored over-cap hunks and the partial golden JSON row" },
     { surface: "submit_review shape example (repair)", reason: "Demonstrates object-valued findings and required arrays in Stage 7 repair prompts without relaxing validation.", evidence: "Run 68 calls mc-000020 and mc-000023 submitted JSON fragments as strings and omitted required arrays; bounded model repairs recovered both" },
