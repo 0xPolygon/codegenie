@@ -100,7 +100,7 @@ export function scoreAnswer(caseDef, answerText) {
     if (!expMatch || !actMatch) return { pass: false, reason: 'range_not_found' };
     const expPath = expMatch[1]?.replace(/^\.?\//u, '');
     const actPath = actMatch[1]?.replace(/^\.?\//u, '');
-    const pathOk = !expPath || actPath === expPath || text.includes(expPath);
+    const pathOk = !expPath || actPath === expPath;
     const rangeOk = Number(actMatch[2]) === Number(expMatch[2]) && Number(actMatch[3]) === Number(expMatch[3]);
     return { pass: pathOk && rangeOk, expected: exp, actual: actMatch[0] };
   }
@@ -119,6 +119,24 @@ export function scoreAnswer(caseDef, answerText) {
   }
 
   return { pass: false, reason: `unsupported_format:${caseDef.answerFormat}` };
+}
+
+/**
+ * True when one packed result shows this path:line, as a literal pair, a definition location,
+ * or a numbered row under that file's own header.
+ */
+function deliversPathLine(content, pair) {
+  const [path, line] = pair.split(':');
+  let currentPath = '';
+  return content.split('\n').some((row) => {
+    if (extractPathLinePairs(row).includes(pair)) return true;
+    const header = /^"?([^"@\s]+)"?@(?:head|base)(?: declaration lines (\d+))?/u.exec(row);
+    if (header) {
+      currentPath = header[1];
+      return currentPath === path && header[2] === line;
+    }
+    return currentPath === path && /^\d+/u.exec(row)?.[0] === line;
+  });
 }
 
 function coversRange(deliveredRanges, pathNeeded, sideNeeded, [startNeeded, endNeeded]) {
@@ -216,7 +234,8 @@ function matchesAbsenceEvidence(rec, req, surface) {
   const content = String(rec.visibleContent ?? '');
   if (!content.trim()) return false;
   if (rec.summary?.truncated === true || rec.summary?.degraded === true) return false;
-  if (/scanComplete["']?\s*:\s*false|truncated|incomplete/iu.test(content) && !/truncated\s*[:=]\s*false/iu.test(content)) {
+  if (/scanComplete["']?\s*[:=]\s*false/iu.test(content)) return false;
+  if (/truncated|incomplete/iu.test(content) && !/truncated\s*[:=]\s*false/iu.test(content)) {
     return false;
   }
 
@@ -460,10 +479,7 @@ export function scoreTrial({ caseDef, surface, answerText, toolTranscript, round
       if (rec.summary?.status !== 'ok') return false;
       const content = String(rec.visibleContent ?? '');
       // Check if one tool invocation delivered all target lines/matches
-      return expectedPairs.length > 0 && expectedPairs.every((pair) => {
-        const [p, ln] = pair.split(':');
-        return content.includes(pair) || (content.includes(p) && new RegExp(`\\b${ln}\\b`, 'u').test(content));
-      });
+      return expectedPairs.length > 0 && expectedPairs.every((pair) => deliversPathLine(content, pair));
     });
   }
 
@@ -482,7 +498,8 @@ export function scoreTrial({ caseDef, surface, answerText, toolTranscript, round
     if (rec.summary?.status !== 'ok') return false;
     if (caseDef.evidenceKind === 'full_source') {
       return (rec.summary?.deliveredRanges ?? []).some((dr) =>
-        caseDef.expected.evidence.some((ev) => dr.path.replace(/^\.?\//u, '') === ev.path.replace(/^\.?\//u, '') && dr.side === ev.side)
+        caseDef.expected.evidence.some((ev) => dr.path.replace(/^\.?\//u, '') === ev.path.replace(/^\.?\//u, '') && dr.side === ev.side
+          && Array.isArray(dr.lineRange) && dr.lineRange[0] <= ev.lines[1] && dr.lineRange[1] >= ev.lines[0])
       );
     }
     if (caseDef.evidenceKind === 'packed_fact') {

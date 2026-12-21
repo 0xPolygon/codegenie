@@ -13,3 +13,4 @@ expected:
   answer: none
   evidence:
     - errorCode: invalid_args
+      messageContains: Cursor does not match

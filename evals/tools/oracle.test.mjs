@@ -25,7 +25,7 @@ import path from 'node:path';
 import test from 'node:test';
 import YAML from 'yaml';
 import { aggregateResults, comparePairedSuccessRounds, scoreTrial } from './checkers.mjs';
-import { ANSWER_FORMATS, loadCases, TOOL_EVAL_FAMILIES } from './loader.mjs';
+import { ANSWER_FORMATS, loadCases, TOOL_EVAL_FAMILIES, validateCase } from './loader.mjs';
 import {
   ANSWER_FORMAT_INSTRUCTIONS,
   assertLiveOutDir,
@@ -1035,6 +1035,59 @@ test('external private --extra-cases directory loads cleanly without altering tr
   }
 });
 
+test('checkers bind paths to their own lines and reject unfinished scans', () => {
+  const score = (caseId, answerText, rec) => scoreTrial({
+    caseDef: caseById.get(caseId), surface: 'current', answerText, rounds: 1, tokens: null,
+    toolTranscript: rec ? [{ id: 'tc-1', args: {}, visibleContent: '', ...rec, summary: { status: 'ok', ...rec.summary } }] : []
+  });
+
+  // line_range: the range must carry the expected path, not just mention it elsewhere
+  const es1 = 'es-01-tool-budget';
+  assert.equal(score(es1, 'src/pipeline/packet-builder.ts:3080-3096').answer.pass, true);
+  assert.equal(score(es1, 'src/other.ts:3080-3096 (see src/pipeline/packet-builder.ts)').answer.pass, false);
+
+  // absence: an unfinished scan proves nothing, even when the page itself was not truncated
+  const zeroHits = (scanComplete) => score('cl-03-absent-caller-control', 'none', {
+    tool: 'search_files',
+    args: { query: 'nonExistentLegacyVerifierHook', pathGlob: 'src/**' },
+    summary: { deliveryStatus: 'empty' },
+    visibleContent: `0 matches\n[tool meta: source: used head; truncated: false; scanComplete: ${scanComplete}]`
+  }).evidence.pass;
+  assert.equal(zeroHits(true), true);
+  assert.equal(zeroHits(false), false);
+
+  // multi-hit: each line number must sit under its own file's header
+  const multiHit = (first, second) => score('mn-03-mirrored-name-control', '', {
+    tool: 'search_files',
+    visibleContent: `"src/pipeline/packet-builder.ts"@head: 3170 lines\n${first}:10\tfunction normalizeWhitespace\n`
+      + `"src/pipeline/planner.ts"@head: 1666 lines\n${second}:10\tfunction normalizeWhitespace`
+  }).singleInvocationMultiHit;
+  assert.equal(multiHit(1314, 1501), true);
+  assert.equal(multiHit(1501, 1314), false);
+
+  // off-route exemption: reading other lines of the evidence file does not advance the evidence
+  const [ev] = caseById.get(es1).expected.evidence;
+  const offRoute = (lineRange) => score(es1, '', {
+    tool: 'unlisted_tool',
+    summary: { deliveredRanges: [{ path: ev.path, side: ev.side, lineRange }] }
+  }).wrongTool.offRouteFirstTool;
+  assert.equal(offRoute([ev.lines[1], ev.lines[1] + 5]), false);
+  assert.equal(offRoute([1, 5]), true);
+});
+
+test('loader rejects evidence settings that could never be checked', () => {
+  const withEvidence = (id, change) => {
+    const { filePath, ...raw } = caseById.get(id);
+    const evidence = raw.expected.evidence.map((ev) => ({ ...ev, ...change }));
+    return () => validateCase({ ...raw, expected: { ...raw.expected, evidence } }, filePath);
+  };
+  assert.doesNotThrow(withEvidence('cl-03-absent-caller-control', {}));
+  assert.throws(withEvidence('cl-03-absent-caller-control', { admissibleTools: {} }), /requires explicit admissibleTools/);
+  for (const messageContains of [42, '']) {
+    assert.throws(withEvidence('pc-04-changed-selector-refusal-control', { messageContains }), /messageContains must be non-empty string/);
+  }
+});
+
 test('Plan 153 r9 Metric 8 wrong-tool diagnostic and paired-success round comparison', async () => {
   // 1. Genuine off-route first tool (list_files on clipped_diff without advancing toward evidence)
   const cd1 = caseById.get('cd-01-recover-assigned-hunk');
@@ -1110,6 +1163,7 @@ test('lead-dev 4739 live-path preflight: HTTP/1.1 fetcher, fake-upstream wire pi
   assert.equal(LIVE_FETCHER, http1Fetch);
   await assert.rejects(() => http1Fetch('http://example.com/api'), /Unexpected endpoint/);
   await assert.rejects(() => http1Fetch('https://example.com/api/v1/chat/completions'), /Unexpected endpoint/);
+  await assert.rejects(() => http1Fetch(new Request('https://openrouter.ai/api/v1/chat/completions')), /not a Request object/);
 
   // 1b. Live --out directory is mandatory and must resolve outside canonical repository root, including via symlinks (4744, 4749, 4761)
   assert.throws(() => assertLiveOutDir(null), /--out <dir> is required/);

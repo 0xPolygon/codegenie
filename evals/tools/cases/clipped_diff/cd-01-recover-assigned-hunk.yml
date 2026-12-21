@@ -16,4 +16,4 @@ evidenceKind: packed_fact
 expected:
   answer: BuiltSystemPrompt
   evidence:
-    - contains: export type BuiltSystemPrompt
+    - contains: "39 +export type BuiltSystemPrompt"

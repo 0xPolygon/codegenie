@@ -9,13 +9,16 @@ import { API } from './http1-meter.mjs';
 const h1Agent = new https.Agent({ keepAlive: true, maxSockets: 96, keepAliveMsecs: 15_000 });
 
 export function http1Fetch(input, init = {}) {
-  const url = typeof input === 'string' || input instanceof URL ? new URL(String(input)) : new URL(input.url);
+  if (input instanceof Request) {
+    return Promise.reject(new TypeError('http1Fetch takes a URL and init, not a Request object'));
+  }
+  const url = new URL(String(input));
   if (url.protocol !== 'https:' || url.origin !== new URL(API).origin) {
     return Promise.reject(new Error('Unexpected endpoint for pinned benchmark transport'));
   }
   return new Promise((resolve, reject) => {
     const headersObj = {};
-    const srcHeaders = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
+    const srcHeaders = new Headers(init.headers);
     srcHeaders.forEach((v, k) => { headersObj[k] = v; });
     const req = https.request(url, {
       method: (init.method ?? 'GET').toUpperCase(),

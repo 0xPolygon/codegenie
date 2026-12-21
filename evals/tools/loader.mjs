@@ -91,7 +91,7 @@ function validateEvidenceEntry(entry, evidenceKind, caseId) {
     }
   } else if (evidenceKind === 'absence_checked') {
     if (entry.side !== 'head' && entry.side !== 'base') throw new Error(`Case ${caseId}: absence_checked requires side head|base`);
-    if (!entry.admissibleTools || typeof entry.admissibleTools !== 'object') {
+    if (!entry.admissibleTools || typeof entry.admissibleTools !== 'object' || Object.keys(entry.admissibleTools).length === 0) {
       throw new Error(`Case ${caseId}: absence_checked requires explicit admissibleTools per surface`);
     }
     for (const [surf, tools] of Object.entries(entry.admissibleTools)) {
@@ -113,6 +113,9 @@ function validateEvidenceEntry(entry, evidenceKind, caseId) {
     }
   } else if (evidenceKind === 'rejected_control') {
     if (entry.errorCode !== undefined && typeof entry.errorCode !== 'string') throw new Error(`Case ${caseId}: rejected_control errorCode must be string`);
+    if (entry.messageContains !== undefined && (typeof entry.messageContains !== 'string' || !entry.messageContains)) {
+      throw new Error(`Case ${caseId}: rejected_control messageContains must be non-empty string`);
+    }
   }
 }
 
