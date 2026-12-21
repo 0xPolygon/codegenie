@@ -454,6 +454,10 @@ test('all 8 Plan 153 families (42 tracked public cases, 38-42 target) load with 
     assert(typeof instr === 'string' && instr.startsWith('Output format:'), `Missing format instruction for ${fmt}`);
     assert(!FORBIDDEN_TOOL_NAMES.test(instr), `Format instruction for ${fmt} must be tool-neutral`);
   }
+  assert(
+    ANSWER_FORMAT_INSTRUCTIONS.exact_string.includes('do not wrap the value in quotes or backticks'),
+    'exact_string instruction must forbid wrapping without banning internal quotes in verbatim source lines'
+  );
   for (const c of loaded.cases) {
     const promptA = buildCasePrompt(c);
     const promptB = buildCasePrompt(c);

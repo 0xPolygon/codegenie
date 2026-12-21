@@ -45,7 +45,7 @@ const SYSTEM_PROMPT = [
 ].join(' ');
 
 export const ANSWER_FORMAT_INSTRUCTIONS = Object.freeze({
-  exact_string: 'Output format: reply with ONLY the exact requested value on a single plain line (no prose, labels, units, quotes, backticks, or markdown).',
+  exact_string: 'Output format: reply with ONLY the exact requested value, character for character as it appears, on a single plain line. Add no prose, labels, units, or markdown, and do not wrap the value in quotes or backticks.',
   line_range: 'Output format: reply with ONLY the exact 1-based range as path:START-END on a single plain line (no prose, quotes, backticks, or markdown).',
   path_line_set: 'Output format: reply with ONLY the matching entries, one per line, in the exact format requested above (no bullets, numbering, prose, backticks, or extra paths).',
   path_set: 'Output format: reply with ONLY the matching repo-relative file paths, one per plain line (no bullets, numbering, prose, backticks, or extra paths).',
