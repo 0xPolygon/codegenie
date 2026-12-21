@@ -1,6 +1,6 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: FINAL r5 (565f262); Amendment 1 (operator 5029, 5032) for delta-sign.
+Status: FINAL r5 (565f262); Amendment 1 r2 (operator 5029, 5032, 5045) for delta-sign.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
 - r5 applies architect-2 4917.
@@ -16,9 +16,9 @@ Tracker: #686 under #673.
 
 Only aggregates appear here. "The private 8-PR set" is the external set used in Plans 150–152.
 
-## Amendment 1: draw 1 is the first pass (owner, 2026-12-21)
+## Amendment 1 (r2): draw 1 is the first pass (owner, 2026-12-21)
 
-This amendment governs wherever it differs from the sections below. It applies the owner's direction relayed in operator 5029, with architect-2 5030 and operator 5032.
+This amendment governs wherever it differs from the sections below. It applies the owner's direction relayed in operator 5029, with architect-2 5030 and operator 5032. r2 applies reviewer 5043 as ruled in operator 5045, and architect-2 5037.
 
 The owner: "first just check how we do in general and get a read, as a first pass, and if we want we can always do more evals on the same version."
 
@@ -29,13 +29,17 @@ The owner: "first just check how we do in general and get a read, as a first pas
 
 **"Confirmed" becomes "draw-1, judged on mechanism".** The planner changes inputs across the whole arm, so there is no identical-input exclusion like Plan 154's.
 
-- **Attribution** happens after the blind co-sign. The custodian traces both arms for the owner file and for every packet that reported or supported the mechanism, through R, B, promotion and Stage 9.
-- **A loss counts** when the trace shows a causal path through an input B changed. For gates 1–4 that means any packet input E0 measures: coverage, profile, lenses, budget, delivered context, attention notes, R's roster and Stage 9 guidance inputs. For gate 5 it also means the composer intent.
-- **A loss does not count** when every packet on the path has identical E0-measured inputs in both arms. It is reported as having no input change.
-- **Unknown:** a missing trajectory or an ambiguous connection is reported as unknown, for operator's call.
+**Attribution** (reviewer 5043, operator 5045). It happens after the blind co-sign, behind custody.
+- For each guard or important loss, the custodian binds the producer or candidate path in both arms to the exact provider calls and the tool results actually returned, through R, B, promotion and Stage 9. The path covers the owner file and every packet that reported or supported the mechanism.
+- "Identical inputs" means equal content hashes of the E0-measured packet inputs: coverage, profile, lenses, budget, delivered context, attention-note contents, R's roster and Stage 9 guidance inputs. Equal counts or lengths do not establish it (architect-2 5037). E0 keeps these hashes privately for custody.
+- The custodian records one class per loss:
+  - **changed-input path:** the path runs through a packet whose E0 input hashes differ between arms. At gate 5, the composer intent also counts as a changed input.
+  - **identical-input path:** every packet on the path has identical E0 input hashes in both arms.
+  - **unknown:** the trace is missing or the connection is ambiguous.
+- Gate 1 and gate 5 count changed-input-path losses. An identical-input-path loss is reported and not counted. An unknown goes to operator as borderline.
 
 **Gates 1–4, per model (both models must pass), on draw 1:**
-1. Zero guard or important losses that count under the attribution rule above.
+1. Zero changed-input-path guard or important losses.
 2. Raw draw-1 net important ≥ 0 and net original ≥ 0. This also replaces gate 4, which needed no expansion branch.
 3. Draw-1 distinct verified unsupported findings ≤ control. This is unchanged.
 
@@ -46,10 +50,11 @@ Gates 2 and 3 use raw counts. Nothing is filtered by attribution.
 - 5B stays diagnostic only.
 - The missing-composition rule stands: no arm advances on a missing required composition.
 - The checks:
-  - zero published important or guard losses that count under the attribution rule;
+  - zero changed-input-path losses of a published important or guard mechanism;
   - raw net published original ≥ 0;
   - distinct published unsupported findings ≤ A.
-- If the mechanism is in B's draw-1 survivors but B does not publish it, the loss counts: the composer intent is the changed input.
+- A publication loss means A published the mechanism and B did not. If neither arm published it, it is not a loss.
+- If the mechanism is in B's draw-1 survivors but B does not publish it, the loss counts as a changed-input path, even when the packet inputs were identical. The readout does not claim the intent alone caused it, because pretrim and grouping run before composition (`composer.ts:107–108`).
 
 **Cost.**
 - Draw 1 is about $134 for both arms, priced from master's settled draw-1 control in Plan 152 ($67.02 per arm: Opus $62.57, DeepSeek $4.45; lead-dev-2 5015).
