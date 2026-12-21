@@ -150,6 +150,7 @@ Deferred and not selected:
      - In a family where no trial on either arm issues the changed call shape (`read_change` with `context` and neither `path` nor `hunkId`), A and B send identical inputs.
      - Such a family is judged on correctness and invalid-argument trials. Its paired-round delta is reported as the run's identical-input reference, because a strict round comparison there measures only sampling.
      - In the baseline, those deltas reached Opus 21→24 [18] and DeepSeek 28→23 [18] (caller lookup).
+     - Exposure is computed from this run's own transcripts, with the 4887 predicate, not from the baseline. The readout lists each family and model, says whether it counted as zero-exposure, and gives its paired-round delta as the noise reference for reading C and D (operator 4899).
    - **C** must clear fresh A **and** B on all 8 families on both models. Consolidation wins ties.
    - **D** must clear fresh A and C on all 8 families on both models, **and** show a strict literal-search gain on at least one model, with no literal-search regression on either. A gain is more correct trials, fewer invalid-argument trials or fewer paired rounds.
    - **Rollback.** If an arm fails, no arm that depends on it is selected. The selection is the last arm that cleared. A failed C cannot be split after the results into separately credited parts; a follow-up needs its own isolated variant.
