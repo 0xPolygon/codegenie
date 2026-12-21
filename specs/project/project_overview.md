@@ -30,7 +30,7 @@ The implementation should use deterministic preprocessing wherever practical. Th
 
 The preferred review design is a staged pipeline:
 
-1. Whole-PR planning pass: understand intent, changed files, changed symbols, risk areas, architecture boundaries, and tests touched or missing. This pass chooses the review order and selects relevant lenses based on risk tags, language, changed symbols, and touched subsystems; codegenie should not run every lens on every hunk by default.
+1. Deterministic review plan: set coverage from configured file priority and assign the lenses that fit each file. It makes no model call; codegenie should not run every lens on every hunk by default.
 2. Parallel hunk/file review passes: generate precise inline candidate findings anchored to changed lines.
 3. Verifier/deduper pass: reject speculative comments using the exact skill guidance recorded by the producing review item, merge duplicates, and publish only high-signal findings. The former targeted system follow-up was removed; a broader system pass remains deferred.
 

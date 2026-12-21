@@ -6,7 +6,7 @@ status: complete
 
 ## Purpose And Scope
 
-This component is codegenie's repository intelligence layer: the implementation behind `RepositoryIndex.tools`, Stage 4 changed-symbol extraction, static signal extraction, and deterministic packet context assembly. It is implemented under `src/repo/` and is the single place where reviewed source content is read, parsed, searched, and shaped into compact evidence for the planner, packet builders, packet reviewers, and verifiers.
+This component is codegenie's repository intelligence layer: the implementation behind `RepositoryIndex.tools`, Stage 4 changed-symbol extraction, static signal extraction, and deterministic packet context assembly. It is implemented under `src/repo/` and is the single place where reviewed source content is read, parsed, searched, and shaped into compact evidence for packet builders, packet reviewers, and verifiers.
 
 This component owns:
 
@@ -24,7 +24,7 @@ This component owns:
 Explicitly not this component's responsibility:
 
 - `GitClient` subprocess internals, diff parsing, file classification, and `FileFacts` production — see `components/repository_and_github.md`; this component consumes `GitClient` and the parsed `UnifiedDiff`.
-- Pipeline orchestration, planner behavior, packet sizing/coalescing, and packet identity — see `components/review_pipeline.md`; this component supplies `PacketContext` and `HunkSymbolFacts`, the packet builder assembles packets.
+- Pipeline orchestration, the review plan, packet sizing/coalescing, and packet identity — see `components/review_pipeline.md`; this component supplies `PacketContext` and `HunkSymbolFacts`, the packet builder assembles packets.
 - Exposing tools as LLM tool definitions, the worker agent loop, tool-budget enforcement per worker, and prompt plumbing — see `components/skills_llm_telemetry.md`.
 - Eval scoring and replay — see `components/evals.md`.
 - Everything listed under Future Considerations in `architecture.md`: the changed-symbol graph (`SymbolEdge`, `ChangedSymbolGraph`), the cross-packet `ReviewSignal` index, language analyzer backends, the diff-file input mode (worktree-as-head reads and the hunk-context staleness primitive), per-language static-signal packs, and rich pre-attached packet context (`AstNodeSummary` changed-node summaries, nearby imports, sibling symbols). The `ToolBackend` enum value `"language-analyzer"` exists in the contract but receives no design here; no v1 code path produces it.
@@ -444,7 +444,7 @@ The generic adapter keeps call sites uniform for unsupported languages: `parse` 
 
 ### Stage 4 Changed-Symbol Extraction
 
-`extractChangedSymbolFacts` is deterministic, never calls the LLM, and emits one `HunkSymbolFacts` record per hunk of every kept reviewable file (processing mode `per-hunk` or `whole-file`), including records with no enclosing symbol so the planner sees honest gaps.
+`extractChangedSymbolFacts` is deterministic, never calls the LLM, and emits one `HunkSymbolFacts` record per hunk of every kept reviewable file (processing mode `per-hunk` or `whole-file`), including records with no enclosing symbol so gaps stay visible.
 
 Side selection per hunk:
 
@@ -471,7 +471,7 @@ Parser gaps degrade packet context quality; they never block review.
 
 ### Static Signals: V1 Rule Set
 
-`extractStaticSignals` runs in the same pass over the same parses. Signals are deterministic hints for the planner and reviewers — never findings, never published directly, promotable to candidates only by a reviewer citing them (`architecture.md`). Rules state syntactic facts with honest explanations; whether a fact matters is the model's call.
+`extractStaticSignals` runs in the same pass over the same parses. Signals are deterministic hints for the packet builder and reviewers — never findings, never published directly, promotable to candidates only by a reviewer citing them (`architecture.md`). Rules state syntactic facts with honest explanations; whether a fact matters is the model's call.
 
 Rule engine: each rule declares `ruleId`, applicable languages, diff side, a matcher (a tree-sitter node check scoped to changed line ranges, a diff-line regex, or both), `category`, `lensHint`, fixed `confidence`, and an explanation template. Confidence grades certainty of the stated fact, not severity. Signals deduplicate per `(ruleId, path, line)`, and are capped at 20 per file and 200 per run (cap hits recorded in telemetry). Tree-backed rules go silent when parsing is unavailable; diff-regex rules run on diff line content alone and need no parse.
 
@@ -524,7 +524,7 @@ This component depends on:
 
 Depended on by:
 
-- `components/review_pipeline.md`: `buildRepositoryIndex` output feeds the planner dossier (`HunkSymbolFacts`, `StaticSignal`); the packet builder calls `buildPacketContext` (context plus the file outline and the likely-tests list for `relevantTests`) and the orchestrator calls `bindPackets` between Stage 6 and Stage 7.
+- `components/review_pipeline.md`: `buildRepositoryIndex` output feeds the review dossier (`HunkSymbolFacts`, `StaticSignal`); the packet builder calls `buildPacketContext` (context plus the file outline and the likely-tests list for `relevantTests`) and the orchestrator calls `bindPackets` between Stage 6 and Stage 7.
 - `components/skills_llm_telemetry.md`: the worker runner wraps the nine `RepositoryTools` methods as LLM tool definitions for packet reviewers and verifiers, and enforces `ToolBudget` on top of this component's per-call caps.
 - `components/evals.md`: consumes tool-call records (`tool-calls.jsonl`) and degradation telemetry to attribute losses; no direct code dependency.
 

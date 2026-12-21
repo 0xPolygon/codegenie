@@ -1867,7 +1867,7 @@ Repository tools path containment (single chokepoint in the RepositoryTools laye
 
 Config trust partitioning: the per-key config-source table in CLI And Config is normative. Repo `codegenie.toml` may set only the repo-settable safe keys listed there, including the positive-minute `review.maxTime` run bound; every other key takes effect only with user-level opt-in — a CLI flag, `~/.codegenie/settings.json`, or the user-scoped config file `~/.codegenie/config.toml` (all under `CODEGENIE_HOME`) — and repo-config values for user-scope keys are ignored with a warning. Repo-config-relative paths are constrained to the repo root.
 
-Policy load revision: `codegenie.toml` and `.codegenie/skills/` always load from the trusted local checkout (the user's working copy), never from the PR head revision. If the PR under review modifies policy files (config or skills), that is surfaced to the planner as a risk signal and noted in the report.
+Policy load revision: `codegenie.toml` and `.codegenie/skills/` always load from the trusted local checkout (the user's working copy), never from the PR head revision. If the PR under review modifies policy files (config or skills), that is recorded in the review dossier and noted in the report.
 
 Subprocess hygiene (GitClient/GitHubClient/tools contract): never invoke through a shell; always pass `--` before untrusted positional path/ref arguments; reject argument values matching `^-`; prefer SHAs over ref names when both are available (GitHub-supplied ref names are display-only).
 

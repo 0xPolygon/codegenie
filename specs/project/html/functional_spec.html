@@ -322,7 +322,7 @@ fail clearly when they cannot be fetched.</li>
 messages/descriptions, and unified diff from local git whenever
 possible.</li>
 <li>Include commit titles and commit descriptions across the reviewed
-range as planner input.</li>
+range for the declared intent and intent signals.</li>
 <li>Use the local repository for source inspection, diff mapping, and
 repository tooling, with source reads resolved against the reviewed
 base/head revisions through git plumbing.</li>
@@ -352,7 +352,7 @@ head.</li>
 the user to pass <code>--base</code> or configure the default base
 branch.</li>
 <li>Collect commit titles and commit descriptions across the reviewed
-range as planner input.</li>
+range for the declared intent and intent signals.</li>
 <li>Prefer merge-base semantics for branch review so the reviewed diff
 matches pull-request-style changes.</li>
 <li>Prefer branch interpretation for a single positional target that
@@ -382,7 +382,8 @@ missing.</li>
 <li>Diff <code>mergeBase..head</code> so the output matches
 pull-request-style changes from base to head.</li>
 <li>Collect commit titles and commit descriptions across
-<code>mergeBase..head</code> as planner input.</li>
+<code>mergeBase..head</code> for the declared intent and intent
+signals.</li>
 <li>Treat this as distinct from one-commit review:
 <code>codegenie review &lt;commit&gt;</code> reviews that single commit
 against its first parent, while <code>&lt;base&gt;...&lt;head&gt;</code>
@@ -400,7 +401,7 @@ the changes introduced by that commit.</li>
 <li>With two commits, review the range from the first commit to the
 second commit.</li>
 <li>Collect commit titles and commit descriptions across the reviewed
-commit or range as planner input.</li>
+commit or range for the declared intent and intent signals.</li>
 <li>Do not attempt to post GitHub comments in v1 from commit or
 commit-range mode.</li>
 </ul>
@@ -628,8 +629,8 @@ skip rules.</li>
 </ul>
 <p>Filtering decisions must be recorded in telemetry and surfaced in
 coverage summaries when they affect review completeness. Filtered files
-should not produce candidate findings, but their counts and paths may
-still be visible to the planner as review-scope facts.</p>
+should not produce candidate findings, but their counts and paths stay
+recorded in the review dossier as review-scope facts.</p>
 <p>Deleted reviewable source, test, config, migration, or documentation
 files should remain in scope by default. Preserve their old paths and
 line numbers for reviewing removed behavior. If deleted-file context
@@ -640,7 +641,7 @@ it was reviewed normally.</p>
 <p>File classification should be deterministic, narrow, and auditable by
 default. It should not require an LLM. The classifier runs on kept files
 only — skip decisions already happened in Stage 2 — and produces
-processing facts for the planner; it does not produce findings and
+processing facts for later stages; it does not produce findings and
 should not try to infer business risk from a built-in keyword
 taxonomy.</p>
 <p>Each kept file should receive a processing mode:</p>
@@ -678,16 +679,16 @@ handling rules. For example, a team can mark
 <code>lib/payments/**</code> as <code>critical</code>, attach labels
 such as <code>payments</code> and <code>critical-path</code>, force
 whole-file or per-hunk review, or skip generated folders. Configured
-rules should be recorded in telemetry and used by the planner, but the
-labels are user-provided facts rather than codegenie-inferred risk
+rules should be recorded in telemetry and used by the review plan, but
+the labels are user-provided facts rather than codegenie-inferred risk
 truth.</p>
 <h2 id="stage-4-syntax-aware-changed-symbol-extraction">Stage 4:
 Syntax-Aware Changed-Symbol Extraction</h2>
 <p>Changed-symbol extraction must be deterministic in v1. It should not
 call the LLM. It parses changed files locally, maps changed hunk lines
-to enclosing symbols, and emits compact per-hunk metadata for the
-planner and packet builder. The goal is to reduce token waste and
-improve review targeting, not to perform semantic proof.</p>
+to enclosing symbols, and emits compact per-hunk metadata for the packet
+builder. The goal is to reduce token waste and improve review targeting,
+not to perform semantic proof.</p>
 <p>Stage 4 should use tree-sitter where a grammar is available and fall
 back to simple line or regex-based detection when parsing is
 unavailable. Parser gaps should degrade the quality of packet context,
@@ -1839,8 +1840,7 @@ are ignored with a warning.</li>
 <code>.codegenie/skills/</code> always load from the trusted local
 checkout (the user’s working copy), never from the PR head revision. If
 the PR under review modifies policy files (config or skills), that
-should be surfaced to the planner as a risk signal and noted in the
-report.</p>
+should be recorded in the review dossier and noted in the report.</p>
 <p>Subprocess hygiene for git, GitHub, and tool subprocess
 invocations:</p>
 <ul>
