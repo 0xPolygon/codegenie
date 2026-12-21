@@ -1,8 +1,9 @@
 # Plan 157: One cross-file pass per PR, for changes in different files that disagree (conditional)
 
-Status: DRAFT r4, for three-author co-sign.
+Status: DRAFT r5, for three-author co-sign.
 - r3 adds the draw-1 futility stop (operator 4927).
 - r4 applies architect-2 4931/4932.
+- r5 applies reviewer 4936 (Stage 10 input).
 - r2 decouples arm P from Plan 155 and from the S-first order (operator 4859/4863/4866).
 - Arm S stays on the retry ledger, untested.
 
@@ -277,7 +278,16 @@ Same Stage 5 inputs (if Stage 5 still exists), with Stage 6 rebuilt per arm. Rep
 
 ## Gates
 
-The endpoint is the Stage 9 verified survivors (keep or revise). Stage 10 publication is not gating. The composer code and policy are unchanged. Its input can change, because P adds survivors, and that is covered by scoring survivors. Per model, both models must pass gates 1–4:
+The endpoint is the Stage 9 verified survivors (keep or revise), as in the shared contract. The composer's code, configuration, prompt and intent are unchanged, but its **input** changes: P's survivors join the `verified` findings passed to `dedupeRankAndComposeReview`. So published output can differ between arms, and an xf-origin survivor can still be merged, reworded or dropped at publication.
+
+Publication is outside the gates.
+
+**Publication diagnostic (reported, not gating; about $10).**
+- Each arm's complete draw-1 PR survivors are composed once through the unchanged Stage 10 path.
+- The readout reports, per eligible gain, whether it is published.
+- It also reports published counts per arm.
+
+Per model, both models must pass gates 1–4:
 1. Zero confirmed guard or important losses.
 2. Confirmed net important ≥ 0 and confirmed net original ≥ 0.
 3. Draw-1 distinct verified unsupported findings ≤ control.
