@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Verified findings no longer carry stand-ins such as `x` or `placeholder` as a title, failure mode, impact or verification. The original finding's text is used instead, or, for a finding promoted from an open question, the verifier is asked for real text. [#683](https://github.com/0xPolygon/codegenie/issues/683)
+
 ## 0.16.0
 
 ### Changed

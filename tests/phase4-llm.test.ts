@@ -2695,6 +2695,32 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     if (cached) expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "model_call_cache_schema_invalid_miss" }));
   });
 
+  it("does not restore stand-in text when a verifier repair omits those fields", async () => {
+    const candidate: CandidateFinding = { ...VERIFIER_SUBMIT_EXAMPLE.finalFinding, id: "ordinary", changedLine: true,
+      producedBy: { kind: "packet", stage: 7, packetId: "p", lensId: "core/code-review", skillIds: [] } };
+    const { failureMode: _failure, whyThisMatters: _matters, verification: _verification, ...rest } = VERIFIER_SUBMIT_EXAMPLE.finalFinding;
+    const verdict = { verdict: "revise", reason: "Confirmed", requiredEvidencePresent: true, falsePositiveRisk: "low" };
+    // The model fills finalFinding with stand-ins, puts real text in findingUpdates, then repairs with a partial finalFinding.
+    const adapter = scriptedAdapter([
+      { ...verdict, finalFinding: { ...rest, failureMode: "x", whyThisMatters: "x", verification: "x" },
+        findingUpdates: { title: "Empty batches crash the importer", failureMode: "An empty batch reads index zero." } },
+      { ...verdict, finalFinding: { ...rest, title: "Empty batches crash the importer" } }
+    ].map((arguments_, i) => assistant([{ type: "toolCall", name: "submit_verdict", id: `v${i}`, arguments: arguments_ }])));
+    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
+      telemetry: fakeTelemetry().recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
+      hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
+    const result = await runner.runStructured<SubmitVerificationVerdict>({ stage: 9, schema: SubmitVerificationVerdictSchema,
+      prompt: "verify", templateVersion: "test", timeoutMs: 10000,
+      normalizeSubmit: value => normalizeVerifierSubmission(candidate, value),
+      validateSubmit(value) { try { expandVerifierRevision(candidate, value); return { ok: true }; }
+        catch (error) { return { ok: false, classification: "invalid_tool_arguments", details: String(error) }; } },
+      schemaRepair: { replacementGroups: [["finalFinding", "findingUpdates"]] }
+    });
+    expect(adapter.contexts).toHaveLength(2);
+    expect(expandVerifierRevision(candidate, result).finalFinding).toMatchObject({ title: "Empty batches crash the importer",
+      failureMode: candidate.failureMode, whyThisMatters: candidate.whyThisMatters, verification: candidate.verification });
+  });
+
   it("repairs missing promoted decisions and rejects an old cached anchor-only verdict", async () => {
     const candidate: CandidateFinding = { ...VERIFIER_SUBMIT_EXAMPLE.finalFinding, id: "promoted", changedLine: true,
       producedBy: { kind: "packet", stage: 7, packetId: "p", lensId: "core/code-review", skillIds: [] },
