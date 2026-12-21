@@ -15,7 +15,6 @@ import { GitHubVerdictRefused, maybePublishToGitHub } from "../github/publisher.
 import { createGitHubClient } from "../github/github-client.js";
 import { createPiRunner } from "../llm/pi-runner.js";
 import { isReasoningLevel } from "../provider/reasoning.js";
-import { assertRepositoryToolSurfaceAvailable } from "../llm/tool-definitions.js";
 import type { CreateRunnerOptions, LlmCallUsage, LlmRunner, ModelCallCache, PiAiAdapter } from "../llm/llm-runner.js";
 import { buildModelCallCacheKey, createModelCallCache } from "../llm/model-call-cache.js";
 import { createToolResultCache } from "../llm/tool-result-cache.js";
@@ -134,7 +133,6 @@ export async function runReview(
   config: CodegenieConfig,
   overrides: RunReviewOverrides = {}
 ): Promise<ReviewResult> {
-  assertRepositoryToolSurfaceAvailable(config.review.toolSurface);
   const repoRoot = await resolveRunRepoRoot(overrides.repoRoot);
   let verdictIdentityAllowed = true;
   if (input.mode === "github_pr" && overrides.postGithubComments === true && config.github.reviewMode === "approve") {
@@ -898,7 +896,6 @@ async function createPipelineServices(
   const lensRegistry = buildLensRegistry(skillsResult.skills, config.lenses, run.logger, run.telemetry, skillsResult.failures);
   const promptBuilder = createPromptBuilder(lensRegistry, {
     telemetry: run.telemetry,
-    toolSurface: config.review.toolSurface ?? "current",
     traceDependents: config.review.traceDependents ?? DEFAULT_TRACE_DEPENDENTS
   });
   const cache = overrides.runner === undefined
@@ -974,7 +971,7 @@ export function reviewCacheFingerprint(
   // the actual prompts and tools, including changes caused by runtime limits.
   const { extraSkillPaths: _skillPaths, ...lenses } = config.lenses;
   const { concurrency: _workers, maxTimeMs: _maxTime, perPassTimeoutMs: _passTimeout,
-    toolSurface, traceDependents = DEFAULT_TRACE_DEPENDENTS, ...review } = config.review;
+    traceDependents = DEFAULT_TRACE_DEPENDENTS, ...review } = config.review;
   const { maxConcurrentCalls: _providerSlots, ...llm } = config.llm;
   return buildModelCallCacheKey({
     version: 2,
@@ -990,7 +987,6 @@ export function reviewCacheFingerprint(
       lenses,
       review: {
         ...review,
-        ...(toolSurface === "six" ? { toolSurface } : {}),
         ...(traceDependents === "leads" ? { traceDependents } : {})
       },
       classification: config.classification,

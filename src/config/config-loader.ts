@@ -105,6 +105,10 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
       warnings.push({ source: "user-config", key: "github.reviewMode",
         message: "user config cannot set github.reviewMode; use the repository config or an explicit review mode" });
     }
+    if (userConfig.review?.toolSurface !== undefined) {
+      warnings.push({ source: "user-config", key: "review.toolSurface",
+        message: "review.toolSurface is retired and ignored (Plan 154: single tool surface)" });
+    }
     applyRawConfig(config, userConfig, "user-config", sources);
   }
 
@@ -331,10 +335,6 @@ function applyRawConfig(
     config.review.maxModelCalls = raw.review.maxModelCalls;
     sources["review.maxModelCalls"] = source;
   }
-  if (raw.review?.toolSurface !== undefined) {
-    config.review.toolSurface = raw.review.toolSurface;
-    sources["review.toolSurface"] = source;
-  }
   if (raw.review?.traceDependents !== undefined) {
     config.review.traceDependents = raw.review.traceDependents;
     sources["review.traceDependents"] = source;
@@ -424,7 +424,10 @@ function filterRepoConfig(raw: RawCodegenieConfig, warnings: ConfigWarning[]): R
 
   if (raw.review) {
     for (const key of Object.keys(raw.review)) {
-      if (!REPO_SAFE_REVIEW_KEYS.has(key)) {
+      if (key === "toolSurface") {
+        warnings.push({ source: "repo-config", key: "review.toolSurface",
+          message: "review.toolSurface is retired and ignored (Plan 154: single tool surface)" });
+      } else if (!REPO_SAFE_REVIEW_KEYS.has(key)) {
         warnIgnoredRepoKey(warnings, `review.${key}`);
       }
     }

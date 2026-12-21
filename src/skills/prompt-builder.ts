@@ -56,7 +56,7 @@ export type ProjectSkillsOptions = {
   onEvent?: (event: SkillProjectionEvent) => void;
 };
 
-type PromptBuilderOptions = ProjectSkillsOptions & { toolSurface?: ReviewToolSurface; traceDependents?: import("../types.js").TraceDependentsMode };
+type PromptBuilderOptions = ProjectSkillsOptions & { traceDependents?: import("../types.js").TraceDependentsMode };
 
 export type PromptBuilder = {
   renderDossier(dossier: PlannerDossier): string;
@@ -264,8 +264,6 @@ const STAGE_SECTION_MAP: Partial<Record<ReviewStage, SkillSectionName[]>> = {
 };
 
 export function createPromptBuilder(_registry: LensRegistry, options: PromptBuilderOptions = {}): PromptBuilder {
-  const toolSurface = options.toolSurface ?? "current";
-  const six = toolSurface === "six";
   return {
     renderDossier: (dossier) => fenceUntrusted(stableJson(plannerDossierPromptProjection(dossier)), "planner-dossier"),
     buildPlannerPrompt: ({ dossier, lenses, skills }) => {
@@ -293,8 +291,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
       const patchNotice = shortenedPatch ? [
         "Context loss: some patch text was omitted. omittedChangedRanges lists old and new changed rows that are absent or partial. partialChangedLine identifies a clipped row."
           + (missingChangedRows && hasTools
-            ? " Recover missing changed rows with " + (six ? "read_change using hunkId" : "read_diff_blocks using packetId")
-              + ", or read_range with source kind base for old rows and head for new rows."
+            ? " Recover missing changed rows with read_diff_blocks using packetId, or read_range with source kind base for old rows and head for new rows."
             : "")
       ] : [];
       const blocks = [
@@ -379,9 +376,7 @@ export function createPromptBuilder(_registry: LensRegistry, options: PromptBuil
         ] : []),
         "Commit titles, PR text, and intent signals are context, not proof. Refactor-like or behavior-preserving intent can guide framing, but it is not evidence against a behavior-bearing correctness, security, design, or testing candidate. Source behavior and changed diff evidence control the verdict.",
         "For helper/callee-dependent claims, inspect the complete decisive helper branch before keeping the finding. When keeping such a finding, cite the exact helper/callee branch that proves the failure mode in the reason or final verification text. "
-          + (six
-            ? "Follow read_definition body locations with read_range when needed. If read_change cuts the decisive branch, use its cursor with the same selector and context, or read_range at the stated revision."
-            : "If a read_symbol/find_definition result says delivery is truncated, includes a recovery hint, or contains '[tool result truncated by codegenie tool budget]', use the recovery read_range when possible.")
+          + "If a read_symbol/find_definition result says delivery is truncated, includes a recovery hint, or contains '[tool result truncated by codegenie tool budget]', use the recovery read_range when possible."
           + " If the decisive helper behavior remains unavailable, reject or mark requiredEvidencePresent=false instead of inferring from partial source.",
         "Be especially skeptical of removed-guard findings where the replacement helper may enforce the same condition. Keep only when complete source proves the guard is no longer enforced on the reachable path.",
         "For category:\"testing\" candidates, production code does not need to change. A test rewrite, deletion, or helper consolidation can be a real finding when concrete evidence shows the old/base tests covered a named behavior boundary, the new/head tests no longer cover that boundary or only cover a narrower helper, and the boundary remains live or contract-relevant. Prefer revise over reject when the candidate is directionally right but too broad; reject generic add-more-tests comments without a specific missing behavior boundary.",

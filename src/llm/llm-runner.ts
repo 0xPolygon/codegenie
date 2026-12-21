@@ -1,6 +1,6 @@
 import type { FieldRepair } from "./field-repair.js";
 import type { TSchema } from "typebox";
-import type { CodegenieConfig, DeliveredSourceRange, RepositoryTools, ReviewRunStats, ReviewStage, ReviewToolSurface, Stage7Phase, ToolBudget, ToolResultMeta } from "../types.js";
+import type { CodegenieConfig, DeliveredSourceRange, RepositoryTools, ReviewRunStats, ReviewStage, Stage7Phase, ToolBudget, ToolResultMeta } from "../types.js";
 import type { CodegenieErrorCode } from "../util/errors.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import type { Logger } from "../types.js";
@@ -64,9 +64,6 @@ export type ToolResultRecords = {
 
 export type ToolExecutionResult = {
   deliveredRanges?: DeliveredSourceRange[];
-  definitionPage?: import("../repo/definition-page.js").DefinitionPage;
-  /** Six-tool usage results remain canonical until packed for the current caller. */
-  usagePage?: { name: string; page: import("../repo/usage-search.js").UsagePage };
   /** Canonical whole records for packing against each caller's result budget. */
   packable?: ToolResultRecords;
   /** Use this result when the preferred complete representation cannot fit. */
@@ -170,7 +167,6 @@ export type LlmStructuredRequest<T> = {
     workerId?: string;
     packetId?: string;
     candidateId?: string;
-    toolSurface?: ReviewToolSurface;
     stage7Phase?: Stage7Phase;
   };
   /** Pure stage-specific normalization of trusted, assembled arguments. Raw input remains auditable. */

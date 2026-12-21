@@ -135,7 +135,6 @@ export const codegenieConfigSchema = z
       .strict(),
     review: z
       .object({
-        toolSurface: reviewToolSurfaceSchema.optional(),
         traceDependents: traceDependentsSchema.optional(),
         verify: z.boolean(),
         compositionReasoningStepDown: z.boolean(),

@@ -78,29 +78,23 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
     repoRoot: "/unused-golden-repo", extraSkillPaths: [], logger: fakeLogger(), telemetry: nullTelemetry()
   });
   const templates: Record<string, string> = {};
-  for (const toolSurface of ["current", "six"] as const) {
-    const builder = createPromptBuilder(fakeLensRegistry(), { toolSurface });
-    for (const path of ["app.ts", "app.test.ts", "README.md", "docs/example.ts"]) {
-      for (const reviewProfile of ["simple", "standard", "investigate"] as const) {
-        for (const shortened of [false, true]) {
-          const packet = { ...fakePacket({ path }), reviewProfile };
-          if (path === "docs/example.ts") {
-            packet.relatedChangedContext = [{ path: "docs/example.test.ts", sourceKind: "test", reason: "related test" }];
-          }
-          if (shortened) packet.hunks[0] = { ...packet.hunks[0]!, truncated: true, omittedChangedLineCount: 1 };
-          const built = builder.buildPacketReviewTextPrompt({
-            packet,
-            ...(toolSurface === "six" ? { changeDirectory: "h1: assigned change" } : {})
-          });
-          templates[`7r:${toolSurface}:${path}:${reviewProfile}:${shortened}`] = sha256Hex(JSON.stringify(built));
-          templates[`7c:${toolSurface}:${path}:${reviewProfile}:${shortened}`] = sha256Hex(JSON.stringify(
-            builder.buildPacketConvertPrompt({ packet, reviewText: "Review text" })
-          ));
+  const builder = createPromptBuilder(fakeLensRegistry());
+  for (const path of ["app.ts", "app.test.ts", "README.md", "docs/example.ts"]) {
+    for (const reviewProfile of ["simple", "standard", "investigate"] as const) {
+      for (const shortened of [false, true]) {
+        const packet = { ...fakePacket({ path }), reviewProfile };
+        if (path === "docs/example.ts") {
+          packet.relatedChangedContext = [{ path: "docs/example.test.ts", sourceKind: "test", reason: "related test" }];
         }
+        if (shortened) packet.hunks[0] = { ...packet.hunks[0]!, truncated: true, omittedChangedLineCount: 1 };
+        const built = builder.buildPacketReviewTextPrompt({ packet });
+        templates[`7r:${path}:${reviewProfile}:${shortened}`] = sha256Hex(JSON.stringify(built));
+        templates[`7c:${path}:${reviewProfile}:${shortened}`] = sha256Hex(JSON.stringify(
+          builder.buildPacketConvertPrompt({ packet, reviewText: "Review text" })
+        ));
       }
     }
   }
-  const builder = createPromptBuilder(fakeLensRegistry());
   for (const languageSkill of skills.filter(skill => skill.id.startsWith("lang/"))) {
     const selected = skills.filter(skill => skill.id === "core/code-review" || skill === languageSkill);
     const dossier = fakeDossier(["app"]);
@@ -117,7 +111,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"46d95c6a373b28daa649b837f36c1661f36361bb9ef5d60c109c3e940262144a"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"d109dee5b62e0469bf52ffac818abfda60013cdc4790a28bc8e252edb39b3ec1"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -126,30 +120,28 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
     contract: "ReviewStage", contractPath: "app.ts", hunkId: "h1"
   }] };
   const enabled: Record<string, string> = {};
-  for (const toolSurface of ["current", "six"] as const) {
-    for (const shortened of [false, true]) {
-      const input = shortened ? { ...packet, hunks: [{ ...packet.hunks[0]!, truncated: true, omittedChangedLineCount: 1 }] } : packet;
-      const { candidateDependents: _leads, ...withoutLeads } = input;
-      const baseline = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewTextPrompt({ packet: withoutLeads });
-      const off = createPromptBuilder(fakeLensRegistry(), { toolSurface, traceDependents: "off" }).buildPacketReviewTextPrompt({ packet: input });
-      expect(off).toEqual(baseline);
-      const options = { toolSurface, traceDependents: DEFAULT_TRACE_DEPENDENTS } as const;
-      const builder = createPromptBuilder(fakeLensRegistry(), options);
-      for (const packet of [withoutLeads, { ...withoutLeads, candidateDependents: [] }]) {
-        const noLeads = builder.buildPacketReviewTextPrompt({ packet });
-        expect(noLeads).toEqual(off);
-        expect(sha256Hex(noLeads.prompt)).toBe(sha256Hex(off.prompt));
-      }
-      const lead = builder.buildPacketReviewTextPrompt({ packet: input });
-      expect(lead.templateVersion).toBe("p7.37");
-      expect(lead.prompt).not.toContain("candidateDependents are unverified leads");
-      const packetBlock = lead.prompt.match(/````untrusted-data label=review-hunks\n([\s\S]+?)\n````/u)![1]!;
-      expect(JSON.parse(packetBlock).candidateDependents).toEqual([{
-        path: "guard.ts", lineRange: [3, 5], contract: "ReviewStage",
-        text: packet.candidateDependents![0]!.text
-      }]);
-      enabled[`${toolSurface}:${shortened}`] = sha256Hex(JSON.stringify(lead));
+  for (const shortened of [false, true]) {
+    const input = shortened ? { ...packet, hunks: [{ ...packet.hunks[0]!, truncated: true, omittedChangedLineCount: 1 }] } : packet;
+    const { candidateDependents: _leads, ...withoutLeads } = input;
+    const baseline = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet: withoutLeads });
+    const off = createPromptBuilder(fakeLensRegistry(), { traceDependents: "off" }).buildPacketReviewTextPrompt({ packet: input });
+    expect(off).toEqual(baseline);
+    const options = { traceDependents: DEFAULT_TRACE_DEPENDENTS } as const;
+    const builder = createPromptBuilder(fakeLensRegistry(), options);
+    for (const packet of [withoutLeads, { ...withoutLeads, candidateDependents: [] }]) {
+      const noLeads = builder.buildPacketReviewTextPrompt({ packet });
+      expect(noLeads).toEqual(off);
+      expect(sha256Hex(noLeads.prompt)).toBe(sha256Hex(off.prompt));
     }
+    const lead = builder.buildPacketReviewTextPrompt({ packet: input });
+    expect(lead.templateVersion).toBe("p7.37");
+    expect(lead.prompt).not.toContain("candidateDependents are unverified leads");
+    const packetBlock = lead.prompt.match(/````untrusted-data label=review-hunks\n([\s\S]+?)\n````/u)![1]!;
+    expect(JSON.parse(packetBlock).candidateDependents).toEqual([{
+      path: "guard.ts", lineRange: [3, 5], contract: "ReviewStage",
+      text: packet.candidateDependents![0]!.text
+    }]);
+    enabled[`${shortened}`] = sha256Hex(JSON.stringify(lead));
   }
   const target: ResolvedReviewInput = { mode: "branch", repoRoot: "/repo", baseRef: "base", headRef: "head", rawDiff: "+change", commits: [] };
   const { traceDependents: _default, ...review } = defaultConfig.review;
@@ -159,7 +151,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"2fa47a2795d65b97a8827106e6f9f23dade29bf3e74afc8848e40a039b9025ae"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"2f0a4961910d8fc3620eff8a8812a08b8781e561d086bd5b879ac5c2195bad3c"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {
@@ -4787,14 +4779,11 @@ describe("phase 5 pipeline regressions", () => {
         omittedChangedLineCount: 1, omittedChangedRanges: hunk.omittedChangedRanges, partialChangedLine: hunk.partialChangedLine
       })
     }));
-    for (const toolSurface of ["current", "six"] as const) {
-      const built = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewTextPrompt({ packet });
-      expect(built.templateVersion).toBe("p7.37");
-      expect(built.prompt).toContain("Context loss: some patch text was omitted");
-      expect(built.prompt).toContain(toolSurface === "six" ? "read_change using hunkId" : "read_diff_blocks using packetId");
-      expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
-      if (toolSurface === "six") expect(built.prompt).not.toContain("read_diff_blocks");
-    }
+    const built = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet });
+    expect(built.templateVersion).toBe("p7.37");
+    expect(built.prompt).toContain("Context loss: some patch text was omitted");
+    expect(built.prompt).toContain("read_diff_blocks using packetId");
+    expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
   });
 
   it("retreats at capped attention notes and preserves a below-cap credential example in Stage 7", async () => {
@@ -8342,25 +8331,17 @@ describe("phase 5 pipeline regressions", () => {
     expect(verifierPrompt.prompt).toContain("Do not use accidental-regression framing");
   });
 
-  it("names active six-surface tools in verifier while Stage 7 review stays surface-neutral on ordinary packets", () => {
+  it("renders change directory and verifier guidance on the single tool surface", () => {
     const registry = fakeLensRegistry();
     const packet = { packet: fakePacket() };
     const candidate = { candidate: fakeFinding(), originContext: "", hunksText: "", skills: [] };
-    const original = createPromptBuilder(registry);
-    const current = createPromptBuilder(registry, { toolSurface: "current" });
-    expect(current.buildPacketReviewTextPrompt(packet)).toEqual(original.buildPacketReviewTextPrompt(packet));
-    expect(current.buildVerifierPrompt(candidate)).toEqual(original.buildVerifierPrompt(candidate));
-
-    const six = createPromptBuilder(registry, { toolSurface: "six" });
-    const { prompt: discovery } = six.buildPacketReviewTextPrompt({ ...packet, changeDirectory: "Pinned hunk h1" });
-    const { prompt: verification } = six.buildVerifierPrompt(candidate);
+    const builder = createPromptBuilder(registry);
+    const { prompt: discovery } = builder.buildPacketReviewTextPrompt({ ...packet, changeDirectory: "Pinned hunk h1" });
+    const { prompt: verification } = builder.buildVerifierPrompt(candidate);
     expect(discovery).toContain("untrusted-data label=change-directory");
     expect(discovery).toContain("Pinned hunk h1");
-    expect(verification).toContain("Follow read_definition body locations with read_range");
-    expect(verification).toContain("use its cursor with the same selector and context");
-    for (const prompt of [discovery, verification]) {
-      expect(prompt).not.toMatch(/\b(?:read_symbol|find_definition|read_diff_blocks|find_symbol_mentions|read_file_outline|find_likely_tests)\b/u);
-    }
+    expect(verification).toContain("read_symbol/find_definition");
+    expect(verification).not.toContain("read_definition");
   });
 
   it("omits empty skill headings without changing projected skill text", () => {
@@ -8376,11 +8357,11 @@ describe("phase 5 pipeline regressions", () => {
     ));
   });
 
-  it.each(["current", "six"] as const)("omits %s read-tools line for tool-free packets", (toolSurface) => {
+  it("omits read-tools line for tool-free packets", () => {
     const packet = fakePacket();
     const simple: ReviewPacket = { ...packet, reviewProfile: "simple", toolBudget: { ...packet.toolBudget, maxInvestigationRounds: 0 } };
     for (const input of [packet, simple]) {
-      const { prompt, templateVersion, systemPrompt } = createPromptBuilder(fakeLensRegistry(), { toolSurface }).buildPacketReviewTextPrompt({ packet: input, changeDirectory: "app.ts h1" });
+      const { prompt, templateVersion, systemPrompt } = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet: input, changeDirectory: "app.ts h1" });
       expect(systemPrompt).toBe("You are an expert code reviewer");
       expect(templateVersion).toBe("p7.37");
       expect(prompt).toContain("Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.");
@@ -8393,11 +8374,9 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it.each([
-    { toolSurface: "current", hasTools: true },
-    { toolSurface: "current", hasTools: false },
-    { toolSurface: "six", hasTools: true },
-    { toolSurface: "six", hasTools: false }
-  ] as const)("builds the $toolSurface Stage 7 review and convert requests with tools=$hasTools", async ({ toolSurface, hasTools }) => {
+    { hasTools: true },
+    { hasTools: false }
+  ] as const)("builds Stage 7 review and convert requests with tools=$hasTools", async ({ hasTools }) => {
     let capturedReview: import("../src/llm/llm-runner.js").LlmTextRequest | undefined;
     let capturedConvert: LlmStructuredRequest<unknown> | undefined;
     const runner: LlmRunner = {
@@ -8418,8 +8397,8 @@ describe("phase 5 pipeline regressions", () => {
       toolBudget: { ...standard.toolBudget, maxInvestigationRounds: 0 } };
     const cfg = config();
     const [result] = await runLensPackets([packet], { ...fakeTools(), readChangePromptDirectory: directory },
-      { ...cfg, review: { ...cfg.review, toolSurface } }, nullTelemetry(), {
-        runner, lensRegistry: fakeLensRegistry(), promptBuilder: createPromptBuilder(fakeLensRegistry(), { toolSurface })
+      cfg, nullTelemetry(), {
+        runner, lensRegistry: fakeLensRegistry(), promptBuilder: createPromptBuilder(fakeLensRegistry())
       });
     expect(result?.reviewStatus).toBe("no_findings");
     expect(result?.followUpHints[0]?.question).toContain("sibling update");

@@ -54,8 +54,6 @@ import {
   modelCallCacheEntryPath
 } from "../src/llm/model-call-cache.js";
 import { createToolResultCache } from "../src/llm/tool-result-cache.js";
-import { buildReadDefinitionTool } from "../src/llm/definition-tool.js";
-import { buildFindUsagesTool } from "../src/llm/usage-tool.js";
 import { createPackableToolResult, packTextToolResult } from "../src/llm/search-result-packing.js";
 import {
   SCHEMA_VERSIONS,
@@ -68,7 +66,7 @@ import {
   SubmitVerificationVerdictSchema,
   submitToolNameForStage
 } from "../src/llm/schemas.js";
-import { buildRepositoryToolDefinitions, buildSixReadChangeTool, buildSixReadRangeTool } from "../src/llm/tool-definitions.js";
+import { buildRepositoryToolDefinitions, buildReadChangeTool } from "../src/llm/tool-definitions.js";
 import type { Logger, LogEvent, RepositoryTools, TelemetryEvent, ToolCallRecord } from "../src/types.js";
 import type { LlmCallRecord, TelemetryRecorder } from "../src/telemetry/telemetry-recorder.js";
 import { stage7RecoverInvalidSubmit } from "../src/llm/stage7-submit-repair.js";
@@ -1881,130 +1879,6 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
   });
 
-  it("records the complete cursor from a six-tool file map page request", async () => {
-    const telemetry = fakeTelemetry();
-    const cursor = "eyJ2ZXJzaW9uIjoxLCJwb3NpdGlvbiI6NjB9";
-    const readSourceFileMap = vi.fn(async (path: string) => ({
-      path, offset: 60, declarations: [], totalDeclarations: 60,
-      meta: { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false, totalLines: 76 }
-    }));
-    const adapter = scriptedAdapter([
-      assistant([{ type: "toolCall", id: "read-page-two", name: "read_range", arguments: { path: "decoder/model.go", cursor } }]),
-      assistant([validSubmitReviewCall("submit-page-two")])
-    ]);
-    const runner = createPiRunner({
-      llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 2 },
-      telemetry: telemetry.recorder,
-      logger: fakeLogger(),
-      runSignal: new AbortController().signal,
-      adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-    });
-    await runner.runStructured({
-      ...submitReviewRequest("read-map-page-two"),
-      tools: [buildSixReadRangeTool({ ...fakeRepositoryTools(), readSourceFileMap })],
-      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2000 }
-    });
-    expect(readSourceFileMap).toHaveBeenCalledWith("decoder/model.go", undefined, cursor);
-    expect(telemetry.toolCalls.map(call => call.args)).toEqual([{ path: "decoder/model.go", cursor }]);
-  });
-
-  it("moves six-tool read_range bounds out of source before validation and rejects ambiguous bounds", async () => {
-    const path = "decoder/residentneed.go";
-    const fixture = await textRepository({ [path]: "package decoder\nconst base = 1\n" },
-      { [path]: "package decoder\nconst head = 2\n" });
-    try {
-      const calls = [
-        { id: "saved-head", arguments: { path, source: { kind: "head", startLine: 1, endLine: 90 } } },
-        { id: "base", arguments: { path, source: { kind: "base", startLine: 2, endLine: 2 }, cursor: "" } },
-        { id: "map-cursor", arguments: { path, source: { kind: "base", startLine: 2, endLine: 2 }, cursor: "page-two" } },
-        { id: "mixed", arguments: { path, startLine: 1, endLine: 2, source: { kind: "head", startLine: 1, endLine: 2 } } },
-        { id: "partial", arguments: { path, source: { kind: "head", startLine: 1 } } },
-        { id: "string", arguments: { path, source: { kind: "head", startLine: "1", endLine: 2 } } },
-        { id: "reversed", arguments: { path, source: { kind: "head", startLine: 2, endLine: 1 } } }
-      ];
-      const telemetry = fakeTelemetry();
-      const adapter = scriptedAdapter([
-        assistant(calls.map(call => ({ type: "toolCall", name: "read_range", ...call }))),
-        assistant([validSubmitReviewCall("submit-ranges")])
-      ]);
-      const runner = createPiRunner({
-        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 2 },
-        telemetry: telemetry.recorder,
-        logger: fakeLogger(),
-        runSignal: new AbortController().signal,
-        adapter,
-        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-      });
-      await runner.runStructured({
-        ...submitReviewRequest("read-range-nested-bounds"),
-        tools: [buildSixReadRangeTool(fixture.tools)],
-        toolBudget: { maxInvestigationRounds: 2, maxResultChars: 4000 }
-      });
-      expect(telemetry.toolCalls.slice(0, 2).map(call => call.args)).toEqual([
-        { path, source: "head", startLine: 1, endLine: 90 },
-        { path, source: "base", startLine: 2, endLine: 2 }
-      ]);
-      expect(toolDebugRecord(telemetry, "mc-000001.saved-head")).toMatchObject({
-        toolCall: { arguments: calls[0]!.arguments }
-      });
-      expect(adapter.contexts[1]).toContain("decoder/residentneed.go@head lines 1-2 of 2");
-      expect(adapter.contexts[1]).toContain("decoder/residentneed.go@base lines 2-2 of 2");
-      expect(adapter.contexts[1]).toContain("const head = 2");
-      expect(adapter.contexts[1]).toContain("const base = 1");
-      expect(adapter.contexts[1]).toContain("top-level startLine and endLine");
-      expect(telemetry.toolCalls.slice(2).map(call => [call.errorCode, call.backendExecuted])).toEqual(
-        Array.from({ length: 5 }, () => ["invalid_args", false]));
-    } finally {
-      fixture.dispose();
-    }
-  });
-
-  it("normalizes empty definition cursors before validation and caching while preserving raw debug arguments", async () => {
-    const path = "src/guard.ts";
-    const fixture = await textRepository({ [path]: "export function guard() { return true; }\n" });
-    try {
-      const firstPage = { name: "guard", path };
-      const emptyCursor = { ...firstPage, cursor: "" };
-      const calls = [emptyCursor, firstPage, { ...firstPage, cursor: "broken" }, { ...firstPage, cursor: " " }, { ...firstPage, cursor: 0 }];
-      const telemetry = fakeTelemetry();
-      const adapter = scriptedAdapter(calls.flatMap((args, i) => [
-        assistant([{ type: "toolCall", id: `read-${i}`, name: "read_definition", arguments: args }]),
-        assistant([validSubmitReviewCall(`submit-${i}`)])
-      ]));
-      const runner = createPiRunner({
-        llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-        telemetry: telemetry.recorder,
-        logger: fakeLogger(),
-        runSignal: new AbortController().signal,
-        adapter,
-        toolResultCache: createToolResultCache(),
-        hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-      });
-      for (let i = 0; i < calls.length; i++) {
-        await runner.runStructured({
-          ...submitReviewRequest(`read-definition-cursor-${i}`),
-          tools: [buildReadDefinitionTool(fixture.tools)],
-          toolBudget: { maxInvestigationRounds: 2, maxResultChars: 2_000 }
-        });
-      }
-      expect(telemetry.toolCalls.slice(0, 2)).toMatchObject([
-        { args: firstPage, lookupStatus: "found", cacheStatus: "write", backendExecuted: true },
-        { args: firstPage, lookupStatus: "found", cacheStatus: "hit", backendExecuted: false }
-      ]);
-      expect(telemetry.toolCalls.slice(0, 2).map(call => call.args)).toEqual([firstPage, firstPage]);
-      expect(toolDebugRecord(telemetry, "mc-000001.read-0")).toMatchObject({ toolCall: { arguments: emptyCursor } });
-      expect(telemetry.toolCalls.slice(2).map(call => [call.errorCode, call.backendExecuted])).toEqual([
-        ["invalid_args", true], ["invalid_args", true], ["invalid_args", false]
-      ]);
-      expect(adapter.contexts[5]).toContain("Cursor does not match the pinned revision and tool query.");
-      expect(adapter.contexts[7]).toContain("Cursor does not match the pinned revision and tool query.");
-      expect(adapter.contexts[9]).toContain("Correct the arguments and retry; no source was read.");
-    } finally {
-      fixture.dispose();
-    }
-  });
-
   it("reuses identical deterministic repository tool results within one runner", async () => {
     const telemetry = fakeTelemetry();
     const readRange = vi.fn(async () => ({
@@ -2075,7 +1949,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
     for (const [i, hunk] of ["ab8", "c71", "ab8", "ab8", "c71"].entries()) {
       await runner.runStructured({ ...submitReviewRequest(`change-${i}`),
-        tools: [buildSixReadChangeTool(tools, { currentHunks: [hunk] })],
+        tools: [buildReadChangeTool(tools, { currentHunks: [hunk] })],
         toolBudget: { maxInvestigationRounds: 2, maxResultChars: 1200 } });
     }
     expect(readChange.mock.calls).toEqual([[{}, ["ab8"]], [{}, ["c71"]], [selected, ["ab8"]]]);
@@ -6438,41 +6312,14 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     }
   });
 
-  it.each(["src/guard.ts", "src/"])("retains the read_definition body as evidence and records scope for %s", async path => {
-    const fixture = await textRepository({ "src/guard.ts": "export function guard() { return 1; }\n" });
-    try {
-      const tool = buildReadDefinitionTool(fixture.tools);
-      const telemetry = fakeTelemetry();
-      const adapter = scriptedAdapter([assistant([{ type: "toolCall", id: "definition", name: tool.name,
-        arguments: { name: "guard", path } }]), assistant([validSubmitVerdictCall("done")])]);
-      const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-        telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
-        toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-      const captured: import("../src/llm/llm-runner.js").LlmToolResultSummary[] = [];
-      await runner.runStructured({ stage: 9, prompt: "verify", schema: SubmitVerificationVerdictSchema, templateVersion: "test", timeoutMs: 1_000,
-        tools: [tool], onToolResults: results => captured.push(...results),
-        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 4_000 } });
-      expect(captured[0]?.repositoryEvidence).toMatchObject([{ path: "src/guard.ts", source: "head", lineRange: [1, 1],
-        text: "export function guard() { return 1; }" }]);
-      expect(adapter.contexts[1]).toContain("1\\texport function guard()");
-      expect(telemetry.toolCalls[0]?.args).toEqual(
-        path === "src/" ? { name: "guard", path, glob: "src/**" } : { name: "guard", path }
-      );
-    } finally { fixture.dispose(); }
-  });
-
   it.each([
-    { surface: "current", name: "find_definition", input: { symbolName: "runGit", pathGlob: "src/**", source: "auto" },
+    { name: "find_definition", input: { symbolName: "runGit", pathGlob: "src/**", source: "auto" },
       corrected: { symbolName: "runGit", pathGlob: "src/**", source: { kind: "auto" } } },
-    { surface: "current", name: "find_likely_tests", input: { path: "src/git.ts", source: "base" },
-      corrected: { path: "src/git.ts", source: { kind: "base" } } },
-    { surface: "six", name: "find_usages", input: { name: "runGit", source: { kind: "head", scope: "tests", pathGlob: "src/**" } },
-      corrected: { name: "runGit", source: { kind: "head" }, scope: "tests", pathGlob: "src/**" } },
-    { surface: "six", name: "search_files", input: { query: "runGit(", source: { kind: "base", pathGlob: "src/**", mode: "literal", contextMode: "lines" } },
-      corrected: { query: "runGit(", source: { kind: "base" }, pathGlob: "src/**", mode: "literal", contextMode: "lines" } }
-  ] as const)("echoes a valid corrected $surface $name call and rejects the original before execution", async ({ surface, name, input, corrected }) => {
+    { name: "find_likely_tests", input: { path: "src/git.ts", source: "base" },
+      corrected: { path: "src/git.ts", source: { kind: "base" } } }
+  ] as const)("echoes a valid corrected $name call and rejects the original before execution", async ({ name, input, corrected }) => {
     const execute = vi.fn(async () => ({ text: "source result" }));
-    const definition = buildRepositoryToolDefinitions(fakeRepositoryTools(), { toolSurface: surface }).find(tool => tool.name === name)!;
+    const definition = buildRepositoryToolDefinitions(fakeRepositoryTools()).find(tool => tool.name === name)!;
     const tool = { ...definition, execute };
     const adapter = scriptedAdapter([
       assistant([{ type: "toolCall", id: "wrong-source", name, arguments: input }]),
@@ -6940,9 +6787,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
   });
 
   it.each([
-    { source: "head", toolSurface: "current" }, { source: "base", toolSurface: "current" },
-    { source: "head", toolSurface: "six" }, { source: "base", toolSurface: "six" }
-  ] as const)("prioritizes complete changed rows in a clipped $source read on $toolSurface and resumes at the first omitted line", async ({ source, toolSurface }) => {
+    { source: "head" }, { source: "base" }
+  ] as const)("prioritizes complete changed rows in a clipped $source read and resumes at the first omitted line", async ({ source }) => {
     const path = "policy.custom";
     const context = Array.from({ length: 6 }, (_, index) => `context ${index} ${"x".repeat(110)}`);
     const baseChanged = ["old changed line one", "old changed line two"];
@@ -6952,7 +6798,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     try {
       const { baseCommit, headCommit } = fixture.resolver.binding;
       const diff = parseDiff(execFileSync("git", ["diff", baseCommit, headCommit], { cwd: fixture.repo, encoding: "utf8" }));
-      const tool = buildRepositoryToolDefinitions(fixture.tools, { changedDiff: diff, toolSurface }).find(tool => tool.name === "read_range")!;
+      const tool = buildRepositoryToolDefinitions(fixture.tools, { changedDiff: diff }).find(tool => tool.name === "read_range")!;
       const args = { path, startLine: 1, endLine: 9, source: { kind: source } };
       const adapter = scriptedAdapter([
         assistant([{ type: "toolCall", id: "read", name: "read_range", arguments: args }]),
@@ -6978,7 +6824,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       const output = JSON.parse(adapter.contexts[1]!).find((message: { role: string }) => message.role === "toolResult").content[0].text;
       expect(output.split("\n")).toEqual(expect.arrayContaining([`7\t${changed[0]}`, `8\t${changed[1]}`]));
 
-      const verifierTool = buildRepositoryToolDefinitions(fixture.tools, { toolSurface }).find(tool => tool.name === "read_range")!;
+      const verifierTool = buildRepositoryToolDefinitions(fixture.tools).find(tool => tool.name === "read_range")!;
       await runner.runStructured({ stage: 9, prompt: "Verify", templateVersion: "test", schema: SubmitVerificationVerdictSchema,
         tools: [verifierTool], toolBudget, timeoutMs: 1000 });
       const [, verifierRead] = telemetry.toolCalls;
@@ -7033,10 +6879,9 @@ describe("Phase 4 Pi runner and model-call cache", () => {
   ] as const)("isolates current Stage 7 search cache with current-first=$currentFirst and mode=$contextMode", async ({ currentFirst, contextMode }) => {
     const fixture = await textRepository({ "src/calls.ts": "export function outer() {\n  function inner() {\n    lookupTarget();\n  }\n}\n" });
     try {
-      const current = { stage: 7, toolSurface: "current" } as const;
-      const verifier = { stage: 9, toolSurface: "current" } as const;
-      const six = { stage: 7, toolSurface: "six" } as const;
-      const order = currentFirst ? [current, verifier, six, current] : [verifier, six, current, current];
+      const current = { stage: 7 } as const;
+      const verifier = { stage: 9 } as const;
+      const order = currentFirst ? [current, verifier, verifier, current] : [verifier, verifier, current, current];
       const args = { query: "lookupTarget", ...(contextMode === undefined ? {} : { contextMode }) };
       const adapter = scriptedAdapter(order.flatMap(({ stage }, index) => [
         assistant([{ type: "toolCall", id: `search-${index}`, name: "search_files", arguments: args }]),
@@ -7475,13 +7320,12 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(hardToolBudget(soft)).toEqual({ maxInvestigationRounds: 6, maxResultChars: 144_000, maxSingleToolResultChars: 9_000, maxDiscoveryResultChars: 6_000 });
   });
 
-  it("clips broad find_usages and search_files deliveries at the discovery cap with truncation/recovery metadata while source reads keep the shared pool", async () => {
+  it("clips broad search_files deliveries at the discovery cap with truncation/recovery metadata while source reads keep the shared pool", async () => {
     const usagesFile = `export function sharedHelper(arg: string) { return arg; }\n${
       Array.from({ length: 80 }, (_, i) => `export function caller${i}() { return sharedHelper("payload-${i}-${"x".repeat(80)}"); }`).join("\n")
     }\n`;
     const fixture = await textRepository({ "src/callers.ts": usagesFile });
     try {
-      const findUsages = buildFindUsagesTool(fixture.tools);
       const searchMatches = Array.from({ length: 80 }, (_, i) => ({
         path: `src/match-${i}.ts`, line: i + 1, column: 1, matchText: `sharedHelper("search-payload-${i}-${"y".repeat(60)}")`
       }));
@@ -7510,7 +7354,6 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       };
       const adapter = scriptedAdapter([
         assistant([
-          { type: "toolCall", id: "broad-usages", name: "find_usages", arguments: { name: "sharedHelper", pathGlob: "src/callers.ts" } },
           { type: "toolCall", id: "broad-search", name: "search_files", arguments: { query: "sharedHelper" } },
           { type: "toolCall", id: "dir-change", name: "read_change", arguments: {} },
           { type: "toolCall", id: "hunk-change", name: "read_change", arguments: { hunkId: "h1" } },
@@ -7531,40 +7374,31 @@ describe("Phase 4 Pi runner and model-call cache", () => {
 
       await runner.runStructured({
         ...submitReviewRequest("discovery-per-call-clip"),
-        tools: [findUsages, searchFiles, readChange, readRange],
+        tools: [searchFiles, readChange, readRange],
         toolBudget: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
       });
 
-      // Broad find_usages is clipped to 4,000 chars with cursor recovery metadata.
-      expect(telemetry.toolCalls[0]).toMatchObject({
-        tool: "find_usages", status: "ok", truncated: true,
-        budgetState: expect.objectContaining({ maxDiscoveryResultChars: 4_000, toolResultCharLimit: 4_000 })
-      });
-      expect(telemetry.toolCalls[0]!.resultChars).toBeLessThanOrEqual(4_000);
-      expect(telemetry.toolCalls[0]!.usageDelivery?.discoveredRows).toBeGreaterThan(telemetry.toolCalls[0]!.usageDelivery?.deliveredRows ?? 0);
-      expect(adapter.contexts[1]).toContain("Continue with cursor");
-
       // Broad search_files is clipped to 4,000 chars with truncation metadata.
-      expect(telemetry.toolCalls[1]).toMatchObject({
+      expect(telemetry.toolCalls[0]).toMatchObject({
         tool: "search_files", status: "ok", truncated: true,
         budgetState: expect.objectContaining({ maxDiscoveryResultChars: 4_000, toolResultCharLimit: 4_000 })
       });
-      expect(telemetry.toolCalls[1]!.resultChars).toBeLessThanOrEqual(4_000);
-      expect(telemetry.toolCalls[1]!.omittedCount).toBeGreaterThan(0);
+      expect(telemetry.toolCalls[0]!.resultChars).toBeLessThanOrEqual(4_000);
+      expect(telemetry.toolCalls[0]!.omittedCount).toBeGreaterThan(0);
 
       // Directory read_change gets the discovery cap; selector read_change and read_range keep the shared pool.
-      expect(telemetry.toolCalls[2]).toMatchObject({
+      expect(telemetry.toolCalls[1]).toMatchObject({
         tool: "read_change", status: "ok",
         budgetState: expect.objectContaining({ toolResultCharLimit: 4_000 })
       });
-      expect(telemetry.toolCalls[3]).toMatchObject({
+      expect(telemetry.toolCalls[2]).toMatchObject({
         tool: "read_change", status: "ok", resultChars: 6_000
       });
-      expect(telemetry.toolCalls[3]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
-      expect(telemetry.toolCalls[4]).toMatchObject({
+      expect(telemetry.toolCalls[2]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
+      expect(telemetry.toolCalls[3]).toMatchObject({
         tool: "read_range", status: "ok", resultChars: largeSource.length
       });
-      expect(telemetry.toolCalls[4]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
+      expect(telemetry.toolCalls[3]!.budgetState?.toolResultCharLimit).toBeGreaterThan(100_000);
       // No model-facing budget text was injected on initial turn or after round 1.
       const userMessages = (JSON.parse(adapter.contexts[1]!) as Array<{ role: string; content: string }>)
         .filter(message => message.role === "user").map(message => message.content);
@@ -11011,49 +10845,4 @@ it.each([false, true])("uses the same cleaned attention patch for acceptance and
   })).resolves.toEqual({ ...original, attentionResolutions: [decision] });
   expect(adapter.complete).toHaveBeenCalledTimes(invalid ? 3 : 2);
   expect(telemetry.modelCalls.map(call => call.schemaValid)).toEqual(invalid ? [false, false, true] : [false, true]);
-});
-
-it("delivers positioned usage rows through the runner with a resumable caller-budget cut", async () => {
-  const fixture = await textRepository({ "src/worker.ts": `export function run() {}\n${Array.from({ length: 20 }, (_, i) => `export function caller${i}() { run(); }`).join("\n")}\n` });
-  try {
-    const tool = buildFindUsagesTool(fixture.tools);
-    const adapter = scriptedAdapter([
-      assistant([{ type: "toolCall", id: "usages-1", name: "find_usages", arguments: { name: "run", pathGlob: "src/worker.ts" } }]),
-      assistant([validSubmitReviewCall("done")])
-    ]);
-    const telemetry = fakeTelemetry();
-    const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-      telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
-      toolResultCache: createToolResultCache(), hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-    await runner.runStructured({ ...submitReviewRequest("usage-test"), tools: [tool],
-      toolBudget: { maxInvestigationRounds: 3, maxResultChars: 2_600, maxDiscoveryResultChars: 1_300 } });
-    expect(adapter.contexts[1]).toContain("find_usages");
-    expect(adapter.contexts[1]).toContain("Continue with cursor");
-    expect(telemetry.toolCalls[0]).toMatchObject({ tool: "find_usages", args: { name: "run", pathGlob: "src/worker.ts" }, truncated: true });
-    const delivery = telemetry.toolCalls[0]?.usageDelivery;
-    expect(delivery?.discoveredRows).toBeGreaterThan(delivery?.deliveredRows ?? 0);
-  } finally { fixture.dispose(); }
-});
-
-it("records an empty usage scan frontier as a scan limit, not a result-character refusal", async () => {
-  const page: import("../src/repo/usage-search.js").UsagePage = { revision: "head", scope: "all", rows: [], textMatches: [], entries: [],
-    candidateFiles: 501, filesScanned: 500, filesParsed: 500, candidateProgress: 500, scanComplete: false, coverageComplete: false,
-    nextCursor: "opaque-next", omissions: [], omittedDiagnostics: 0 };
-  const tool: ToolDefinition = { name: "find_usages", description: "test", parameters: Type.Object({ name: Type.String() }),
-    execute: async () => ({ text: "scan limit", usagePage: { name: "run", page }, meta: { backend: "tree-sitter", precision: "syntactic", degraded: false } }) };
-  const adapter = scriptedAdapter([
-    assistant([{ type: "toolCall", id: "usages-limit", name: tool.name, arguments: { name: "run" } }]),
-    assistant([validSubmitReviewCall("done")])
-  ]);
-  const telemetry = fakeTelemetry();
-  const runner = createPiRunner({ llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-    telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
-    hooks: { checkpoint: () => "ok", onUsage: vi.fn() } });
-  await runner.runStructured({ ...submitReviewRequest("usage-limit"), tools: [tool],
-    toolBudget: { maxInvestigationRounds: 3, maxResultChars: 4_000 } });
-  expect(adapter.contexts[1]).toContain("file-scan limit");
-  expect(adapter.contexts[1]).toContain("opaque-next");
-  expect(adapter.contexts[1]).not.toContain("the result budget is used up");
-  expect(telemetry.toolCalls[0]).toMatchObject({ tool: "find_usages", status: "rejected", degradationReason: "usage_scan_limit" });
-  expect(telemetry.events).toContainEqual(expect.objectContaining({ message: "tool_call_rejected", data: expect.objectContaining({ reason: "usage_scan_limit" }) }));
 });

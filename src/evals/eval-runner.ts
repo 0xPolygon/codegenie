@@ -898,9 +898,6 @@ function applyCaseReviewConfig(
   if (review?.maxBudgetTokens !== undefined) {
     config.review.maxBudgetTokens = review.maxBudgetTokens;
   }
-  if (review?.toolSurface !== undefined) {
-    config.review.toolSurface = review.toolSurface;
-  }
   if (review?.traceDependents !== undefined) config.review.traceDependents = review.traceDependents;
   if (review?.compositionReasoningStepDown !== undefined) {
     config.review.compositionReasoningStepDown = review.compositionReasoningStepDown;

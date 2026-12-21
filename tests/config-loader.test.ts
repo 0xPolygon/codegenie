@@ -54,13 +54,17 @@ describe("config loader", () => {
     expect(() => loadConfig({ repoRoot, homeOverride, env: {} })).toThrow(/unknown keys: review\.assignedEffects/);
   });
 
-  it("loads the repository tool surface and validates its value", () => {
+  it("accepts and ignores retired review.toolSurface with a Plan 154 warning", () => {
     const repoRoot = tempDir();
     const homeOverride = tempDir();
     writeFileSync(path.join(homeOverride, "config.toml"), '[review]\ntoolSurface = "six"\n');
     const loaded = loadConfig({ repoRoot, homeOverride, env: {} });
-    expect(loaded.config.review.toolSurface).toBe("six");
-    expect(loaded.sources["review.toolSurface"]).toBe("user-config");
+    expect(loaded.config.review).not.toHaveProperty("toolSurface");
+    expect(loaded.warnings).toContainEqual(expect.objectContaining({
+      source: "user-config",
+      key: "review.toolSurface",
+      message: expect.stringContaining("Plan 154")
+    }));
     expect(rawConfigSchema.safeParse({ review: { toolSurface: "unknown" } }).success).toBe(false);
   });
 

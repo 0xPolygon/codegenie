@@ -5,8 +5,6 @@ import { withMeta } from "./repository-tool-guidance.js";
 import { isTextFallbackHit } from "../repo/repository-index.js";
 import { xmlSyntaxRepairTargets } from "./json-syntax-guidance.js";
 import { packFileListToolResult, packOutlineToolResult, packSearchToolResult, packTextToolResult, searchHitRanges } from "./search-result-packing.js";
-import { packDefinitionToolResult } from "./definition-result-packing.js";
-import { packUsageToolResult } from "./usage-result-packing.js";
 import { createFieldRepair, mergeRepairDraft, type FieldRepair } from "./field-repair.js";
 import { randomUUID } from "node:crypto";
 import { cleanupSubmitShape, focusedRepairDiagnostics, preservationViolations, submissionIssues } from "./submit-preservation.js";
@@ -1074,27 +1072,24 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
               // Fixed budget-status messages are control information, not source content.
               const canonical = outcome.result;
               const requestedSource = firstRequestedSource(canonical);
-              if (!budgetRejected && (canonical.definitionPage || canonical.usagePage || canonical.searchResults || canonical.filePaths || canonical.outline || canonical.packable)) {
+              if (!budgetRejected && (canonical.searchResults || canonical.filePaths || canonical.outline || canonical.packable)) {
                 outcome.result = packRepositoryToolResult(canonical, remainingResultChars);
                 if (outcome.result.isError) {
                   outcome.status = "rejected";
-                  const usageScanLimited: boolean = Boolean(canonical.usagePage && canonical.usagePage.page.entries.length === 0
-                    && canonical.usagePage.page.nextCursor);
-                  outcome.rejectionReason = usageScanLimited ? "usage_scan_limit" : "tool_result_budget_exhausted";
+                  outcome.rejectionReason = "tool_result_budget_exhausted";
                   const initialLimit = toolResultCharLimit(sourceRead, budget, budget.maxResultChars);
-                  // Scan limits are distinct from spending the result pool.
-                  resultPoolExhausted = !usageScanLimited && packedResultExhaustedPool(canonical, remainingResultChars,
+                  resultPoolExhausted = packedResultExhaustedPool(canonical, remainingResultChars,
                     budgetState.remainingResultChars, initialLimit);
                   if (resultPoolExhausted) {
                     firstBlockedRequest ??= requestedSource;
                     outcome.result.text = spentResultBudgetNotice(budgetState.remainingResultChars, firstBlockedRequest, isTextMode);
-                  } else if (!usageScanLimited && !canonical.isError) {
+                  } else if (!canonical.isError) {
                     outcome.result.text = `This request has a ${remainingResultChars}-character delivery limit. Hard result characters remaining: ${budgetState.remainingResultChars}.\n${outcome.result.text}`;
                   }
                   if (outcome.result.meta) {
                     const meta = outcome.result.meta;
                     outcome.result.meta = { ...meta,
-                      degradationReason: usageScanLimited ? "usage_scan_limit" : (meta.degraded ? meta.degradationReason : undefined) ?? "tool_result_budget_exhausted" };
+                      degradationReason: (meta.degraded ? meta.degradationReason : undefined) ?? "tool_result_budget_exhausted" };
                   }
                   if (outcome.result.errorCode) outcome.errorCode = outcome.result.errorCode;
                 }
@@ -1420,17 +1415,11 @@ function submitCallHasFindings(toolCall: PiSubmitCall): boolean {
 function retainedToolEvidence(toolCall: PiToolCall, outcome: ToolRunOutcome, text: string,
   source: "head" | "base" | undefined): RepositoryEvidence[] | undefined {
   const meta = outcome.result.meta;
-  const mixedDefinitionFallback = (toolCall.name === "find_definition" || toolCall.name === "read_definition") && meta?.degraded === true
+  const mixedDefinitionFallback = toolCall.name === "find_definition" && meta?.degraded === true
     && /^\d+ definition candidate\(s\) used text fallback$/u.test(meta.degradationReason ?? "");
   if (!source || outcome.status !== "ok" || outcome.result.isError || meta?.truncated || (meta?.degraded && !mixedDefinitionFallback)
-    || meta?.deliveryStatus !== "full" || !text.trim() || (!["find_definition", "read_definition"].includes(toolCall.name) && (outcome.result.rawSource ?? text).length > 8_000)) return;
-  if (toolCall.name === "read_definition" && outcome.result.rawSource !== undefined) {
-    const hit = outcome.result.definitions?.[0];
-    if (!hit || isTextFallbackHit(hit) || outcome.result.rawSource.length > 8_000 || !outcome.result.rawSource.trim()) return;
-    return [{ id: toolCall.id, tool: toolCall.name, path: hit.symbol.path, symbols: [hit.symbol.name],
-      lineRange: hit.symbol.lineRange, lookupStatus: "found", source, text: stripCredentials(outcome.result.rawSource) }];
-  }
-  if ((toolCall.name === "find_definition" || toolCall.name === "read_definition") && (meta.lookupStatus === "found" || meta.lookupStatus === "ambiguous")) {
+    || meta?.deliveryStatus !== "full" || !text.trim() || (toolCall.name !== "find_definition" && (outcome.result.rawSource ?? text).length > 8_000)) return;
+  if (toolCall.name === "find_definition" && (meta.lookupStatus === "found" || meta.lookupStatus === "ambiguous")) {
     const hits = outcome.result.definitions;
     if (hits) {
       // Keep the pre-numbering evidence-size boundary; display prefixes should not
@@ -2896,12 +2885,10 @@ function toolResultCharLimit(sourceRead: boolean, budget: ToolBudget, remainingC
 
 function isSourceReadTool(toolName: string, args?: Record<string, unknown>): boolean {
   if (toolName === "read_change") return typeof args?.path === "string" || typeof args?.hunkId === "string";
-  return toolName === "read_symbol" || toolName === "read_range" || toolName === "find_definition" || toolName === "read_definition" || toolName === "read_diff_blocks";
+  return toolName === "read_symbol" || toolName === "read_range" || toolName === "find_definition" || toolName === "read_diff_blocks";
 }
 
 function packRepositoryToolResult(result: ToolExecutionResult, allowance: number): ToolExecutionResult {
-  if (result.definitionPage) return packDefinitionToolResult(result, allowance);
-  if (result.usagePage) return packUsageToolResult(result, allowance);
   if (result.packable) return packTextToolResult(result, allowance);
   if (result.outline) return packOutlineToolResult(result, allowance);
   if (result.filePaths) return packFileListToolResult(result, allowance);
@@ -3618,7 +3605,6 @@ function writeModelCallRequestDebug(
       runnerMessageVersion: RUNNER_MESSAGE_VERSION,
       promptTemplateVersion: request.templateVersion,
       ...(request.systemPrompt !== undefined ? { systemPrompt: request.systemPrompt } : {}),
-      toolSurface: request.telemetryContext?.toolSurface,
       schemaName,
       schemaVersion,
       toolBudget: request.toolBudget ?? NO_REPOSITORY_TOOL_BUDGET,
@@ -3882,7 +3868,6 @@ function recordModelCall(
     packetId: request.telemetryContext?.packetId,
     candidateId: request.telemetryContext?.candidateId,
     structuredRequestId: request.telemetryContext?.structuredRequestId,
-    toolSurface: request.telemetryContext?.toolSurface,
     stage7Phase: request.telemetryContext?.stage7Phase,
     kind: meta.kind,
     finalizeMode: meta.finalizeMode,
@@ -3997,7 +3982,6 @@ function recordErroredModelCall(
     packetId: request.telemetryContext?.packetId,
     candidateId: request.telemetryContext?.candidateId,
     structuredRequestId: request.telemetryContext?.structuredRequestId,
-    toolSurface: request.telemetryContext?.toolSurface,
     stage7Phase: request.telemetryContext?.stage7Phase,
     kind: meta.kind,
     finalizeMode: meta.finalizeMode,
