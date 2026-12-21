@@ -399,7 +399,7 @@ describe('campaign driver', () => {
         { ...expected, stage: 5, kind: 'initial', templateVersion: 'p5.10' },
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'review', templateVersion: stage7ReviewTemplate },
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'convert', templateVersion: stage7ConvertTemplate },
-        { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.34' },
+        { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.35' },
         { ...expected, stage: 10, kind: 'initial', templateVersion: 'p10.27' }
       ];
       if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' });

@@ -93,9 +93,9 @@ describe("stage 9 evidence-aware verification", () => {
     const finding = candidate("test-contract", packet, { category: "testing", title });
     const result = await verifyFindings({ packetResults: [packetResult(packet.id, [finding])], packets: [packet] }, fakeTools(), config(), nullTelemetry(), {
       runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        expect(request.prompt).toContain("A missing test for a new branch alone is not a finding");
-        expect(request.prompt).toContain("no existing production bug or executed mutation is required");
-        expect(request.prompt).toContain("accept valid remedies");
+        expect(request.prompt).toContain("A test-only finding needs a concrete test defect");
+        expect(request.prompt).toContain("Reject requests for more tests, untested branches, extra or negative cases, or stricter assertions when the code under test is correct");
+        expect(request.prompt).not.toContain("no existing production bug or executed mutation is required");
         return { verdict: actionable ? "keep" : "reject", reason: evidence, requiredEvidencePresent: actionable,
           falsePositiveRisk: actionable ? "low" : "high", proofAssessment: { status: actionable ? "established" : "refuted", evidence, assumptions: [] } } as T;
       } }, promptBuilder: createPromptBuilder(fakeLensRegistry()), lensRegistry: fakeLensRegistry(), diff: fixture.diff

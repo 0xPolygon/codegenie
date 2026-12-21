@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Stage 7 now runs as a two-phase review-then-convert loop (`p7.37` plain-text review followed by `p7c.1` structured conversion to `submit_review`), removing the legacy Stage 7 submit-in-review guidance and skill-section map while keeping Stage 9 skill selection driven by the originating packet's lenses; Stage 9 test-coverage guidance (`p9.35`) now requires a concrete test defect (false/ineffective assertion or fixture, bypassed protection, or unpinned moved boundary) and rejects requests for extra coverage when production code is correct. [PR #669](https://github.com/0xPolygon/codegenie/pull/669)
 - Stage 7 and Stage 9 prompts now report documentation, comments, docstrings, README/CHANGELOG entries, examples, specs/plans, runbooks, and config docs that contradict inspected code at head (including unchanged doc comments made stale by a changed symbol) or another statement in the change, at default severity low (higher only for false security or safety guarantees), while excluding omissions, future designs, unverifiable external facts, and pure grammar/style. [#652](https://github.com/0xPolygon/codegenie/issues/652)
 - Removed the legacy forced-submit `tool_choice` path (`llm.forceSubmitToolChoice`, forced-submit option mapping, and forced-probe downgrade telemetry); all submit calls now use automatic tool choice with existing host validation and retry nudges. Existing configs containing `llm.forceSubmitToolChoice` continue to load with the retired key ignored. [#665](https://github.com/0xPolygon/codegenie/issues/665)
 
