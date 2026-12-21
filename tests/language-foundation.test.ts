@@ -6,7 +6,7 @@ import { classifyChangedFiles, filterDiffFiles } from "../src/git/file-classifie
 import { resolveReviewInput } from "../src/git/review-input-resolver.js";
 import { defaultFakeLenses } from "../src/llm/fake-runner.js";
 import { buildReviewPackets } from "../src/pipeline/packet-builder.js";
-import { buildPlannerDossier, defaultPlan } from "../src/pipeline/planner.js";
+import { buildPlannerDossier, deterministicPlan } from "../src/pipeline/planner.js";
 import {
   changedSymbolsFromEnclosing,
   LanguageAdapterRegistry
@@ -150,9 +150,7 @@ describe("Plan 98 shared language foundation", () => {
     const index = await buildRepositoryIndex(resolved, kept, facts, defaultConfig, nullTelemetry());
     const lenses = languageLenses();
     const dossier = await buildPlannerDossier(resolved, kept, facts, decisions, index, nullTelemetry(), { lenses });
-    // #129: the planner keeps the input label the depth campaign measured.
-    expect(dossier.depth).toBe("normal");
-    const plan = defaultPlan(dossier, lenses, "shared language foundation");
+    const plan = deterministicPlan(dossier, lenses);
     const packets = await buildReviewPackets(plan, kept, facts, index, nullTelemetry(), {
       config: defaultConfig,
       enabledLenses: lenses.map((lens) => lens.id)
@@ -294,7 +292,7 @@ describe("Plan 98 shared language foundation", () => {
       telemetry,
       { lenses }
     );
-    const plan = defaultPlan(dossier, lenses, "generic likely-test compatibility");
+    const plan = deterministicPlan(dossier, lenses);
     for (const decision of plan.coverage) decision.coverage = "deep";
     const packets = await buildReviewPackets(
       plan,

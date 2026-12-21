@@ -996,12 +996,6 @@ describe("GitHub publisher", () => {
     expect(lane.posts[0]?.body.match(/Should the caller retry this response/g)).toHaveLength(1);
   });
 
-  it("requests changes for a planner skip", async () => {
-    await expect(verdictLane().run(reviewResult(), { plannerSkipped: true })).resolves.toMatchObject({
-      reviewEvent: "REQUEST_CHANGES", reviewReason: "incomplete"
-    });
-  });
-
   it("approves with a testing note in the body and keeps comment mode inline", async () => {
     const path = "test/app.test.ts";
     const diff = parseDiff(RAW_DIFF.replaceAll("src/app.ts", path));

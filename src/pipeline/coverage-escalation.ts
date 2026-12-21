@@ -2,13 +2,10 @@ import type { ReviewPacket, ReviewPlan } from "../types.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import { isCoverageEscalationTestPath } from "../util/path-roles.js";
 
-// Plan 92 layer 2: deterministic structural coverage escalators. The planner's
-// deep/normal assignment is a one-draw LLM judgment with measured run-to-run
-// variance (the erc20 packet: normal in runs 46-50, deep in 51); these rules
-// floor structurally suspicious packets to deep so attention amplification
-// (budgets) stops depending on the planner's mood. Rules are
-// codebase-agnostic by policy — structural signals only, never path/keyword
-// domain patterns.
+// Plan 92 layer 2: deterministic structural coverage escalators. The plan sets
+// depth from configured file priority only; these rules floor structurally
+// suspicious packets to deep. Rules are codebase-agnostic by policy —
+// structural signals only, never path/keyword domain patterns.
 
 export function applyCoverageEscalations(
   packets: ReviewPacket[],

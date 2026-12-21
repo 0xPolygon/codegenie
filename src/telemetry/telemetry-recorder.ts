@@ -4,7 +4,7 @@ import type { ToolArgumentStreamLimit } from "../llm/tool-argument-stream-limit.
 import type { ContextPressureSummary, ReviewStage, ReviewToolSurface, Stage7Phase, TelemetryEvent, ToolCallRecord } from "../types.js";
 import type { CodegenieErrorCode } from "../util/errors.js";
 
-export type LlmRole = "planner" | "packetReview" | "verifier" | "composer";
+export type LlmRole = "packetReview" | "verifier" | "composer";
 
 export type LlmFinalArgumentState =
   | "strict"

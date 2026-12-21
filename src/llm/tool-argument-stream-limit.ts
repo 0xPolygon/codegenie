@@ -1,7 +1,6 @@
 import type { ReviewStage } from "../types.js";
 
 const TOOL_ARGUMENT_LIMIT_CHARS: Partial<Record<ReviewStage, number>> = {
-  5: 128_000,
   7: 64_000,
   9: 64_000,
   10: 128_000

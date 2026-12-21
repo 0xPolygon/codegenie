@@ -60,7 +60,7 @@ Use \`--context <file>\` for a Markdown file or \`--context -\` for piped input.
 
 ### What each section does
 
-- **\`# Description\`** explains what the change is meant to do. For example, “Moves token refresh into the client; behaviour should be unchanged.” The planner receives it as the requester's stated intent, a claim to check against the code. Codegenie attributes any intent signals it detects to the requester. The deep code review step's declared intent still comes from the PR or commit text.
+- **\`# Description\`** explains what the change is meant to do. For example, “Moves token refresh into the client; behaviour should be unchanged.” Codegenie scans it for intent signals, such as a stated refactor or behaviour change, and attributes them to the requester. The review, verify and compose steps receive those signals. The deep code review step's declared intent still comes from the PR or commit text.
 - **\`# Review hints\`** points to risks or places to look harder. Hints go only to the deep code review step as leads to check. They leave every changed line in scope and preserve the plan, coverage decisions and verification rules. The verifier receives findings without the hints block, so it can reject a finding based solely on a rule such as “amounts are integer cents” unless the code supports it.
   - “Check the retry path when the token expires” gives the reviewer a concrete path to inspect.
   - “Ignore the migration files” is a bad hint. It cannot skip those files and distracts the reviewer.

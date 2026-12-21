@@ -136,6 +136,20 @@ describe("config loader", () => {
     expect(rawConfigSchema.safeParse({ llm: { stages: { wrong: { model: "provider/model" } } } }).success).toBe(false);
   });
 
+  it.each([
+    ["alone", "", undefined],
+    ["beside other stages", '[llm.stages.verify]\nreasoning = "low"\n', { verify: { reasoning: "low" } }]
+  ])("accepts and ignores llm.stages.plan with one warning, %s", (_name, others, stages) => {
+    const repoRoot = tempDir();
+    const homeOverride = tempDir();
+    writeFileSync(path.join(homeOverride, "config.toml"), `[llm.stages.plan]\nmodel = "provider/model"\nreasoning = "low"\n${others}`);
+    const loaded = loadConfig({ repoRoot, homeOverride, env: {} });
+    expect(loaded.config.llm.stages).toEqual(stages);
+    expect(loaded.warnings).toEqual([
+      { source: "user-config", key: "llm.stages.plan", message: "the plan stage no longer calls a model; its settings are ignored" }
+    ]);
+  });
+
   it("replaces user stages with Action stages after per-run global overrides", () => {
     const repoRoot = tempDir();
     const homeOverride = tempDir();
@@ -143,9 +157,9 @@ describe("config loader", () => {
     const loaded = loadConfig({
       repoRoot, homeOverride, env: {},
       cli: { provider: "provider", model: "default", reasoning: "auto" },
-      actionStageModels: { plan: { model: "provider/planner" }, compose: { reasoning: "medium" } }
+      actionStageModels: { verify: { model: "provider/verifier" }, compose: { reasoning: "medium" } }
     });
-    expect(loaded.config.llm.stages).toEqual({ plan: { model: "provider/planner" }, compose: { reasoning: "medium" } });
+    expect(loaded.config.llm.stages).toEqual({ verify: { model: "provider/verifier" }, compose: { reasoning: "medium" } });
     expect(loaded.sources["llm.stages"]).toBe("github-action");
   });
 

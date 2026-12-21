@@ -5,8 +5,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
-import { createGitClient } from '../src/git/git-client.js';
-import { stableJson } from '../src/util/json.js';
 // @ts-expect-error Development-only ESM has no emitted types.
 import { openCampaign } from '../evals/runner/campaign.mjs';
 // @ts-expect-error Development-only ESM has no emitted types.
@@ -25,7 +23,7 @@ function makeWritable(dir: string) {
 function healthResponse() {
   const base = { id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'openai/gpt-6-luna' };
   const chunks = [
-    { ...base, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'submit_plan', arguments: '{"ok":true}' } }] }, finish_reason: null }] },
+    { ...base, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'submit_composition', arguments: '{"ok":true}' } }] }, finish_reason: null }] },
     { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.0001, is_byok: false } }
   ];
   return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
@@ -331,27 +329,15 @@ describe('campaign driver', () => {
       if (scenario === 'checkpoint' || scenario === 'arms') {
         suiteYaml = suiteYaml.replace('cache: false', `cache: true\n  cacheDir: ${sharedCache}`);
       }
-      let plannerReplayBinding;
-      if (scenario === 'checkpoint') {
-        const repo = path.join(baseline.runDir, 'fixture-repo');
-        const dossier = JSON.parse(readFileSync(path.join(baseline.runDir, 'telemetry/stages/05-planner/planner-dossier.json'), 'utf8'));
-        const plan = JSON.parse(readFileSync(path.join(baseline.runDir, 'telemetry/stages/05-planner/review-plan.json'), 'utf8'));
-        const { runId: _ignored, ...stableDossier } = dossier;
-        const captured = Buffer.from(JSON.stringify({ result: { plan, plannerCoverage: { submittedEntries: 0, acceptedEntries: 0, acceptedUniqueHunks: 0, rejectedUnknownHunk: 0 }, degradedPlanning: false, chunked: false }, telemetry: [{ kind: 'artifact', name: 'review-plan.json', data: plan }] }));
-        const capturePath = path.join(dir, 'planner-capture.json'); writeFileSync(capturePath, captured);
-        const rawDiff = await createGitClient(repo).diff(dossier.target.mergeBase, dossier.target.headSha);
-        plannerReplayBinding = { capturePath, captureSHA256: sha(captured), diffSHA256: sha(Buffer.from(rawDiff)), expectedDossierSHA256: sha(Buffer.from(stableJson(stableDossier))), baseSHA: dossier.target.mergeBase, headSHA: dossier.target.headSha,
-          hunks: dossier.hunkIndex.flatMap((entry: { path: string; hunkIds: string[] }) => entry.hunkIds.map((hunkId) => ({ path: entry.path, hunkId }))) };
-        suiteYaml = suiteYaml.replace('fixture: repos/core', `fixture: ${repo}`);
-      }
-      if (['single', 'positive', 'treatment', 'stopped', 'worker-stop', 'arms'].includes(scenario)) suiteYaml = suiteYaml.replace('fixture: repos/core', `fixture: ${path.join(baseline.runDir, 'fixture-repo')}`);
+      if (['single', 'positive', 'treatment', 'stopped', 'worker-stop', 'arms', 'checkpoint'].includes(scenario)) suiteYaml = suiteYaml.replace('fixture: repos/core', `fixture: ${path.join(baseline.runDir, 'fixture-repo')}`);
       writeFileSync(yaml, suiteYaml);
       const preload = path.join(dir, 'synthetic.mjs');
       writeFileSync(preload, `globalThis.fetch = async (input, init) => {
         if (String(input) !== 'https://openrouter.ai/api/v1/chat/completions') throw new Error('network blocked');
         const body = JSON.parse(init.body); const names = (body.tools || []).map(x => x.function.name);
-        const name = ['submit_plan','submit_review','submit_verdict','submit_composition'].find(x => names.includes(x));
+        const name = ['submit_review','submit_verdict','submit_composition'].find(x => names.includes(x));
         const base = {id:'fixture',object:'chat.completion.chunk',created:1,model:body.model};
+        if (${scenario === 'quota'} || (${scenario === 'worker-stop'} && process.argv[2]?.includes('slot-02'))) return new Response(JSON.stringify({error:{message:'quota exceeded',type:'insufficient_quota'}}), {status:400,headers:{'content-type':'application/json'}});
         if (!name) {
           let text = 'No concrete bugs found.';
           if (${scenario === 'checkpoint' || scenario === 'arms'}) {
@@ -365,7 +351,6 @@ describe('campaign driver', () => {
           const chunks = [{...base,choices:[{index:0,delta:{role:'assistant',content:text},finish_reason:null}]},{...base,choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15,cost:0.0001,is_byok:false}}];
           return new Response(chunks.map(x => 'data: '+JSON.stringify(x)+'\\n\\n').join('')+'data: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
         }
-        if ((${scenario === 'quota'} || (${scenario === 'worker-stop'} && process.argv[2]?.includes('slot-02'))) && name === 'submit_plan') return new Response(JSON.stringify({error:{message:'quota exceeded',type:'insufficient_quota'}}), {status:400,headers:{'content-type':'application/json'}});
         let findings = [];
         if (name === 'submit_review' && ${scenario === 'checkpoint' || scenario === 'arms'}) {
           const prompt = body.messages.map(x => typeof x.content === 'string' ? x.content : (x.content || []).map(y => y.text || '').join('')).join('\\n');
@@ -375,7 +360,7 @@ describe('campaign driver', () => {
             findings = ['correctness','security'].map((category, i) => ({ title:'Synthetic issue '+i, severity:'medium', confidence:'high', path:info.path, anchor:{path:info.path,line:info.line,side:'RIGHT',hunkId:info.hunkId}, category, evidence:{changedCode:info.content}, failureMode:'Synthetic failure '+i, whyThisMatters:'Synthetic impact '+i, verification:'Synthetic evidence.' }));
           }
         }
-        const value = name === 'submit_plan' ? {diffUnderstanding:{declaredIntent:'fixture',inferredBehavior:'fixture'},coverage:[]} : name === 'submit_review' ? {reviewStatus:findings.length?'findings':'no_findings',...(findings.length?{}:{noFindingReason:'No issue found.'}),findings,followUpHints:[],uncertainties:[]} : name === 'submit_verdict' ? {verdict:'reject',reason:'Synthetic candidate is refuted.',requiredEvidencePresent:false,falsePositiveRisk:'high',proofAssessment:{status:'refuted',evidence:'Synthetic evidence.',assumptions:[]}} : {summary:'No findings.',composedFindings:[],attentionResolutions:[]};
+        const value = name === 'submit_review' ? {reviewStatus:findings.length?'findings':'no_findings',...(findings.length?{}:{noFindingReason:'No issue found.'}),findings,followUpHints:[],uncertainties:[]} : name === 'submit_verdict' ? {verdict:'reject',reason:'Synthetic candidate is refuted.',requiredEvidencePresent:false,falsePositiveRisk:'high',proofAssessment:{status:'refuted',evidence:'Synthetic evidence.',assumptions:[]}} : {summary:'No findings.',composedFindings:[],attentionResolutions:[]};
         if (name === 'submit_verdict') await new Promise(resolve => setTimeout(resolve, 75));
         const chunks = [{...base,choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'submit',type:'function',function:{name,arguments:JSON.stringify(value)}}]},finish_reason:null}]},{...base,choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15,cost:0.0001,is_byok:false}}];
         return new Response(chunks.map(x => 'data: '+JSON.stringify(x)+'\\n\\n').join('')+'data: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
@@ -396,14 +381,13 @@ describe('campaign driver', () => {
       const build = buildDigest(), expected = { api: 'openai-completions', destination: 'https://openrouter.ai/api/v1/chat/completions', provider: 'openrouter', modelId: 'openai/gpt-6-luna', reasoningSelected: 'high', wireEffort: 'high' };
       const stage7ReviewTemplate = 'p7.37', stage7ConvertTemplate = 'p7c.1';
       const calls: Array<Record<string, unknown>> = [
-        { ...expected, stage: 5, kind: 'initial', templateVersion: 'p5.10' },
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'review', templateVersion: stage7ReviewTemplate },
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'convert', templateVersion: stage7ConvertTemplate },
         { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.35' },
-        { ...expected, stage: 10, kind: 'initial', templateVersion: 'p10.27' }
+        { ...expected, stage: 10, kind: 'initial', templateVersion: 'p10.30' }
       ];
       if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' });
-      const base = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign', boundaryId: 'case1', evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 15_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000, caseConfig: caseFile, caseConfigSHA256: sha(caseBytes), expectedCalls: calls, ...(plannerReplayBinding ? { plannerReplayBinding } : {}), integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
+      const base = { supervisorPath: path.join(dir, 'supervisor.db'), ledgerPath: path.join(dir, 'ledger.db'), ledgerBinding: 'campaign', boundaryId: 'case1', evidenceDirectory: path.join(dir, 'evidence'), limitMicros: 15_000_000, reserveMicros: 400_000, errorHoldMicros: 50_000, caseConfig: caseFile, caseConfigSHA256: sha(caseBytes), expectedCalls: calls, integrity: { suiteDir, suiteSHA256: treeDigest(suiteDir), build } };
       const slots = Array.from({ length: scenario === 'checkpoint' ? 9 : scenario === 'arms' ? 4 : ['stopped', 'worker-stop'].includes(scenario) ? 2 : 1 }, (_, index) => {
         const id = `slot-${String(index + 1).padStart(2, '0')}`, boundaryId = `case${Math.floor(index / 4) + 1}`;
         const arm = scenario === 'treatment' || (['stopped', 'worker-stop'].includes(scenario) && index === 1) || (scenario === 'arms' && (index === 1 || index === 2)) ? 'treatment' : 'control';
@@ -473,7 +457,7 @@ describe('campaign driver', () => {
           if (scenario === 'checkpoint' || scenario === 'arms') {
             const receipt = campaign.supervisor.receipts.find(outcome.slot, 1).receipt;
             const models = readFileSync(path.join(receipt.runDir, 'telemetry/model-calls.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-            if (scenario === 'checkpoint') expect(models.some((row: { stage: number }) => row.stage === 5)).toBe(false);
+            expect(models.some((row: { stage: number }) => row.stage === 5)).toBe(false);
             for (const stage of [7, 9, 10]) {
               const calls = models.filter((row: { stage: number }) => row.stage === stage);
               expect(calls.length).toBeGreaterThan(0);
@@ -493,7 +477,6 @@ describe('campaign driver', () => {
             expect(verifierIds.length).toBeGreaterThanOrEqual(2);
             const starts = verifierIds.map((id: string) => campaign.ledger.db.prepare('SELECT started_at_ms,settled_at_ms FROM physical WHERE logical_id=?').get(id));
             expect(starts.some((left: { started_at_ms: number; settled_at_ms: number }, index: number) => starts.some((right: { started_at_ms: number; settled_at_ms: number }, other: number) => index !== other && left.started_at_ms <= right.started_at_ms && right.started_at_ms < left.settled_at_ms))).toBe(true);
-            if (scenario === 'checkpoint') expect(readFileSync(path.join(receipt.runDir, 'telemetry/events.jsonl'), 'utf8')).toContain('planner_replayed');
           }
           if (scenario === 'checkpoint' && selectedCount === 4 && !restarted) {
             const startsBefore = campaign.ledger.totals().starts, readsBefore = gets;

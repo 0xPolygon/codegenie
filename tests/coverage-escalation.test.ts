@@ -39,7 +39,7 @@ function packet(id: string, overrides: Record<string, unknown> = {}): ReviewPack
 }
 
 const plan: ReviewPlan = {
-  diffUnderstanding: { declaredIntent: "", inferredBehavior: "" },
+  diffUnderstanding: { declaredIntent: "" },
   coverage: []
 };
 

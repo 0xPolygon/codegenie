@@ -54,9 +54,7 @@ import type {
   TelemetryEvent
 } from "../types.js";
 import { CodegenieError, ReviewTargetUsageError, errorExitCode, isCodegenieError } from "../util/errors.js";
-import { buildPlannerDossier, runPlanner } from "./planner.js";
-import { replayPlanner, type PlannerReplay } from "./planner-replay.js";
-import { TransportAdmissionError } from "../llm/transport-admission.js";
+import { buildPlannerDossier, deterministicPlan } from "./planner.js";
 import { buildReviewPackets, packetReviewContextFromDossier } from "./packet-builder.js";
 import { runLensPackets } from "./lens-runner.js";
 import { aggregateAttentionEfficiency, buildAttentionRecords } from "./attention.js";
@@ -66,7 +64,7 @@ import { verifyFindings } from "./verifier.js";
 import { dedupeRankAndComposeReview, refreshReviewHealth, reviewRetainedOnCompositionFailure } from "./composer.js";
 import { renderMarkdownReview } from "../output/markdown-renderer.js";
 import { renderReviewForStdout, renderPostingSummaryForStdout } from "../output/stdout-renderer.js";
-import { BUDGET_SKIPPED_REASON, isDisclosableCoverageReason, PLANNER_DEGRADED_REASON, uniqueDisclosableCoverageReasons } from "../util/coverage-reasons.js";
+import { BUDGET_SKIPPED_REASON, isDisclosableCoverageReason, uniqueDisclosableCoverageReasons } from "../util/coverage-reasons.js";
 import { sha256Hex } from "../util/hashing.js";
 import { scaleOptionalBudgetValue } from "../util/budget.js";
 import { scheduleLongTimeout } from "../util/long-timeout.js";
@@ -93,7 +91,6 @@ type RunReviewOverrides = {
   runner?: LlmRunner;
   piAdapter?: PiAiAdapter;
   fetchForCall?: CreateRunnerOptions["fetchForCall"];
-  plannerReplay?: PlannerReplay;
   github?: GitHubClient;
   onRunStart?: (run: { runId: string; runDir: string }) => void;
   onInventory?: (inventory: { filesChanged: number; keptFiles: number }) => void;
@@ -115,7 +112,6 @@ type RunContext = {
 type CoverageOptions = {
   allFiles?: DiffFile[];
   packets?: ReviewPacket[];
-  degradedPlanning?: boolean;
   budgetStopped?: boolean;
   budgetStop?: BudgetStop;
 };
@@ -156,13 +152,12 @@ export async function runReview(
   let retainedReview: ReviewResult | undefined;
   let failureTarget: ResolvedReviewInput | undefined;
   let postingStarted = false;
-  let plannerSkipped = false;
   let policyExclusions: ReturnType<typeof policyExcludedFiles> = [];
   const publishOptions = () => ({
     ...(overrides.github !== undefined ? { github: overrides.github } : {}),
     ...(overrides.skipGithubInlineComments === true ? { skipInlineComments: true } : {}),
     ...(overrides.onPosting !== undefined ? { onPosting: overrides.onPosting } : {}),
-    policyExclusions, plannerSkipped, verdictIdentityAllowed, postRequested: overrides.postGithubComments === true
+    policyExclusions, verdictIdentityAllowed, postRequested: overrides.postGithubComments === true
   });
 
   try {
@@ -241,7 +236,6 @@ export async function runReview(
     });
     overrides.onInventory?.({ filesChanged: diff.files.length, keptFiles: kept.length });
     if (isZeroWork(diff.files, kept)) {
-      if (overrides.plannerReplay !== undefined) throw new TransportAdmissionError("binding_mismatch");
       await validateExplicitCliLensesForZeroWork(config, repoRoot, run);
     }
     postingStarted = isZeroWork(diff.files, kept);
@@ -283,28 +277,24 @@ export async function runReview(
     if (services.runner.stageModels) {
       run.telemetry.event({ stage: 0, level: "info", message: "stage_models", data: { models: services.runner.stageModels } });
     }
+    run.telemetry.event({ stage: 5, level: "info", message: "stage_started", data: { name: "planner" } });
     const dossier = await buildPlannerDossier(resolved, kept, fileFacts, decisions, repoIndex, run.telemetry, {
       lenses: services.lenses,
       allFiles: diff.files,
       ...(reviewContext?.description !== undefined ? { description: reviewContext.description } : {})
     });
-    const plannerResult = overrides.plannerReplay !== undefined
-      ? await replayPlanner(overrides.plannerReplay, dossier, resolved.rawDiff, run.telemetry)
-      : await runPlanner(dossier, config, run.telemetry, {
-          runner: services.runner,
-          promptBuilder: services.promptBuilder,
-          lenses: services.lenses,
-          skills: services.skills
-        });
+    const plan = deterministicPlan(dossier, services.lenses);
+    await run.telemetry.writeArtifact("review-plan.json", plan);
+    run.telemetry.event({ stage: 5, level: "info", message: "stage_completed", data: { plannedHunks: plan.coverage.length } });
     throwIfHardAborted(run);
     const packets = applyCoverageEscalations(
-      await buildReviewPackets(plannerResult.plan, kept, fileFacts, repoIndex, run.telemetry, {
+      await buildReviewPackets(plan, kept, fileFacts, repoIndex, run.telemetry, {
         config,
         enabledLenses: services.lenses.filter((lens) => lens.enabled).map((lens) => lens.id),
         reviewContext: packetReviewContextFromDossier(dossier, reviewContext?.hints),
         signal: run.abort.signal
       }),
-      plannerResult.plan,
+      plan,
       run.telemetry
     );
     run.telemetry.event({
@@ -357,10 +347,9 @@ export async function runReview(
     throwIfHardAborted(run);
     const budgetStop = run.budget.stopSnapshot();
     const budgetStopped = run.budget.hasDispatchBlocks();
-    const coverage = aggregateRunCoverage(plannerResult.plan, decisions, packetResults, verified, run.telemetry, {
+    const coverage = aggregateRunCoverage(plan, decisions, packetResults, verified, run.telemetry, {
       allFiles: diff.files,
       packets,
-      degradedPlanning: plannerResult.degradedPlanning,
       budgetStopped,
       ...(budgetStopped && budgetStop !== undefined ? { budgetStop } : {})
     });
@@ -384,7 +373,7 @@ export async function runReview(
     });
     discloseSkillLoadFailures(coverage, services.skills, services.skillFailures);
     const repositoryPaths = await (await SourceResolver.create(resolved, git)).listFiles();
-    const finalReview = await dedupeRankAndComposeReview(verified, plannerResult.plan, resolved, coverage, config, run.telemetry, {
+    const finalReview = await dedupeRankAndComposeReview(verified, plan, resolved, coverage, config, run.telemetry, {
       runner: services.runner,
       promptBuilder: services.promptBuilder,
       packetResults: packetResultsForVerification,
@@ -403,7 +392,6 @@ export async function runReview(
     throwIfHardAborted(run);
     const attentionRecords = buildAttentionRecords({
       packets,
-      plannedHunkIds: new Set(plannerResult.plan.coverage.map((decision) => decision.hunkId)),
       packetResults,
       candidateFindings,
       verdicts: verified.verdicts,
@@ -418,11 +406,10 @@ export async function runReview(
     });
     await run.telemetry.writeArtifact("coverage.json", {
       status: finalReview.coverage,
-      records: buildCoverageRecords(diff.files, decisions, plannerResult.plan, packetResults, packets)
+      records: buildCoverageRecords(diff.files, decisions, plan, packetResults, packets)
     });
     await run.telemetry.writeArtifact("budget-summary.json", finalReview.budgetSummary);
-    plannerSkipped = plannerResult.plan.coverage.some((entry) => entry.coverage === "skip" || entry.reason === "planner_skip_overridden");
-    finalReview.runStats = buildRunStats(resolved, run, reviewContext, plannerResult.plannerCoverage, services.runner.stageModels);
+    finalReview.runStats = buildRunStats(resolved, run, reviewContext, services.runner.stageModels);
     postingStarted = true;
     const posting = await maybePublishToGitHub(finalReview, resolved, config, run.telemetry, { diff, ...publishOptions() });
     if (posting !== undefined) {
@@ -441,7 +428,7 @@ export async function runReview(
         }
       });
     }
-    finalReview.runStats = buildRunStats(resolved, run, reviewContext, plannerResult.plannerCoverage, services.runner.stageModels);
+    finalReview.runStats = buildRunStats(resolved, run, reviewContext, services.runner.stageModels);
     await renderOutputs(finalReview, overrides, run.telemetry);
     const failed = finalReview.health?.status === "failed";
     const failure = finalReview.health?.diagnostics.find((diagnostic) => diagnostic.kind === "failure");
@@ -482,8 +469,7 @@ export async function runReview(
     });
     try {
       await run.telemetry.writeArtifact("error.json", { schemaVersion: 1, runId: run.runId, stage: failureStage, ...failure });
-      const replayRefusal = overrides.plannerReplay !== undefined && error instanceof TransportAdmissionError && error.reason === "binding_mismatch" && failureStage <= 5;
-      if (usageError === undefined && !replayRefusal) {
+      if (usageError === undefined) {
         const coverage: RunCoverageStatus = { unavailable: true, totalHunks: 0, reviewedHunks: 0, skippedHunks: 0, failedHunks: 0,
           coverageByLevel: { deep: 0, normal: 0, light: 0, skip: 0 }, degradedPlanning: false, budgetStopped: false,
           verificationIncompleteCount: 0, partial: true, reasons: [], diagnostics: [diagnostic] };
@@ -1144,7 +1130,7 @@ async function maybeZeroWork(
   };
   await run.telemetry.writeArtifact("coverage.json", {
     status: coverage,
-    records: buildCoverageRecords(allFiles, decisions, { diffUnderstanding: { declaredIntent: "zero-work", inferredBehavior: "zero-work" }, coverage: [] }, [], [])
+    records: buildCoverageRecords(allFiles, decisions, { diffUnderstanding: { declaredIntent: "zero-work" }, coverage: [] }, [], [])
   });
   await run.telemetry.writeArtifact("candidate-findings.json", []);
   await run.telemetry.writeArtifact("verification.json", []);
@@ -1219,9 +1205,6 @@ export function aggregateRunCoverage(
   if (verified.verificationSkipped === true) {
     reasons.push("verification disabled by config; candidates were not independently verified");
   }
-  if (opts.degradedPlanning) {
-    reasons.push(PLANNER_DEGRADED_REASON);
-  }
   if (opts.budgetStopped) {
     reasons.push("budget exhausted before all review work completed");
   }
@@ -1241,7 +1224,7 @@ export function aggregateRunCoverage(
     excludedHunks,
     failedHunks,
     coverageByLevel,
-    degradedPlanning: opts.degradedPlanning === true,
+    degradedPlanning: false,
     budgetStopped: opts.budgetStopped === true,
     ...(opts.budgetStop !== undefined ? { budgetStop: opts.budgetStop } : {}),
     ...(unreviewedHunksByPath.length > 0 ? { unreviewedHunksByPath } : {}),
@@ -1384,7 +1367,7 @@ type CoverageRecord = {
   hunkId: string;
   path: string;
   coverage: CoverageLevel;
-  source: "planner" | "deterministic_default" | "config";
+  source: "deterministic_default" | "config";
   status: "reviewed" | "skipped" | "review_failed" | "degraded";
   reason?: string;
 };
@@ -1417,12 +1400,11 @@ function buildCoverageRecords(
         continue;
       }
       const planDecision = planByHunk.get(hunk.id);
-      const coverageSource = coverageSourceFor(planDecision);
       const packet = packetByHunk.get(hunk.id);
       const result = packet ? resultByPacket.get(packet.id) : undefined;
       if (!packet) {
         const coverage = !planDecision || planDecision.coverage === "skip" ? "normal" : planDecision.coverage;
-        records.push({ hunkId: hunk.id, path: file.path, coverage, source: coverageSource, status: "degraded", reason: "no review packet was built" });
+        records.push({ hunkId: hunk.id, path: file.path, coverage, source: "deterministic_default", status: "degraded", reason: "no review packet was built" });
         continue;
       }
       if (result?.status === "completed") {
@@ -1431,7 +1413,7 @@ function buildCoverageRecords(
           hunkId: hunk.id,
           path: file.path,
           coverage: packet.coverage,
-          source: coverageSource,
+          source: "deterministic_default",
           status: "reviewed",
           ...(reason !== undefined ? { reason } : {})
         });
@@ -1440,7 +1422,7 @@ function buildCoverageRecords(
           hunkId: hunk.id,
           path: file.path,
           coverage: packet.coverage,
-          source: coverageSource,
+          source: "deterministic_default",
           status: result?.status === "skipped" ? "skipped" : "review_failed",
           reason: packetResultFailureReason(result)
         });
@@ -1449,20 +1431,6 @@ function buildCoverageRecords(
   }
 
   return records;
-}
-
-function coverageSourceFor(planDecision: ReviewPlan["coverage"][number] | undefined): CoverageRecord["source"] {
-  // Deterministic upgrades (default plans and planner-recovery safety
-  // coverage) must not be attributed to the planner model (plan 89 A3) —
-  // eval coverage-source analysis keys off this field.
-  if (
-    planDecision === undefined ||
-    planDecision.reason.startsWith("degraded planning:") ||
-    planDecision.reason.startsWith("planner recovery safety coverage")
-  ) {
-    return "deterministic_default";
-  }
-  return "planner";
 }
 
 function reviewedCoverageReason(packet: ReviewPacket, hunk: ReviewPacket["hunks"][number] | undefined): string | undefined {
@@ -1566,7 +1534,6 @@ function buildRunStats(
   resolved: ResolvedReviewInput,
   run: RunContext,
   reviewContext?: ReviewContext,
-  plannerCoverage?: ReviewRunStats["plannerCoverage"],
   stageModels?: ReviewRunStats["stageModels"]
 ): ReviewRunStats {
   const used = run.telemetry.snapshotModelsUsed?.() ?? [];
@@ -1585,7 +1552,6 @@ function buildRunStats(
     elapsedMs: run.budget.elapsedMs(),
     codegenie: codegenieVersionInfo(),
     ...(stageTimings.length > 0 ? { stageTimings } : {}),
-    ...(plannerCoverage !== undefined ? { plannerCoverage } : {}),
     ...(reviewContext !== undefined ? { reviewContext: reviewContextCounts(reviewContext) } : {}),
     git: {
       repo: resolved.pr ? `${resolved.pr.owner}/${resolved.pr.repo}` : path.basename(resolved.repoRoot),

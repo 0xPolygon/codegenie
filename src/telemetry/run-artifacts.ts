@@ -66,7 +66,6 @@ export const ARTIFACT_LOCATION = {
   "file-facts.json": "stages/03-classify/file-facts.json",
   "intent-signals.json": "stages/05-planner/intent-signals.json",
   "planner-dossier.json": "stages/05-planner/planner-dossier.json",
-  "planner-dossier-chunks.json": "stages/05-planner/planner-dossier-chunks.json",
   "review-plan.json": "stages/05-planner/review-plan.json",
   "hunk-relationships.json": "stages/06-packets/hunk-relationships.json",
   "candidate-findings.json": "stages/09-verification/candidate-findings.json",

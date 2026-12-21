@@ -139,17 +139,7 @@ function renderRunStatLines(stats: ReviewRunStats | undefined): string[] {
     const { descriptionChars = 0, hintsChars = 0 } = stats.reviewContext;
     lines.push(`- **Reviewer context:** description (${descriptionChars} chars), review hints (${hintsChars} chars)`);
   }
-  if (stats.plannerCoverage !== undefined && stats.plannerCoverage.rejectedUnknownHunk > 0) {
-    const coverage = stats.plannerCoverage;
-    lines.push(
-      `- **Planner coverage:** submitted ${coverage.submittedEntries}, accepted ${coverage.acceptedEntries} ${plural(coverage.acceptedEntries, "entry", "entries")} / ${coverage.acceptedUniqueHunks} unique ${plural(coverage.acceptedUniqueHunks, "hunk", "hunks")}, rejected ${coverage.rejectedUnknownHunk} unknown ${plural(coverage.rejectedUnknownHunk, "hunk", "hunks")}`
-    );
-  }
   return lines;
-}
-
-function plural(count: number, singular: string, pluralValue: string): string {
-  return count === 1 ? singular : pluralValue;
 }
 
 function githubFileLink(git: ReviewRunStats["git"] | undefined, path: string, line?: number): string | undefined {

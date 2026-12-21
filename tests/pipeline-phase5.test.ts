@@ -1,4 +1,3 @@
-import { joinPacketText, packetSource, packetText, packetTextRanges, truncatePacketText } from "../src/pipeline/packet-text.js";
 import { SUBMIT_REVIEW_SHAPE_GUIDANCE } from "../src/llm/submit-review-guidance.js";
 import { contractComposition } from "./fixtures/composition/contract-review.js";
 import { validateToolCall } from "./helpers/pi-validation.js";
@@ -19,7 +18,7 @@ import { SubmitPacketReviewSchema } from "../src/llm/schemas.js";
 import { buildReviewPackets, packetDispatchRank, packetReviewContextFromDossier, toolBudget } from "../src/pipeline/packet-builder.js";
 import { clearRegisteredSecretsForTests, registerSecret } from "../src/telemetry/redaction.js";
 import { runLensPackets } from "../src/pipeline/lens-runner.js";
-import { buildPlannerDossier, compactPlannerDossier, defaultPlan, MAX_DOSSIER_PROMPT_CHARS, runPlanner } from "../src/pipeline/planner.js";
+import { buildPlannerDossier, deterministicPlan } from "../src/pipeline/planner.js";
 import { coverageEscalationReason } from "../src/pipeline/coverage-escalation.js";
 import { dedupeRankAndComposeReview, refreshReviewHealth, reviewRetainedOnCompositionFailure } from "../src/pipeline/composer.js";
 import { applySeverityPolicy, capSeverityForBehaviorChange, guaranteeSeverity, hasCriticalOrHighGuarantee } from "../src/pipeline/severity-policy.js";
@@ -29,12 +28,7 @@ import { verifyFindings } from "../src/pipeline/verifier.js";
 import { createWorkerRunner } from "../src/pipeline/worker-runner.js";
 import { renderMarkdownReview } from "../src/output/markdown-renderer.js";
 import { renderPostingSummaryForStdout, renderReviewForStdout } from "../src/output/stdout-renderer.js";
-import {
-  createPromptBuilder,
-  plannerDossierPromptProjection,
-  plannerDossierProjectionStats,
-  stableJson
-} from "../src/skills/prompt-builder.js";
+import { createPromptBuilder } from "../src/skills/prompt-builder.js";
 import { buildLensRegistry } from "../src/skills/lens-registry.js";
 import { loadSkills, type Skill } from "../src/skills/skill-loader.js";
 import { canonicalArtifactPath, createRunTelemetry } from "../src/telemetry/run-artifacts.js";
@@ -71,9 +65,8 @@ import { CodegenieError } from "../src/util/errors.js";
 import { renderCoverageSummaryLines } from "../src/util/coverage-summary.js";
 import { sha256Hex } from "../src/util/hashing.js";
 import { commitAll, git, initRepo, nullTelemetry, writeRepoFile } from "./helpers/git.js";
-import { textRepository } from "./helpers/text-repository.js";
 
-it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema renders", async () => {
+it("pins lean Stage 7 with tracing off, Stage 9 and submit schema renders", async () => {
   const { skills } = await loadSkills({
     repoRoot: "/unused-golden-repo", extraSkillPaths: [], logger: fakeLogger(), telemetry: nullTelemetry()
   });
@@ -103,10 +96,6 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const builder = createPromptBuilder(fakeLensRegistry());
   for (const languageSkill of skills.filter(skill => skill.id.startsWith("lang/"))) {
     const selected = skills.filter(skill => skill.id === "core/code-review" || skill === languageSkill);
-    const dossier = fakeDossier(["app"]);
-    dossier.files[0]!.language = languageSkill.languages[0]!;
-    dossier.hunkIndex[0]!.language = languageSkill.languages[0]!;
-    templates[`5:${languageSkill.id}`] = sha256Hex(JSON.stringify(builder.buildPlannerPrompt({ dossier, lenses: [], skills: selected })));
     templates[`9:${languageSkill.id}`] = sha256Hex(JSON.stringify(builder.buildVerifierPrompt({
       candidate: fakeFinding(), originContext: "packet", hunksText: "+change", skills: selected
     })));
@@ -117,7 +106,7 @@ it("pins Stage 5, lean Stage 7 with tracing off, Stage 9 and submit schema rende
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"46d95c6a373b28daa649b837f36c1661f36361bb9ef5d60c109c3e940262144a"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"471fb56ddc11a59253a9d7811a6a15ea86c603aaf266e995973ee065b609d924"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -481,12 +470,26 @@ describe("phase 5 pipeline regressions", () => {
     });
   });
 
-  it("keeps fallback risk from classification without escalating every file", () => {
+  it("plans deep review from classification without escalating every file", () => {
     const dossier = fakeDossier(["auth.ts", "routine.ts"]);
     dossier.files[0]!.reviewPriority = "critical";
-    const fallback = defaultPlan(dossier, [], "planner failed");
-    expect(fallback.coverage.map(entry => entry.coverage)).toEqual(["deep", "normal"]);
-    expect(fallback.diffUnderstanding.inferredBehavior).toContain("degraded");
+    const plan = deterministicPlan(dossier, []);
+    expect(plan.coverage.map(entry => entry.coverage)).toEqual(["deep", "normal"]);
+    expect(plan.diffUnderstanding).toEqual({ declaredIntent: "Review local diff." });
+  });
+
+  it("assigns core, language and compatible custom lenses to every hunk", () => {
+    const lens = (id: string, languages: string[] = [], languageNeutral = languages.length === 0) =>
+      ({ id, title: id, description: id, skillIds: [id], enabledByDefault: true, enabled: true, languages, languageNeutral });
+    const builtIn = [lens("core/code-review"), lens("core/tests"), lens("lang/go", ["go"]), lens("lang/typescript", ["typescript"])];
+    const lensesFor = (lenses: typeof builtIn) => deterministicPlan(fakeDossier(["a.ts", "b.ts"]), lenses).coverage.map(entry => entry.lenses);
+    const defaults = ["core/code-review", "core/tests", "lang/typescript"];
+
+    expect(lensesFor(builtIn)).toEqual([defaults, defaults]);
+    const custom = [...builtIn, lens("team/neutral"), lens("team/ts", ["typescript"]), lens("team/go", ["go"]),
+      lens("team/mixed", ["go"], true), { ...lens("team/off"), enabled: false }];
+    const withCustom = [...defaults, "team/neutral", "team/ts", "team/mixed"];
+    expect(lensesFor(custom)).toEqual([withCustom, withCustom]);
   });
 
   it("rethrows fatal provider errors from Stage 7 workers", async () => {
@@ -1612,8 +1615,8 @@ describe("phase 5 pipeline regressions", () => {
     };
     const packets = await buildReviewPackets(
       {
-        diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-        coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "test" }]
+        diffUnderstanding: { declaredIntent: "test intent" },
+        coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "test" }]
       },
       [file],
       [facts],
@@ -1823,249 +1826,6 @@ describe("phase 5 pipeline regressions", () => {
     expect(packets[0]?.contextText).not.toContain("content truncated");
   });
 
-  it("resolves packet-context planner hints into context text and keeps tool-lookup hints for workers", async () => {
-    const reads: Array<{ path: string; startLine: number; endLine: number }> = [];
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const meta = { backend: "text" as const, precision: "exact" as const, degraded: false };
-    const tools = {
-      ...fakeTools(),
-      readRange: async (path: string, startLine: number, endLine: number) => {
-        reads.push({ path, startLine, endLine });
-        return { text: "resolved packet context", meta };
-      }
-    };
-    const packets = await buildReviewPackets(
-      {
-        diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-        coverage: [
-          {
-            hunkId: "h1",
-            path: "app.ts",
-            coverage: "normal",
-            lenses: ["core/code-review"],
-            surroundingContextHints: [
-              {
-                kind: "call_site",
-                path: "app.ts",
-                lineRange: [4, 6],
-                reason: "include local caller",
-                expectedUse: "packet_context"
-              },
-              {
-                kind: "test",
-                path: "app.test.ts",
-                lineRange: [1, 3],
-                reason: "worker can inspect test",
-                expectedUse: "tool_lookup"
-              },
-              {
-                kind: "line_range",
-                path: "other.ts",
-                lineRange: [1, 1],
-                reason: "out of packet scope",
-                expectedUse: "packet_context"
-              }
-            ],
-            reason: "test"
-          }
-        ]
-      },
-      [fakeDiffFile("app.ts")],
-      [fakeFacts("app.ts", "per-hunk")],
-      fakeRepositoryIndex(tools),
-      { ...nullTelemetry(), event: event => events.push(event) },
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-
-    expect(reads).toEqual([{ path: "app.ts", startLine: 4, endLine: 6 }]);
-    expect(packets[0]?.contextText).toContain("Planner packet context (call_site) for app.ts:4-6");
-    expect(packets[0]?.contextText).toContain("resolved packet context");
-    expect(packets[0]?.surroundingContextHints).toEqual([
-      expect.objectContaining({ reason: "worker can inspect test", expectedUse: "tool_lookup" }),
-      expect.objectContaining({ reason: "out of packet scope", expectedUse: "tool_lookup" })
-    ]);
-    expect(events).toContainEqual(expect.objectContaining({ message: "packet_context_hint_unresolved", file: "other.ts", data: expect.objectContaining({ outcome: "outside_packet" }) }));
-  });
-
-  it("resolves call-site symbol hints to enclosing caller bodies instead of the callee body", async () => {
-    const events: TelemetryEvent[] = [];
-    const telemetry = {
-      ...nullTelemetry(),
-      event: (event: TelemetryEvent) => {
-        events.push(event);
-      }
-    };
-    const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
-    const mentionCalls: Array<{ symbolName: string; pathGlob?: string | undefined; contextMode?: string | undefined; maxResults?: number | undefined }> = [];
-    const symbolReads: Array<{ path: string; selector: { symbolName?: string; line?: number } }> = [];
-    const tools = {
-      ...fakeTools(),
-      findSymbolMentions: async (symbolName: string, options: SymbolMentionOptions = {}) => {
-        mentionCalls.push({ symbolName, pathGlob: options.pathGlob, contextMode: options.contextMode, maxResults: options.maxResults });
-        return {
-          results: [
-            {
-              path: "quote.ts",
-              line: 2,
-              matchText: "function scaleAmount(value) { return value * 100n; }",
-              enclosingSymbol: { path: "quote.ts", name: "scaleAmount", kind: "function" as const, lineRange: [1, 3] as [number, number] }
-            },
-            {
-              path: "quote.ts",
-              line: 11,
-              matchText: "const min = scaleAmount(requested);",
-              enclosingSymbol: { path: "quote.ts", name: "quoteMinimum", kind: "function" as const, lineRange: [10, 20] as [number, number] }
-            },
-            {
-              path: "quote.ts",
-              line: 31,
-              matchText: "return scaleAmount(transfer.amount);",
-              enclosingSymbol: { path: "quote.ts", name: "buildTransfer", kind: "function" as const, lineRange: [30, 38] as [number, number] }
-            },
-            {
-              path: "quote.ts",
-              line: 12,
-              matchText: "audit(scaleAmount(requested));",
-              enclosingSymbol: { path: "quote.ts", name: "quoteMinimum", kind: "function" as const, lineRange: [10, 20] as [number, number] }
-            }
-          ],
-          meta
-        };
-      },
-      readSymbol: async (pathName: string, selector: { symbolName?: string; line?: number }) => {
-        symbolReads.push({ path: pathName, selector });
-        if (selector.line === 10) {
-          return { text: "function quoteMinimum(requested) {\n  const min = scaleAmount(requested);\n  return min;\n}", meta };
-        }
-        if (selector.line === 30) {
-          return { text: "function buildTransfer(transfer) {\n  return scaleAmount(transfer.amount);\n}", meta };
-        }
-        return { text: "function scaleAmount(value) {\n  return value * 100n;\n}", meta };
-      }
-    };
-    const plan: ReviewPlan = {
-      ...fakePlan("quote.ts"),
-      coverage: [
-        {
-          hunkId: "h1",
-          path: "quote.ts",
-          coverage: "normal",
-          lenses: ["core/code-review"],
-          surroundingContextHints: [
-            {
-              kind: "call_site",
-              path: "quote.ts",
-              symbol: "scaleAmount",
-              reason: "inspect callers of changed helper",
-              expectedUse: "packet_context"
-            }
-          ],
-          reason: "test"
-        }
-      ]
-    };
-
-    const packets = await buildReviewPackets(
-      plan,
-      [fakeDiffFile("quote.ts")],
-      [fakeFacts("quote.ts", "per-hunk")],
-      fakeRepositoryIndex(tools),
-      telemetry,
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-
-    const contextText = packets[0]?.contextText ?? "";
-    expect(mentionCalls).toEqual([{ symbolName: "scaleAmount", pathGlob: "quote.ts", contextMode: "symbols", maxResults: 50 }]);
-    expect(symbolReads).toEqual([
-      { path: "quote.ts", selector: { line: 10 } },
-      { path: "quote.ts", selector: { line: 30 } }
-    ]);
-    expect(contextText).toContain("Planner packet context (call_site) for quote.ts:quoteMinimum:10-20");
-    expect(contextText).toContain("function quoteMinimum");
-    expect(contextText).toContain("function buildTransfer");
-    expect(contextText).not.toContain("function scaleAmount(value)");
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 6,
-      level: "debug",
-      message: "packet_context_call_site_hint_resolved",
-      file: "quote.ts",
-      data: expect.objectContaining({ symbol: "scaleAmount", resultCount: 4, includedCount: 2 })
-    }));
-  });
-
-  it("falls back to repo-wide call-site search when same-file mentions are self-only", async () => {
-    const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
-    const mentionCalls: Array<{ symbolName: string; pathGlob?: string | undefined; contextMode?: string | undefined; maxResults?: number | undefined }> = [];
-    const tools = {
-      ...fakeTools(),
-      findSymbolMentions: async (symbolName: string, options: SymbolMentionOptions = {}) => {
-        mentionCalls.push({ symbolName, pathGlob: options.pathGlob, contextMode: options.contextMode, maxResults: options.maxResults });
-        return {
-          results: options.pathGlob === "quote.ts"
-            ? [
-                {
-                  path: "quote.ts",
-                  line: 2,
-                  matchText: "function scaleAmount(value) { return value * 100n; }",
-                  enclosingSymbol: { path: "quote.ts", name: "scaleAmount", kind: "function" as const, lineRange: [1, 3] as [number, number] }
-                }
-              ]
-            : [
-                {
-                  path: "routes.ts",
-                  line: 14,
-                  matchText: "const displayed = scaleAmount(input);",
-                  enclosingSymbol: { path: "routes.ts", name: "renderRoute", kind: "function" as const, lineRange: [10, 22] as [number, number] }
-                }
-              ],
-          meta
-        };
-      },
-      readSymbol: async (pathName: string, selector: { symbolName?: string; line?: number }) => {
-        expect(pathName).toBe("routes.ts");
-        expect(selector).toEqual({ line: 10 });
-        return { text: "function renderRoute(input) {\n  const displayed = scaleAmount(input);\n  return displayed;\n}", meta };
-      }
-    };
-    const plan: ReviewPlan = {
-      ...fakePlan("quote.ts"),
-      coverage: [
-        {
-          hunkId: "h1",
-          path: "quote.ts",
-          coverage: "normal",
-          lenses: ["core/code-review"],
-          surroundingContextHints: [
-            {
-              kind: "call_site",
-              path: "quote.ts",
-              symbol: "scaleAmount",
-              reason: "inspect callers outside helper file",
-              expectedUse: "packet_context"
-            }
-          ],
-          reason: "test"
-        }
-      ]
-    };
-
-    const packets = await buildReviewPackets(
-      plan,
-      [fakeDiffFile("quote.ts")],
-      [fakeFacts("quote.ts", "per-hunk")],
-      fakeRepositoryIndex(tools),
-      nullTelemetry(),
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-
-    expect(mentionCalls).toEqual([
-      { symbolName: "scaleAmount", pathGlob: "quote.ts", contextMode: "symbols", maxResults: 50 },
-      { symbolName: "scaleAmount", contextMode: "symbols", maxResults: 50 }
-    ]);
-    expect(packets[0]?.contextText).toContain("Planner packet context (call_site) for routes.ts:renderRoute:10-22");
-    expect(packets[0]?.contextText).toContain("function renderRoute");
-  });
-
   it("attaches related changed context between changed helpers and changed callers", async () => {
     const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
     const file: DiffFile = {
@@ -2154,26 +1914,21 @@ describe("phase 5 pipeline regressions", () => {
       }
     };
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+      diffUnderstanding: { declaredIntent: "test" },
       coverage: [
         {
           hunkId: "h-helper",
           path: "quote.ts",
           coverage: "normal",
           lenses: ["core/code-review"],
-          surroundingContextHints: [],
-          reason: "review changed helper with changed callers",
-          focusNotes: ["Check changed helper through changed callers."],
-          relatedSymbols: ["buildQuote"]
+          reason: "review changed helper with changed callers"
         },
         {
           hunkId: "h-caller",
           path: "quote.ts",
           coverage: "normal",
           lenses: ["core/code-review"],
-          surroundingContextHints: [],
-          reason: "review changed caller with changed helper",
-          relatedSymbols: ["scaleAmount"]
+          reason: "review changed caller with changed helper"
         }
       ]
     };
@@ -2193,7 +1948,6 @@ describe("phase 5 pipeline regressions", () => {
     expect(packets).toHaveLength(2);
     const helperPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-helper"));
     const callerPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-caller"));
-    expect(helperPacket?.attentionNotes).toEqual(expect.arrayContaining(["Check changed helper through changed callers."]));
     expect(helperPacket?.relatedChangedContext).toEqual([
       expect.objectContaining({ hunkId: "h-caller", symbol: "buildQuote", sourceSnippet: expect.stringContaining("buildQuote") })
     ]);
@@ -2202,8 +1956,7 @@ describe("phase 5 pipeline regressions", () => {
     ]);
   });
 
-  it("keeps relationship attention notes ahead of planner notes when the cap is tight", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
+  it("notes each changed symbol that a changed hunk mentions", async () => {
     const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
     const callerFile: DiffFile = {
       path: "caller.ts",
@@ -2330,22 +2083,17 @@ describe("phase 5 pipeline regressions", () => {
       }
     };
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+      diffUnderstanding: { declaredIntent: "test" },
       coverage: [
         {
           hunkId: "h-caller",
           path: "caller.ts",
           coverage: "normal",
           lenses: ["core/code-review"],
-          surroundingContextHints: [],
-          reason: "Planner says this hunk is primarily about the local wrapper.",
-          focusNotes: [
-            "Check the wrapper-level behavior.",
-            "Confirm the local return shape."
-          ]
+          reason: "review caller"
         },
-        { hunkId: "h-scale", path: "scale.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "review helper" },
-        { hunkId: "h-process", path: "process.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "review output" }
+        { hunkId: "h-scale", path: "scale.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review helper" },
+        { hunkId: "h-process", path: "process.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review output" }
       ]
     };
 
@@ -2357,25 +2105,15 @@ describe("phase 5 pipeline regressions", () => {
         ...fakeRepositoryIndex(tools),
         symbolFacts
       },
-      {
-        ...nullTelemetry(),
-        event: (event) => events.push(event)
-      },
+      nullTelemetry(),
       { config: config(), enabledLenses: ["core/code-review"] }
     );
 
     const callerPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-caller"));
-    expect(callerPacket?.attentionNotes).toHaveLength(3);
-    expect(callerPacket?.attentionNotes.slice(0, 2)).toEqual(expect.arrayContaining([
-      "Changed symbol buildResponse mentions changed symbol transformValue.",
-      "Changed symbol buildResponse mentions changed symbol publishResult."
-    ]));
-    expect(callerPacket?.attentionNotes[2]).toBe("Planner says this hunk is primarily about the local wrapper.");
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 6,
-      message: "relationship_attention_notes_preserved",
-      file: "caller.ts"
-    }));
+    expect([...callerPacket!.attentionNotes].sort()).toEqual([
+      "Changed symbol buildResponse mentions changed symbol publishResult.",
+      "Changed symbol buildResponse mentions changed symbol transformValue."
+    ]);
   });
 
   it("gives normal packets investigate budget for strong related changed source context", async () => {
@@ -2472,10 +2210,10 @@ describe("phase 5 pipeline regressions", () => {
       })
     };
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+      diffUnderstanding: { declaredIntent: "test" },
       coverage: [
-        { hunkId: "h-helper", path: "helper.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "normal helper" },
-        { hunkId: "h-caller", path: "caller.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "normal caller" }
+        { hunkId: "h-helper", path: "helper.ts", coverage: "normal", lenses: ["core/code-review"], reason: "normal helper" },
+        { hunkId: "h-caller", path: "caller.ts", coverage: "normal", lenses: ["core/code-review"], reason: "normal caller" }
       ]
     };
 
@@ -2605,10 +2343,10 @@ describe("phase 5 pipeline regressions", () => {
       })
     };
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+      diffUnderstanding: { declaredIntent: "test" },
       coverage: [
-        { hunkId: "h-helper", path: "helper.ts", coverage: "light", lenses: ["core/code-review"], surroundingContextHints: [], reason: "light helper" },
-        { hunkId: "h-caller", path: "caller.ts", coverage: "light", lenses: ["core/code-review"], surroundingContextHints: [], reason: "light caller" }
+        { hunkId: "h-helper", path: "helper.ts", coverage: "light", lenses: ["core/code-review"], reason: "light helper" },
+        { hunkId: "h-caller", path: "caller.ts", coverage: "light", lenses: ["core/code-review"], reason: "light caller" }
       ]
     };
 
@@ -2751,11 +2489,11 @@ describe("phase 5 pipeline regressions", () => {
       }
     };
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+      diffUnderstanding: { declaredIntent: "test" },
       coverage: [
-        { hunkId: "h-helper-1", path: "helper.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "helper 1" },
-        { hunkId: "h-helper-2", path: "helper.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "helper 2" },
-        { hunkId: "h-caller", path: "caller.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "caller" }
+        { hunkId: "h-helper-1", path: "helper.ts", coverage: "normal", lenses: ["core/code-review"], reason: "helper 1" },
+        { hunkId: "h-helper-2", path: "helper.ts", coverage: "normal", lenses: ["core/code-review"], reason: "helper 2" },
+        { hunkId: "h-caller", path: "caller.ts", coverage: "normal", lenses: ["core/code-review"], reason: "caller" }
       ]
     };
 
@@ -2783,7 +2521,7 @@ describe("phase 5 pipeline regressions", () => {
     }));
   });
 
-  it("records related context omissions with hunk id arrays instead of CSV strings", async () => {
+  it("caps attention notes and related context for a hunk that mentions many changed symbols", async () => {
     const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
     const symbols = ["source", "targetA", "targetB", "targetC", "targetD"];
     const files: DiffFile[] = symbols.map((symbol) => ({
@@ -2819,6 +2557,17 @@ describe("phase 5 pipeline regressions", () => {
     }));
     const tools = {
       ...fakeTools(),
+      findSymbolMentions: async (symbolName: string, options: SymbolMentionOptions = {}) => ({
+        results: symbolName.startsWith("target") && options.contextMode === "symbols"
+          ? [{
+              path: "source.ts",
+              line: 2,
+              matchText: symbolName,
+              enclosingSymbol: { path: "source.ts", name: "source", kind: "function" as const, lineRange: [1, 3] as [number, number] }
+            }]
+          : [],
+        meta
+      }),
       readSymbol: async (pathName: string, selector: { symbolName?: string }) => ({
         text: `export function ${selector.symbolName ?? "unknown"}() {\n  return 1;\n}`,
         symbol: {
@@ -2831,20 +2580,18 @@ describe("phase 5 pipeline regressions", () => {
       })
     };
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+      diffUnderstanding: { declaredIntent: "test" },
       coverage: symbols.map((symbol) => ({
         hunkId: `h-${symbol}`,
         path: `${symbol}.ts`,
         coverage: "normal" as const,
         lenses: ["core/code-review"],
-        surroundingContextHints: [],
-        reason: `review ${symbol}`,
-        ...(symbol === "source" ? { relatedSymbols: ["targetA", "targetB", "targetC", "targetD"] } : {})
+        reason: `review ${symbol}`
       }))
     };
     const artifacts = new Map<string, unknown>();
 
-    await buildReviewPackets(
+    const packets = await buildReviewPackets(
       plan,
       files,
       files.map((file) => fakeFacts(file.path, "per-hunk")),
@@ -2861,6 +2608,9 @@ describe("phase 5 pipeline regressions", () => {
       { config: config(), enabledLenses: ["core/code-review"] }
     );
 
+    const sourcePacket = packets.find((packet) => packet.path === "source.ts");
+    expect(sourcePacket?.attentionNotes).toHaveLength(3);
+    expect(sourcePacket?.relatedChangedContext).toHaveLength(3);
     const graph = artifacts.get("hunk-relationships.json") as { relatedContextOmitted?: Array<{ hunkIds?: string[]; hunkId?: string; reason: string }> };
     expect(graph.relatedContextOmitted).toEqual([
       expect.objectContaining({
@@ -2939,14 +2689,13 @@ describe("phase 5 pipeline regressions", () => {
       }
     ];
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+      diffUnderstanding: { declaredIntent: "test" },
       coverage: [
         {
           hunkId: "h-a",
           path: "a.ts",
           coverage: "normal",
           lenses: ["core/code-review"],
-          surroundingContextHints: [],
           reason: "review a init"
         },
         {
@@ -2954,7 +2703,6 @@ describe("phase 5 pipeline regressions", () => {
           path: "b.ts",
           coverage: "normal",
           lenses: ["core/code-review"],
-          surroundingContextHints: [],
           reason: "review b init"
         }
       ]
@@ -2987,319 +2735,6 @@ describe("phase 5 pipeline regressions", () => {
 
     expect(packets).toHaveLength(2);
     expect(packets.every((packet) => packet.relatedChangedContext.length === 0)).toBe(true);
-  });
-
-  it("keeps non-call-site symbol hints on the symbol definition path", async () => {
-    const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
-    const symbolReads: Array<{ path: string; selector: { symbolName?: string; line?: number } }> = [];
-    const tools = {
-      ...fakeTools(),
-      findSymbolMentions: async () => {
-        throw new Error("findSymbolMentions should only be used for call_site hints");
-      },
-      readSymbol: async (pathName: string, selector: { symbolName?: string; line?: number }) => {
-        symbolReads.push({ path: pathName, selector });
-        return { text: "function scaleAmount(value) {\n  return value * 100n;\n}", meta };
-      }
-    };
-    const plan: ReviewPlan = {
-      ...fakePlan("quote.ts"),
-      coverage: [
-        {
-          hunkId: "h1",
-          path: "quote.ts",
-          coverage: "normal",
-          lenses: ["core/code-review"],
-          surroundingContextHints: [
-            {
-              kind: "enclosing_symbol",
-              path: "quote.ts",
-              symbol: "scaleAmount",
-              reason: "include helper definition",
-              expectedUse: "packet_context"
-            }
-          ],
-          reason: "test"
-        }
-      ]
-    };
-
-    const packets = await buildReviewPackets(
-      plan,
-      [fakeDiffFile("quote.ts")],
-      [fakeFacts("quote.ts", "per-hunk")],
-      fakeRepositoryIndex(tools),
-      nullTelemetry(),
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-
-    expect(symbolReads).toEqual([{ path: "quote.ts", selector: { symbolName: "scaleAmount" } }]);
-    expect(packets[0]?.contextText).toContain("Planner packet context (enclosing_symbol) for quote.ts:scaleAmount");
-    expect(packets[0]?.contextText).toContain("function scaleAmount");
-  });
-
-  it.each([
-    { caller: "decoder/registry.go", target: "decoder/ropescale.go", symbol: "parseRopeFlat", callerText: "package decoder\nfunc build() { parseRopeFlat() }\n", targetText: "package decoder\nfunc parseRopeFlat() {}\n" },
-    { caller: "src/llm/pi-runner.ts", target: "src/llm/diagnostics.ts", symbol: "withoutRejectedArguments", callerText: "function check() { withoutRejectedArguments('x'); }\n", targetText: "export function withoutRejectedArguments(value: string) { return value; }\n" },
-    { caller: "packages/coding-agent/src/core/sdk.ts", target: "packages/coding-agent/src/core/settings-manager.ts", symbol: "getDefaultTools", callerText: "function create() { getDefaultTools(); }\n", targetText: "export class SettingsManager {\n  getDefaultTools() { return []; }\n}\n" }
-  ])("recovers a real-repository-shaped wrong-file hint for $symbol", async ({ caller, target, symbol, callerText, targetText }) => {
-    const fixture = await textRepository({ [caller]: callerText, [target]: targetText });
-    try {
-      const plan: ReviewPlan = { ...fakePlan(caller), coverage: [{ hunkId: "h1", path: caller, coverage: "normal", lenses: ["core/code-review"], reason: "review",
-        surroundingContextHints: [{ kind: "enclosing_symbol", path: caller, symbol, reason: "inspect the definition", expectedUse: "packet_context" }] }] };
-      const packets = await buildReviewPackets(plan, [fakeDiffFile(caller)], [fakeFacts(caller, "per-hunk")],
-        fakeRepositoryIndex(fixture.tools), nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
-      expect(packets[0]?.contextText).toContain(`Planner packet context (enclosing_symbol) for ${target}:${symbol}`);
-      expect(packets[0]?.contextText).toContain(symbol);
-    } finally { fixture.dispose(); }
-  });
-
-  it("does not treat a prose mention at the hinted path as a definition", async () => {
-    const fixture = await textRepository({
-      "app.ts": "export const value = 1;\n",
-      "docs/plan.md": "The helper parseRopeFlat is described here.\n",
-      "src/parser.ts": "export function parseRopeFlat() { return 1; }\n"
-    });
-    try {
-      const direct = await fixture.tools.readSymbol("docs/plan.md", { symbolName: "parseRopeFlat" }, { kind: "head" });
-      expect(direct.meta).toMatchObject({ precision: "text", degraded: false, lookupStatus: "found" });
-      expect(direct.text).toContain("The helper parseRopeFlat is described here.");
-      const plan: ReviewPlan = { ...fakePlan("app.ts"), coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review",
-        surroundingContextHints: [{ kind: "enclosing_symbol", path: "docs/plan.md", symbol: "parseRopeFlat", reason: "inspect the definition", expectedUse: "packet_context" }] }] };
-      const packets = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")],
-        fakeRepositoryIndex(fixture.tools), nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
-      expect(packets[0]?.contextText).toContain("src/parser.ts@head lines 1-1 of 1\n1\texport function parseRopeFlat()");
-      expect(packets[0]?.contextText).not.toContain("The helper parseRopeFlat is described here.");
-    } finally { fixture.dispose(); }
-  });
-
-  it.each(["ambiguous", "truncated"] as const)("handles a %s direct symbol read without silently losing context", async mode => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const findDefinition = vi.fn(async () => ({ definitions: [], meta: { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false, deliveryStatus: "empty" as const } }));
-    const tools = { ...fakeTools(), findDefinition,
-      readSymbol: async () => ({ text: "function target() {}", meta: { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false,
-        lookupStatus: mode === "ambiguous" ? "ambiguous" as const : "found" as const, truncated: true } }) };
-    const plan: ReviewPlan = { ...fakePlan("app.ts"), coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review",
-      surroundingContextHints: [{ kind: "enclosing_symbol", path: "app.ts", symbol: "target", reason: "inspect target", expectedUse: "packet_context" }] }] };
-    const packets = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")], fakeRepositoryIndex(tools),
-      { ...nullTelemetry(), event: event => events.push(event) }, { config: config(), enabledLenses: ["core/code-review"] });
-    if (mode === "ambiguous") {
-      expect(findDefinition).toHaveBeenCalledOnce();
-      expect(packets[0]?.surroundingContextHints).toEqual([expect.objectContaining({ symbol: "target", expectedUse: "tool_lookup" })]);
-    } else {
-      expect(findDefinition).not.toHaveBeenCalled();
-      expect(packets[0]?.contextText).toContain("function target() {}");
-      expect(packets[0]?.contextText).toContain("[... content truncated to fit packet context budget ...]");
-      expect(events).toContainEqual(expect.objectContaining({ message: "packet_context_hint_unresolved", data: expect.objectContaining({ outcome: "symbol_truncated" }) }));
-    }
-  });
-
-  it("marks a line-capped symbol even when the prefix fits the hint character budget", async () => {
-    const fixture = await textRepository({ "app.ts": `export function target() {\n${";\n".repeat(270)}}\n` });
-    try {
-      const direct = await fixture.tools.readSymbol("app.ts", { symbolName: "target" }, { kind: "head" });
-      expect(direct.meta).toMatchObject({ precision: "syntactic", lookupStatus: "found", truncated: true });
-      expect(direct.text!.length).toBeLessThan(2_000);
-      const plan: ReviewPlan = { ...fakePlan("app.ts"), coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review",
-        surroundingContextHints: [{ kind: "enclosing_symbol", path: "app.ts", symbol: "target", reason: "inspect target", expectedUse: "packet_context" }] }] };
-      const packets = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")],
-        fakeRepositoryIndex(fixture.tools), nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
-      expect(packets[0]?.contextText).toContain("[... content truncated to fit packet context budget ...]");
-    } finally { fixture.dispose(); }
-  });
-
-  it("keeps a cross-file call-site hint as a tool lookup", async () => {
-    const findSymbolMentions = vi.fn(async () => { throw new Error("unexpected call-site resolution"); });
-    const plan: ReviewPlan = { ...fakePlan("app.ts"), coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review",
-      surroundingContextHints: [{ kind: "call_site", path: "other.ts", symbol: "target", reason: "inspect callers", expectedUse: "packet_context" }] }] };
-    const packets = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")],
-      fakeRepositoryIndex({ ...fakeTools(), findSymbolMentions }), nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
-    expect(findSymbolMentions).not.toHaveBeenCalled();
-    expect(packets[0]?.surroundingContextHints).toEqual([expect.objectContaining({ kind: "call_site", path: "other.ts", expectedUse: "tool_lookup" })]);
-  });
-
-  it.each(["full", "prose", "truncated", "ambiguous", "degraded", "unparsed", "incomplete", "empty", "error"] as const)("recovers a wrong-file planner symbol hint only from a complete unique definition: %s", async mode => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const definitions = mode === "empty" ? [] : [{ symbol: { path: "decoder/ropescale.go", name: "parseRopeFlat", kind: "function" as const, lineRange: [10, 10] as [number, number] }, text: "func parseRopeFlat() {}", totalLines: 12, deliveredLineRange: [10, 10] as [number, number] }];
-    if (mode === "ambiguous") definitions.push({ ...definitions[0]!, symbol: { ...definitions[0]!.symbol, path: "decoder/other.go" } });
-    const tools = { ...fakeTools(),
-      readSymbol: async () => ({ meta: { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false, lookupStatus: "not_found" as const, deliveryStatus: "empty" as const } }),
-      findDefinition: async () => { if (mode === "error") throw new Error("lookup failed"); return { definitions, meta: { backend: "tree-sitter" as const, precision: "syntactic" as const,
-        degraded: mode === "degraded", truncated: mode === "truncated", deliveryStatus: "full" as const,
-        unparsedCandidatePaths: mode === "unparsed" ? ["schema/example.custom"] : mode === "prose" ? ["docs/example.md"] : [], incompleteCandidatePaths: mode === "incomplete" ? ["src/broken.ts"] : [] } }; } };
-    const plan: ReviewPlan = { ...fakePlan("decoder/registry.go"), coverage: [{ hunkId: "h1", path: "decoder/registry.go", coverage: "normal", lenses: ["core/code-review"], reason: "review",
-      surroundingContextHints: [{ kind: "enclosing_symbol", path: "decoder/registry.go", symbol: "parseRopeFlat", reason: "inspect the parser", expectedUse: "packet_context" }] }] };
-    const packets = await buildReviewPackets(plan, [fakeDiffFile("decoder/registry.go")], [fakeFacts("decoder/registry.go", "per-hunk")],
-      fakeRepositoryIndex(tools), { ...nullTelemetry(), event: event => events.push(event) }, { config: config(), enabledLenses: ["core/code-review"] });
-    if (mode === "full" || mode === "prose") {
-      expect(packets[0]?.contextText).toContain("Planner packet context (enclosing_symbol) for decoder/ropescale.go:parseRopeFlat");
-      expect(packets[0]?.contextText).toContain("decoder/ropescale.go@head lines 10-10 of 12\n10\tfunc parseRopeFlat() {}");
-      expect(events.filter(event => event.message === "packet_context_hint_unresolved")).toHaveLength(0);
-    } else {
-      expect(packets[0]?.surroundingContextHints).toEqual([expect.objectContaining({ symbol: "parseRopeFlat", expectedUse: "tool_lookup" })]);
-      expect(events).toContainEqual(expect.objectContaining({ message: "packet_context_hint_unresolved", data: expect.objectContaining({ outcome: mode === "error" ? "error" : "not_resolved" }) }));
-    }
-  });
-
-  it.each(["hint_budget", "context_truncated"] as const)("keeps a recovered hint available to tools when source delivery fails: %s", async outcome => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false, deliveryStatus: "full" as const };
-    const tools = { ...fakeTools(),
-      readSymbol: async (_path: string, selector: { symbolName?: string }) => selector.symbolName === "local" ? { text: "x".repeat(1800), meta } : { meta },
-      findDefinition: async () => ({ definitions: [{ symbol: { path: "helper.ts", name: "target", kind: "function" as const, lineRange: [1, 1] as [number, number] }, text: `function target() { ${"x".repeat(outcome === "hint_budget" ? 2100 : 500)} }`, totalLines: 1, deliveredLineRange: [1, 1] as [number, number] }], meta }),
-      ...(outcome === "context_truncated" ? { buildPacketContext: async (file: DiffFile) => ({ context: { path: file.path }, relevantTests: [], outline: { path: file.path, language: "typescript", imports: ["x".repeat(7800)], topLevelSymbols: [], testSymbols: [], notes: [] } }) } : {}) };
-    const plan: ReviewPlan = { ...fakePlan("app.ts"), coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review", surroundingContextHints: [
-      { kind: "enclosing_symbol", path: "app.ts", symbol: "target", reason: "inspect target", expectedUse: "packet_context" }
-    ] }] };
-    const packets = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")], fakeRepositoryIndex(tools),
-      { ...nullTelemetry(), event: event => events.push(event) }, { config: config(), enabledLenses: ["core/code-review"] });
-    expect(packets[0]?.surroundingContextHints).toEqual([expect.objectContaining({ symbol: "target", expectedUse: "tool_lookup" })]);
-    expect(events).toContainEqual(expect.objectContaining({ message: "packet_context_hint_unresolved", data: expect.objectContaining({ outcome }) }));
-  });
-
-  it("does not resolve a call-site hint to the callee body when only self mentions are found", async () => {
-    const events: TelemetryEvent[] = [];
-    const telemetry = {
-      ...nullTelemetry(),
-      event: (event: TelemetryEvent) => {
-        events.push(event);
-      }
-    };
-    const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
-    const tools = {
-      ...fakeTools(),
-      findSymbolMentions: async () => ({
-        results: [
-          {
-            path: "quote.ts",
-            line: 2,
-            matchText: "function scaleAmount(value) { return value * 100n; }",
-            enclosingSymbol: { path: "quote.ts", name: "scaleAmount", kind: "function" as const, lineRange: [1, 3] as [number, number] }
-          }
-        ],
-        meta
-      }),
-      readSymbol: async () => {
-        throw new Error("readSymbol should not be called when call_site only has self mentions");
-      }
-    };
-    const plan: ReviewPlan = {
-      ...fakePlan("quote.ts"),
-      coverage: [
-        {
-          hunkId: "h1",
-          path: "quote.ts",
-          coverage: "normal",
-          lenses: ["core/code-review"],
-          surroundingContextHints: [
-            {
-              kind: "call_site",
-              path: "quote.ts",
-              symbol: "scaleAmount",
-              reason: "inspect callers of changed helper",
-              expectedUse: "packet_context"
-            }
-          ],
-          reason: "test"
-        }
-      ]
-    };
-
-    const packets = await buildReviewPackets(
-      plan,
-      [fakeDiffFile("quote.ts")],
-      [fakeFacts("quote.ts", "per-hunk")],
-      fakeRepositoryIndex(tools),
-      telemetry,
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-
-    expect(packets[0]?.contextText).not.toContain("function scaleAmount");
-    expect(packets[0]?.surroundingContextHints).toEqual([
-      expect.objectContaining({ kind: "call_site", symbol: "scaleAmount", expectedUse: "tool_lookup" })
-    ]);
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 6,
-      level: "debug",
-      message: "packet_context_call_site_hint_empty",
-      file: "quote.ts",
-      data: expect.objectContaining({ symbol: "scaleAmount", resultCount: 1, includedCount: 0 })
-    }));
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 6,
-      level: "warn",
-      message: "planner_context_hint_warning",
-      file: "quote.ts",
-      data: expect.objectContaining({
-        kind: "call_site",
-        symbol: "scaleAmount",
-        warning: "call_site_hint_self_only"
-      })
-    }));
-  });
-
-  it("skips inverted planner packet-context ranges before readRange", async () => {
-    const events: TelemetryEvent[] = [];
-    const telemetry = {
-      ...nullTelemetry(),
-      event: (event: TelemetryEvent) => {
-        events.push(event);
-      }
-    };
-    const readRange = vi.fn(async () => {
-      throw new Error("readRange should not be called for an inverted planner hint range");
-    });
-    const tools = {
-      ...fakeTools(),
-      readRange
-    };
-
-    const packets = await buildReviewPackets(
-      {
-        diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-        coverage: [
-          {
-            hunkId: "h1",
-            path: "app.ts",
-            coverage: "normal",
-            lenses: ["core/code-review"],
-            surroundingContextHints: [
-              {
-                kind: "call_site",
-                path: "app.ts",
-                lineRange: [6, 4],
-                reason: "include local caller",
-                expectedUse: "packet_context"
-              }
-            ],
-            reason: "test"
-          }
-        ]
-      },
-      [fakeDiffFile("app.ts")],
-      [fakeFacts("app.ts", "per-hunk")],
-      fakeRepositoryIndex(tools),
-      telemetry,
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-
-    expect(readRange).not.toHaveBeenCalled();
-    expect(packets[0]?.contextText).not.toContain("Planner packet context");
-    expect(packets[0]?.surroundingContextHints).toEqual([
-      expect.objectContaining({ expectedUse: "tool_lookup", reason: "include local caller" })
-    ]);
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 6,
-      level: "debug",
-      message: "stage6_read_range_skipped",
-      file: "app.ts",
-      data: expect.objectContaining({
-        context: "planner_hint",
-        startLine: 6,
-        endLine: 4,
-        invalidReason: "endLine is before startLine"
-      })
-    }));
   });
 
   it.each([false, true])("includes bounded enclosing symbol source and discloses truncation (credential: %s)", async credentialPresent => {
@@ -3491,7 +2926,7 @@ describe("phase 5 pipeline regressions", () => {
     };
     const plan: ReviewPlan = {
       ...fakePlan(),
-      coverage: [{ hunkId: "h1", path: "app.ts", coverage: "deep", lenses: ["core/code-review"], surroundingContextHints: [], reason: "high risk" }]
+      coverage: [{ hunkId: "h1", path: "app.ts", coverage: "deep", lenses: ["core/code-review"], reason: "high risk" }]
     };
 
     const packets = await buildReviewPackets(
@@ -3624,7 +3059,7 @@ describe("phase 5 pipeline regressions", () => {
     }));
   });
 
-  it("uses adaptive sliced context for high-pressure same-symbol packets with planner attention notes", async () => {
+  it("uses adaptive sliced context for high-pressure same-symbol packets with a risk lens", async () => {
     const events: TelemetryEvent[] = [];
     const telemetry = {
       ...nullTelemetry(),
@@ -3688,10 +3123,7 @@ describe("phase 5 pipeline regressions", () => {
         path: "app.ts",
         coverage: "normal" as const,
         lenses: ["team/security"],
-        surroundingContextHints: [],
-        reason: "planner selected normal review with hunk-scoped attention note",
-        focusNotes: ["Planner marked this hunk as correctness-sensitive."],
-        relatedSymbols: ["changed"]
+        reason: "review"
       }))
     };
 
@@ -3729,7 +3161,7 @@ describe("phase 5 pipeline regressions", () => {
         hunkCount: 4,
         hunkPressure: "high",
         hunkIds: ["h1", "h2", "h3", "h4"],
-        riskSignals: expect.arrayContaining(["hunk_scoped_attention", "risk_lens"]),
+        riskSignals: expect.arrayContaining(["risk_lens"]),
         reason: "single_important_symbol_high_pressure_adaptive_slice"
       })
     }));
@@ -4329,10 +3761,10 @@ describe("phase 5 pipeline regressions", () => {
     };
     const packets = await buildReviewPackets(
       {
-        diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
+        diffUnderstanding: { declaredIntent: "test intent" },
         coverage: [
-          { hunkId: "h1", path: "app.ts", coverage: "skip", lenses: [], surroundingContextHints: [], reason: "planner skip" },
-          { hunkId: "h2", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "review" }
+          { hunkId: "h1", path: "app.ts", coverage: "skip", lenses: [], reason: "planner skip" },
+          { hunkId: "h2", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "review" }
         ]
       },
       [file],
@@ -4350,7 +3782,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(packets[0]?.hunks[1]?.contentWithLineNumbers).toContain("reviewedValue");
   });
 
-  it("uses deterministic dossier text for packet PR summary instead of planner-authored behavior", async () => {
+  it("uses dossier text for the packet PR summary and intent", async () => {
     const dossier = {
       ...fakeDossier(["app.ts"]),
       commits: [{ sha: "abc", title: "Deterministic commit title", body: "Commit body context" }],
@@ -4364,11 +3796,8 @@ describe("phase 5 pipeline regressions", () => {
     };
     const packets = await buildReviewPackets(
       {
-        diffUnderstanding: {
-          declaredIntent: "planner declared hallucination",
-          inferredBehavior: "planner inferred hallucination"
-        },
-        coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "test" }]
+        diffUnderstanding: { declaredIntent: "plan intent" },
+        coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], reason: "test" }]
       },
       [fakeDiffFile("app.ts")],
       [fakeFacts("app.ts", "per-hunk")],
@@ -4382,9 +3811,9 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     expect(packets[0]?.prSummary).toContain("Deterministic commit title");
-    expect(packets[0]?.prSummary).not.toContain("planner");
+    expect(packets[0]?.prSummary).not.toContain("plan intent");
     expect(packets[0]?.intentText).toContain("Commit body context");
-    expect(packets[0]?.intentText).not.toContain("planner");
+    expect(packets[0]?.intentText).not.toContain("plan intent");
   });
 
   it("downgrades whole-file packets to file-diff when head content is too large", async () => {
@@ -4554,7 +3983,7 @@ describe("phase 5 pipeline regressions", () => {
     };
     const packets = await buildReviewPackets(
       {
-        diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
+        diffUnderstanding: { declaredIntent: "test intent" },
         coverage: [
           {
             hunkId: "h1",
@@ -4572,7 +4001,6 @@ describe("phase 5 pipeline regressions", () => {
               "core/code-review",
               "custom/y"
             ],
-            surroundingContextHints: [],
             reason: "test"
           }
         ]
@@ -4620,14 +4048,13 @@ describe("phase 5 pipeline regressions", () => {
     const sourceFile = fakeDiffFile("src/app.ts", "export const value = 2;");
     const testFile = fakeDiffFile("src/app.test.ts", "test('value', () => expect(value).toBe(2));");
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
+      diffUnderstanding: { declaredIntent: "test intent" },
       coverage: [
         {
           hunkId: "h-source",
           path: "src/app.ts",
           coverage: "normal",
           lenses: ["lang/typescript", "core/code-review", "core/tests"],
-          surroundingContextHints: [],
           reason: "source change"
         },
         {
@@ -4635,7 +4062,6 @@ describe("phase 5 pipeline regressions", () => {
           path: "src/app.test.ts",
           coverage: "normal",
           lenses: ["lang/typescript", "core/code-review", "core/tests"],
-          surroundingContextHints: [],
           reason: "test change"
         }
       ]
@@ -4662,13 +4088,12 @@ describe("phase 5 pipeline regressions", () => {
   it("gives isolated import changes a standard tool budget with the language lens", async () => {
     const file = fakeDiffFile("src/imports.ts", "import { quote } from './quote';");
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
+      diffUnderstanding: { declaredIntent: "test intent" },
       coverage: [{
         hunkId: "h1",
         path: "src/imports.ts",
         coverage: "normal",
         lenses: ["lang/typescript", "core/code-review", "core/tests"],
-        surroundingContextHints: [],
         reason: "import update"
       }]
     };
@@ -4728,7 +4153,7 @@ describe("phase 5 pipeline regressions", () => {
   it("keeps unrelated simple packets on the no-tool profile in a large change", async () => {
     const files = Array.from({ length: 100 }, (_, index) => fakeDiffFile(`src/module-${index}.ts`, `"step ${index}"`));
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
+      diffUnderstanding: { declaredIntent: "test intent" },
       coverage: files.map((file) => ({
         hunkId: file.hunks[0]!.id,
         path: file.path,
@@ -4795,50 +4220,6 @@ describe("phase 5 pipeline regressions", () => {
       expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
       if (toolSurface === "six") expect(built.prompt).not.toContain("read_diff_blocks");
     }
-  });
-
-  it("retreats at capped attention notes and preserves a below-cap credential example in Stage 7", async () => {
-    const credential = "sk-" + "A1b2".repeat(8);
-    const registered = "registeredValue  secondComponent";
-    const marker = "[... content truncated to fit packet context budget ...]";
-    const prefix = "x".repeat(229);
-    const sharedPrefix = prefix + ".";
-    const focusNotes = [`  Compare \t ${credential}   as a whole.  `,
-      `${sharedPrefix} ${credential} ${"y".repeat(320)}`,
-      `${sharedPrefix}  ${registered} ${"z".repeat(320)}`];
-    const plan = fakePlan();
-    registerSecret(registered);
-    try {
-      const [packet] = await buildReviewPackets({ ...plan, coverage: [{ ...plan.coverage[0]!, reason: "", focusNotes }] },
-        [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")], fakeRepositoryIndex(),
-        nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
-      // Both long notes remain assigned even when their protected prefixes match.
-      const expected = [`Compare ${credential} as a whole.`, `${sharedPrefix} ${marker}`, `${sharedPrefix} ${marker}`];
-      expect(packet!.attentionNotes).toEqual(expected);
-      const prompt = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet: packet! }).prompt;
-      expect(prompt).toContain(expected[0]);
-      expect(prompt).not.toContain("registeredValue");
-      expect(prompt).not.toContain(`${sharedPrefix} ${credential.slice(0, 8)}`);
-    } finally {
-      clearRegisteredSecretsForTests();
-    }
-  });
-
-  it("keeps auxiliary context dropped when a credential retreat would make it fit a whole-file packet", async () => {
-    const fullSource = "whole-file source\n" + "x".repeat(6_500);
-    const credential = "sk-" + "A1b2".repeat(600);
-    const plan = fakePlan();
-    plan.coverage[0]!.surroundingContextHints = [{ kind: "enclosing_symbol", path: "app.ts", lineRange: [1, 1],
-      reason: "Inspect auxiliary source", expectedUse: "packet_context" }];
-    const tools = { ...fakeTools(fullSource), readRange: async (_path: string, _start: number, end: number) => ({
-      text: end === 1 ? "ALTERNATIVE_SOURCE " + credential : fullSource,
-      meta: { backend: "text" as const, precision: "exact" as const, degraded: false }
-    }) };
-    const [packet] = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "whole-file")],
-      fakeRepositoryIndex(tools), nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
-    expect(packet).toMatchObject({ kind: "whole-file",
-      contextLoss: expect.arrayContaining(["auxiliary packet context omitted to preserve complete whole-file content"]) });
-    expect(packet!.contextText).toBe(`Whole file content for app.ts:\n${fullSource}`);
   });
 
   it("offers scoped read_change and read_diff_blocks to default review and verification", async () => {
@@ -5354,609 +4735,6 @@ describe("phase 5 pipeline regressions", () => {
     expect(budget.stopped).toBe(true);
   });
 
-  it("passes a compact replacement schema-repair prompt to the planner runner", async () => {
-    let repairPrompt = "";
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        expect(request.stage).toBe(5);
-        expect(request.schemaRepair?.replaceConversation).toBe(true);
-        expect(request.schemaRepair?.failAfterRepair).toBe(false);
-        repairPrompt = request.schemaRepair?.buildPrompt?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "Stage 5 planner responses must call submit_plan exactly once; received 2 submit_plan calls.",
-          submitCalls: [
-            {
-              id: "submit-a",
-              arguments: {
-                diffUnderstanding: { declaredIntent: "partial", inferredBehavior: "partial" },
-                coverage: []
-              }
-            },
-            {
-              id: "submit-b",
-              arguments: {
-                diffUnderstanding: { declaredIntent: "partial", inferredBehavior: "partial" },
-                coverage: []
-              }
-            }
-          ],
-          extraToolNames: ["read_range"]
-        }) ?? "";
-        return fakePlan("app.ts") as T;
-      }
-    };
-
-    await runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [],
-      skills: []
-    });
-
-    expect(repairPrompt).toContain("exactly once");
-    expect(repairPrompt).toContain("submit-a");
-    expect(repairPrompt).toContain("submit-b");
-    expect(repairPrompt).toContain("read_range");
-    expect(repairPrompt).toContain("planner-repair-dossier");
-    expect(repairPrompt).toContain("\"hunkId\": \"h1\"");
-    expect(repairPrompt).not.toContain("+changed");
-  });
-
-  it("builds the deterministic default plan when the planner call fails recoverably", async () => {
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async () => {
-        throw new CodegenieError("llm_schema_invalid", "model did not call submit_plan", { recoverable: true });
-      }
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.degradedPlanning).toBe(true);
-    expect(result.plan.coverage.length).toBeGreaterThan(0);
-  });
-
-  it("fails the run when the planner hits a provider-wide outage or an unrecoverable failure", async () => {
-    const outageRunner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async () => {
-        throw new CodegenieError("llm_call_failed", "LLM provider call failed", {
-          recoverable: true,
-          context: { reason: "transient_error" }
-        });
-      }
-    };
-    await expect(
-      runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-        runner: outageRunner,
-        promptBuilder: fakePromptBuilder(),
-        lenses: [],
-        skills: []
-      })
-    ).rejects.toMatchObject({ code: "llm_call_failed", context: { reason: "transient_error" } });
-
-    const authRunner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async () => {
-        throw new CodegenieError("llm_call_failed", "LLM provider authentication failed", { recoverable: false });
-      }
-    };
-    await expect(
-      runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-        runner: authRunner,
-        promptBuilder: fakePromptBuilder(),
-        lenses: [],
-        skills: []
-      })
-    ).rejects.toMatchObject({ code: "llm_call_failed", recoverable: false });
-  });
-
-  it("recovers repaired planner submits by stripping extra root keys", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const repairedPlan = {
-      ...fakePlan("app.ts"),
-      reviewEmphasis: [{
-        summary: "changed value feeds caller contract",
-        basis: ["app.ts changes value handling"],
-        files: ["app.ts"],
-        symbols: ["value"],
-        suggestedLenses: ["core/code-review"]
-      }],
-      reason: "extra repair note"
-    };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        expect(request.stage).toBe(5);
-        const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "root: must not have additional properties",
-          submitCalls: [{ id: "submit-plan-repair", arguments: repairedPlan }],
-          extraToolNames: [],
-          schemaRepairUsed: true
-        });
-        expect(recovered).toBeDefined();
-        expect(Object.prototype.hasOwnProperty.call(recovered ?? {}, "reason")).toBe(false);
-        expect(Object.prototype.hasOwnProperty.call(recovered ?? {}, "reviewEmphasis")).toBe(false);
-        expect(recovered).toMatchObject({
-          diffUnderstanding: repairedPlan.diffUnderstanding,
-          coverage: repairedPlan.coverage
-        });
-        return recovered as T;
-      }
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), {
-      ...nullTelemetry(),
-      event: (event) => events.push(event)
-    }, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-
-    expect(result.degradedPlanning).toBe(false);
-    expect(result.plan.coverage).toEqual(repairedPlan.coverage);
-    expect(events).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        stage: 5,
-        message: "planner_schema_recovery_stripped_root_keys",
-        data: expect.objectContaining({
-          strippedKeys: ["reason", "reviewEmphasis"],
-          invalidSubmitCallCount: 1,
-          schemaRepairUsed: true,
-          recoveredRootKeys: 2
-        })
-      })
-    ]));
-    expect(result.plan.plannerRecovery).toMatchObject({
-      usedDeterministicRecovery: true,
-      usedSchemaRepair: true,
-      invalidSubmitCallCount: 1,
-      strippedRootKeys: ["reason", "reviewEmphasis"],
-      sparseRecoveredPlan: false,
-      degraded: false
-    });
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      message: "planner_recovery_summary",
-      data: expect.objectContaining({
-        usedDeterministicRecovery: true,
-        firstSubmitValid: false,
-        sparseRecoveredPlan: false
-      })
-    }));
-  });
-
-  it.each([
-    { name: "clean sparse" },
-    { name: "missing reason only", missingReason: true },
-    { name: "missing reason, misplaced root and nested bookkeeping", missingReason: true, misplacedRoot: true },
-    { name: "missing reason and invalid coverage", missingReason: true, invalidCoverage: true },
-    { name: "present invalid reason", invalidReason: true }
-  ])("preserves planner validation and safety coverage for $name", async ({ missingReason, misplacedRoot, invalidCoverage, invalidReason }) => {
-    const plan = fakePlan();
-    const { reason, ...decision } = plan.coverage[0]!;
-    const focusNotes = ["Inspect the caller's input guard."];
-    const initial = {
-      diffUnderstanding: { ...plan.diffUnderstanding, ...(misplacedRoot ? { totalHunks: 5 } : {}) },
-      coverage: [{ ...decision, focusNotes, ...(missingReason ? {} : { reason: invalidReason ? "" : reason }),
-        ...(invalidCoverage ? { coverage: "wrong" } : {}) }],
-      ...(misplacedRoot ? { reason: "misplaced reason" } : {})
-    };
-    const messages = [assistantMessage([toolCall("initial", "submit_plan", initial)])];
-    const needsRepair = invalidCoverage || invalidReason;
-    if (needsRepair) {
-      messages.push(assistantMessage([toolCall("repair", "submit_plan", { coverage: [{ coverage: "normal", reason }] })]));
-    }
-    const adapter = { ...scriptedPiAdapter(messages), validateToolCall };
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const telemetry = { ...nullTelemetry(), event: (event: (typeof events)[number]) => { events.push(event); } };
-    const cfg = config();
-    const runner = createPiRunner({ llmConfig: cfg.llm, telemetry,
-      logger: { debug() {}, info() {}, warn() {}, error() {} }, runSignal: new AbortController().signal,
-      adapter, hooks: { checkpoint: () => "ok", onUsage() {} } });
-    const paths = ["app.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
-    const dossier = fakeDossier(paths);
-    const result = await runPlanner(dossier, cfg, telemetry, {
-      runner, promptBuilder: fakePromptBuilder(), skills: [],
-      lenses: [{ id: "core/code-review", title: "Core", description: "core", skillIds: [],
-        enabledByDefault: true, enabled: true, languages: [] }]
-    });
-
-    expect(events.filter(event => event.message === "model_call_started" && event.stage === 5)).toHaveLength(needsRepair ? 2 : 1);
-    expect(events.some(event => event.message === "planner_schema_repair_scheduled")).toBe(Boolean(needsRepair));
-    expect(events.filter(event => event.message === "planner_recovery_missing_reasons_defaulted").map(event => event.data))
-      .toEqual(missingReason ? [{ count: 1 }] : []);
-    expect(result.plan.diffUnderstanding).toEqual(plan.diffUnderstanding);
-    expect(result.plan.coverage[0]).toMatchObject({ hunkId: "h1", coverage: "normal", focusNotes,
-      reason: missingReason && !needsRepair ? "default_coverage_missing_planner_reason" : reason });
-    const recoveredSparsePlan = missingReason || invalidReason;
-    expect(result.degradedPlanning).toBe(Boolean(recoveredSparsePlan));
-    expect(result.plan.coverage.slice(1).map(entry => [entry.hunkId, entry.coverage])).toEqual(recoveredSparsePlan
-      ? dossier.hunkIndex.slice(1).map(entry => [entry.hunkIds[0], "deep"]) : []);
-    if (missingReason && !needsRepair) {
-      expect(result.plan.plannerRecovery).toMatchObject({ usedDeterministicRecovery: true, usedSchemaRepair: false,
-        strippedRootKeys: misplacedRoot ? ["reason"] : [], safetyCoverageApplied: { upgradedHunks: 4 } });
-    }
-    const files = paths.map((path, index) => {
-      const file = fakeDiffFile(path);
-      file.hunks[0]!.id = dossier.hunkIndex[index]!.hunkIds[0]!;
-      return file;
-    });
-    const packets = await buildReviewPackets(result.plan, files, [], fakeRepositoryIndex(), telemetry,
-      { config: cfg, enabledLenses: [] });
-    expect(packets.flatMap(packet => packet.hunks.map(hunk => hunk.hunkId)).sort()).toEqual(dossier.hunkIndex.flatMap(entry => entry.hunkIds));
-    expect(packets.flatMap(packet => packet.attentionNotes)).not.toContain("default_coverage_missing_planner_reason");
-  });
-
-  it.each([false, true])("keeps authored duplicate attention without the placeholder (missing reason first: %s)", async (missingFirst) => {
-    const plan = fakePlan();
-    const { reason, ...decision } = plan.coverage[0]!;
-    const incomplete = { ...decision, coverage: "deep", focusNotes: ["Inspect the caller."] };
-    const authored = { ...decision, reason };
-    const rawPlan = { diffUnderstanding: plan.diffUnderstanding,
-      coverage: missingFirst ? [incomplete, authored] : [authored, incomplete] };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      async runStructured<T>(request: LlmStructuredRequest<T>) {
-        const recovered = request.schemaRepair?.recoverInvalidSubmit?.({ stage: 5, submitTool: "submit_plan",
-          error: "missing coverage reason", submitCalls: [{ id: "initial", arguments: rawPlan }],
-          extraToolNames: [], schemaRepairUsed: false });
-        expect(recovered).toBeDefined();
-        return recovered as T;
-      }
-    };
-    const cfg = config();
-    const telemetry = nullTelemetry();
-    const lenses = [{ id: "core/code-review", title: "Core", description: "core", skillIds: [],
-      enabledByDefault: true, enabled: true, languages: [] }];
-    const { plan: recovered } = await runPlanner(fakeDossier(["app.ts"]), cfg, telemetry, {
-      runner, promptBuilder: fakePromptBuilder(), skills: [], lenses
-    });
-    expect(recovered.coverage[0]).toMatchObject({ coverage: "deep", reason: expect.stringContaining(reason) });
-    const [packet] = await buildReviewPackets(recovered, [fakeDiffFile("app.ts")], [], fakeRepositoryIndex(), telemetry,
-      { config: cfg, enabledLenses: lenses.map(lens => lens.id) });
-    expect(packet!.attentionNotes.some(note => note.includes(reason))).toBe(true);
-    expect(packet!.attentionNotes.join("\n")).not.toContain("default_coverage_missing_planner_reason");
-  });
-
-  it("recovers a root plan string wrapper before planner schema repair", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const wrappedPlan = fakePlan("app.ts");
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        expect(request.stage).toBe(5);
-        const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "root: required property diffUnderstanding is missing",
-          submitCalls: [{ id: "submit-plan-wrapped-string", arguments: { plan: JSON.stringify(wrappedPlan) } }],
-          extraToolNames: [],
-          schemaRepairUsed: false
-        });
-        expect(recovered).toMatchObject(wrappedPlan);
-        return recovered as T;
-      }
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), {
-      ...nullTelemetry(),
-      event: (event) => events.push(event)
-    }, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-
-    expect(result.degradedPlanning).toBe(false);
-    expect(result.plan.coverage).toEqual(wrappedPlan.coverage);
-    expect(result.plan.plannerRecovery).toMatchObject({
-      usedSchemaRepair: false,
-      usedDeterministicRecovery: true,
-      firstSubmitValid: false,
-      unwrappedPlanStringCount: 1,
-      unwrappedPlanObjectCount: 0,
-      invalidSubmitCallCount: 1,
-      recoveredRootKeys: 2,
-      sparseRecoveredPlan: false,
-      degraded: false
-    });
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      message: "planner_schema_unwrapped_plan_string",
-      data: expect.objectContaining({
-        submitCallId: "submit-plan-wrapped-string",
-        schemaRepairUsed: false,
-        recoveredRootKeys: 2
-      })
-    }));
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      message: "planner_recovery_summary",
-      data: expect.objectContaining({
-        unwrappedPlanStringCount: 1,
-        firstSubmitValid: false
-      })
-    }));
-  });
-
-  it("recovers a root plan object wrapper before planner schema repair", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const wrappedPlan = fakePlan("app.ts");
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "root: must not have additional properties",
-          submitCalls: [{ id: "submit-plan-wrapped-object", arguments: { plan: wrappedPlan } }],
-          extraToolNames: [],
-          schemaRepairUsed: false
-        });
-        expect(recovered).toMatchObject(wrappedPlan);
-        return recovered as T;
-      }
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), {
-      ...nullTelemetry(),
-      event: (event) => events.push(event)
-    }, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.degradedPlanning).toBe(false);
-    expect(result.plan.plannerRecovery).toMatchObject({
-      usedDeterministicRecovery: true,
-      firstSubmitValid: false,
-      unwrappedPlanStringCount: 0,
-      unwrappedPlanObjectCount: 1,
-      invalidSubmitCallCount: 1
-    });
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      message: "planner_schema_unwrapped_plan_object",
-      data: expect.objectContaining({ submitCallId: "submit-plan-wrapped-object" })
-    }));
-  });
-
-  it("applies bounded safety coverage when recovered planner output omits source hunks (#84)", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const baseDossier = fakeDossier(["a.ts", "b.ts", "c.ts", "README.md"]);
-    const dossier: PlannerDossier = {
-      ...baseDossier,
-      files: baseDossier.files.map((file, index) => {
-        if (file.path === "README.md") {
-          return { ...file, language: "markdown", testStatus: "unknown" as const };
-        }
-        return {
-          ...file,
-          hunks: file.hunks.map((hunk) => ({
-            ...hunk,
-            symbolFacts: {
-              path: file.path,
-              hunkId: hunk.hunkId,
-              enclosingSymbol: `changed${String(index + 1)}`,
-              symbolKind: "function" as const,
-              symbolRange: [1, 3] as [number, number],
-              changedLines: [1],
-              changedLinesSide: "new" as const,
-              source: "tree-sitter" as const,
-              confidence: "syntactic" as const
-            }
-          }))
-        };
-      })
-    };
-    const repairedPlan: ReviewPlan & { focusNotes?: string[] } = {
-      diffUnderstanding: { declaredIntent: "repair", inferredBehavior: "repair" },
-      coverage: [{
-        hunkId: "h4",
-        path: "README.md",
-        coverage: "light",
-        lenses: ["core/code-review"],
-        surroundingContextHints: [],
-        reason: "docs note"
-      }],
-      focusNotes: ["misplaced global note"]
-    };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        const recovered = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "root: must not have additional properties",
-          submitCalls: [{ id: "submit-plan-repair", arguments: repairedPlan }],
-          extraToolNames: [],
-          schemaRepairUsed: true
-        });
-        expect(recovered).toBeDefined();
-        return recovered as T;
-      }
-    };
-
-    const result = await runPlanner(dossier, config(), {
-      ...nullTelemetry(),
-      event: (event) => events.push(event)
-    }, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-
-    expect(result.degradedPlanning).toBe(true);
-    expect(result.plan.coverage.map((decision) => [decision.hunkId, decision.coverage])).toEqual([
-      ["h4", "light"],
-      ["h1", "deep"],
-      ["h2", "deep"],
-      ["h3", "deep"]
-    ]);
-    expect(result.plan.plannerRecovery).toMatchObject({
-      usedDeterministicRecovery: true,
-      usedSchemaRepair: true,
-      emptySubmitCount: 0,
-      invalidSubmitCallCount: 1,
-      misplacedRootKeys: ["focusNotes"],
-      sparseRecoveredPlan: true,
-      degraded: true,
-      reviewableSourceHunks: 3,
-      explicitSourceCoverageEntries: 0,
-      safetyCoverageApplied: {
-        upgradedHunks: 3
-      }
-    });
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      message: "planner_recovered_sparse_plan"
-    }));
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      message: "planner_degraded_safety_coverage_applied",
-      data: expect.objectContaining({ upgradedHunks: 3, reviewableSourceHunks: 3 })
-    }));
-    // #84: no packets exist at planning time, so no packet count is claimed.
-    expect(result.plan.plannerRecovery?.safetyCoverageApplied).not.toHaveProperty("upgradedPackets");
-    expect(events.find((event) => event.message === "planner_degraded_safety_coverage_applied")?.data).not.toHaveProperty("upgradedPackets");
-  });
-
-  it("does not recover planner submits that are missing required roots", async () => {
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        const recoveredMissingSubmit = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "Stage 5 planner responses must call submit_plan exactly once; received 0 submit_plan calls.",
-          submitCalls: [],
-          extraToolNames: [],
-          schemaRepairUsed: false
-        });
-        const recoveredMultipleSubmit = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "Stage 5 planner responses must call submit_plan exactly once; received 2 submit_plan calls.",
-          submitCalls: [
-            { id: "submit-a", arguments: fakePlan("app.ts") },
-            { id: "submit-b", arguments: fakePlan("app.ts") }
-          ],
-          extraToolNames: [],
-          schemaRepairUsed: false
-        });
-        const recoveredEmpty = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "diffUnderstanding and coverage are required",
-          submitCalls: [{ id: "submit-empty", arguments: {} }],
-          extraToolNames: [],
-          schemaRepairUsed: false
-        });
-        const recoveredPartial = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "coverage is required",
-          submitCalls: [{
-            id: "submit-partial",
-            arguments: {
-              diffUnderstanding: { declaredIntent: "partial", inferredBehavior: "partial" },
-              reason: "extra note"
-            }
-          }],
-          extraToolNames: [],
-          schemaRepairUsed: true
-        });
-        expect(recoveredMissingSubmit).toBeUndefined();
-        expect(recoveredMultipleSubmit).toBeUndefined();
-        expect(recoveredEmpty).toBeUndefined();
-        expect(recoveredPartial).toBeUndefined();
-        return fakePlan("app.ts") as T;
-      }
-    };
-
-    await expect(runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [],
-      skills: []
-    })).resolves.toMatchObject({ degradedPlanning: false });
-  });
-
-  it("does not strip nested coverage fields during root-key recovery", async () => {
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        const recoveredNoRootDrift = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "coverage.0: must not have additional properties",
-          submitCalls: [{ id: "submit-nested-only", arguments: fakePlan("app.ts") }],
-          extraToolNames: [],
-          schemaRepairUsed: true
-        });
-        const recoveredNestedDrift = request.schemaRepair?.recoverInvalidSubmit?.({
-          stage: 5,
-          submitTool: "submit_plan",
-          error: "coverage.0: must not have additional properties",
-          submitCalls: [{
-            id: "submit-nested-extra",
-            arguments: {
-              ...fakePlan("app.ts"),
-              coverage: [{
-                ...(fakePlan("app.ts").coverage[0] as NonNullable<ReviewPlan["coverage"][number]>),
-                extraNestedNote: "must remain for schema validation to reject"
-              }],
-              reason: "extra root note"
-            }
-          }],
-          extraToolNames: [],
-          schemaRepairUsed: true
-        }) as { coverage?: Array<Record<string, unknown>> } | undefined;
-
-        expect(recoveredNoRootDrift).toBeUndefined();
-        expect(Object.prototype.hasOwnProperty.call(recoveredNestedDrift ?? {}, "reason")).toBe(false);
-        expect(recoveredNestedDrift?.coverage?.[0]?.extraNestedNote).toBe("must remain for schema validation to reject");
-        return fakePlan("app.ts") as T;
-      }
-    };
-
-    await expect(runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [],
-      skills: []
-    })).resolves.toMatchObject({ degradedPlanning: false });
-  });
-
   it("runs simple Stage 7 packets as no-tool review and convert calls", async () => {
     let reviewCalls = 0;
     let convertCalls = 0;
@@ -6055,12 +4833,6 @@ describe("phase 5 pipeline regressions", () => {
     const review = await runReview({ mode: "branch", branchName: "feature" }, config(), {
       repoRoot: repo, runArtifactDir,
       runner: { runText: async () => ({ text: "Review findings.", investigationRounds: 0 }), runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        if (request.stage === 5) {
-          const dossier = extractPromptJson<PlannerDossier>(request.prompt, "planner-dossier");
-          return { diffUnderstanding: { declaredIntent: "fixture", inferredBehavior: "fixture" }, coverage: dossier!.files.flatMap(file => file.hunks.map(hunk => ({
-            hunkId: hunk.hunkId, path: file.path, coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "review"
-          }))) } as T;
-        }
         if (request.stage === 7) throw new CodegenieError("llm_schema_invalid", "required submission invalid after recovery", { recoverable: true });
         return { summary: "Everything looks good", composedFindings: [] } as T;
       } }
@@ -6086,24 +4858,7 @@ describe("phase 5 pipeline regressions", () => {
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-runs-")), "run-budget-coverage");
     const adapter: PiAiAdapter = {
       resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
-      complete: async (_model, context) => {
-        const prompt = String((context.messages[0] as { content?: unknown }).content ?? "");
-        if (prompt.includes("submit_plan")) {
-          const dossier = extractPromptJson<PlannerDossier>(prompt, "planner-dossier");
-          return assistantMessage([toolCall("submit-plan", "submit_plan", {
-            diffUnderstanding: { declaredIntent: "budget test", inferredBehavior: "budget test" },
-            coverage: (dossier?.files ?? []).flatMap((file) =>
-              file.hunks.map((hunk) => ({
-                hunkId: hunk.hunkId,
-                path: file.path,
-                coverage: "normal",
-                lenses: ["core/code-review"],
-                surroundingContextHints: [],
-                reason: "review"
-              }))
-            )
-          })]);
-        }
+      complete: async () => {
         return assistantMessage([toolCall("submit-composition", "submit_composition", { summary: "No credible findings.", composedFindings: [] })]);
       },
       validateToolCall: (_tools, call) => call.arguments
@@ -6113,7 +4868,7 @@ describe("phase 5 pipeline regressions", () => {
       { mode: "branch", branchName: "feature" },
       {
         ...config(),
-        review: { ...config().review, maxModelCalls: 2 },
+        review: { ...config().review, maxModelCalls: 1 },
         telemetry: { ...defaultConfig.telemetry, enabled: true, runDir: path.dirname(runArtifactDir) },
         llm: { provider: "scripted", model: "scripted-model", maxConcurrentCalls: 1 }
       },
@@ -6252,12 +5007,6 @@ describe("phase 5 pipeline regressions", () => {
       resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
       complete: async (_model, context) => {
         const toolNames = context.tools.map((tool) => tool.name);
-        if (toolNames.includes("submit_plan")) {
-          return assistantMessage([toolCall("submit-plan", "submit_plan", {
-            diffUnderstanding: { declaredIntent: "context pressure test", inferredBehavior: "context pressure test" },
-            coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "review" }]
-          })]);
-        }
         if (toolNames.includes("read_range")) {
           packetReviewCalls += 1;
           if (packetReviewCalls === 1) {
@@ -6309,140 +5058,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(finalReview).toContain("tool-budget rejection");
   });
 
-  it("greedily packs small planner roots into budget-sized chunks", async () => {
-    const promptRoots: string[] = [];
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        const dossier = JSON.parse(request.prompt) as PlannerDossier;
-        return {
-          diffUnderstanding: { declaredIntent: "chunk intent", inferredBehavior: dossier.compaction.chunkRoot ?? "single" },
-          coverage: dossier!.files.flatMap((file) =>
-            file.hunks.map((hunk) => ({
-              hunkId: hunk.hunkId,
-              path: file.path,
-              coverage: "normal",
-              lenses: [],
-              surroundingContextHints: [],
-              reason: "chunk test"
-            }))
-          )
-        } as T;
-      }
-    };
-    const promptBuilder = {
-      ...fakePromptBuilder(),
-      renderDossier: (dossier: PlannerDossier) => {
-        if (dossier.compaction.level !== "chunked") {
-          return "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1);
-        }
-        return dossier.compaction.chunkRoot === "pkg-a+pkg-b+pkg-c"
-          ? "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1)
-          : dossier.files.length <= 2
-          ? "chunked"
-          : "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1);
-      },
-      buildPlannerPrompt: ({ dossier }: { dossier: PlannerDossier }) => {
-        promptRoots.push(dossier.compaction.chunkRoot ?? "single");
-        return { prompt: JSON.stringify(dossier), templateVersion: "test", untrustedBlockCount: 0 };
-      }
-    };
-
-    const result = await runPlanner(fakeDossier(["pkg-a/a.ts", "pkg-b/b.ts", "pkg-c/c.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder,
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.chunked).toBe(true);
-    expect(promptRoots).toEqual(["pkg-a+pkg-b", "pkg-c"]);
-    expect(result.plan.coverage.map((decision) => decision.hunkId).sort()).toEqual(["h1", "h2", "h3"]);
-    expect(result.plannerCoverage).toEqual({
-      submittedEntries: 3,
-      acceptedEntries: 3,
-      acceptedUniqueHunks: 3,
-      rejectedUnknownHunk: 0
-    });
-  });
-
-  it("splits oversized planner roots by subdirectory and file before compaction", async () => {
-    const promptRoots: string[] = [];
-    const omittedCounts: number[] = [];
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        const dossier = JSON.parse(request.prompt) as PlannerDossier;
-        promptRoots.push(dossier.compaction.chunkRoot ?? "single");
-        omittedCounts.push(dossier.compaction.omitted.length);
-        return {
-          diffUnderstanding: { declaredIntent: "chunk intent", inferredBehavior: dossier.compaction.chunkRoot ?? "single" },
-          coverage: dossier!.files.flatMap((file) =>
-            file.hunks.map((hunk) => ({
-              hunkId: hunk.hunkId,
-              path: file.path,
-              coverage: "normal",
-              lenses: [],
-              surroundingContextHints: [],
-              reason: "chunk test"
-            }))
-          )
-        } as T;
-      }
-    };
-    const promptBuilder = {
-      ...fakePromptBuilder(),
-      renderDossier: (dossier: PlannerDossier) => {
-        if (dossier.compaction.level !== "chunked") {
-          return "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1);
-        }
-        const root = dossier.compaction.chunkRoot ?? "";
-        return root === "pkg" || root === "pkg/a" || root.includes("+")
-          ? "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1)
-          : "fits full detail";
-      },
-      buildPlannerPrompt: ({ dossier }: { dossier: PlannerDossier }) => ({
-        prompt: JSON.stringify(dossier),
-        templateVersion: "test",
-        untrustedBlockCount: 0
-      })
-    };
-
-    const result = await runPlanner(fakeDossier(["pkg/a/one.ts", "pkg/a/two.ts", "pkg/b/three.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder,
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.chunked).toBe(true);
-    expect(promptRoots).toEqual(["pkg/a/one.ts", "pkg/a/two.ts", "pkg/b"]);
-    expect(omittedCounts).toEqual([0, 0, 0]);
-    expect(result.plan.coverage.map((decision) => decision.hunkId).sort()).toEqual(["h1", "h2", "h3"]);
-  });
-
-  it("allows planner chunk artifacts when telemetry is enabled", async () => {
-    const repoRoot = mkdtempSync(path.join(tmpdir(), "codegenie-runs-"));
-    const telemetry = createRunTelemetry({
-      telemetryConfig: { ...defaultConfig.telemetry, enabled: true, runDir: ".codegenie/runs" },
-      idFactory: () => "chunk-artifact-test"
-    });
-    const attached = await telemetry.attachRunDirectory(repoRoot);
-
-    await telemetry.recorder.writeArtifact("planner-dossier-chunks.json", []);
-
-    expect(existsSync(path.join(attached.runDir, canonicalArtifactPath("planner-dossier-chunks.json")))).toBe(true);
-    expect(existsSync(path.join(attached.runDir, "planner-dossier-chunks.json"))).toBe(false);
-  });
-
-  it("omits run ids from planner prompts while keeping them in dossier artifacts", async () => {
-    const promptBuilder = createPromptBuilder(fakeLensRegistry());
-    const first = { ...fakeDossier(["app.ts"]), runId: "run-one-unique" };
-    const second = { ...fakeDossier(["app.ts"]), runId: "run-two-unique" };
-
-    expect(promptBuilder.renderDossier(first)).toEqual(promptBuilder.renderDossier(second));
-    expect(promptBuilder.renderDossier(first)).not.toContain("run-one-unique");
-    expect(promptBuilder.buildPlannerPrompt({ dossier: first, lenses: [], skills: [] }).prompt)
-      .toEqual(promptBuilder.buildPlannerPrompt({ dossier: second, lenses: [], skills: [] }).prompt);
-
+  it("keeps the run id in the dossier artifact", async () => {
     const artifacts = new Map<string, unknown>();
     const telemetry = {
       ...nullTelemetry(),
@@ -6464,602 +5080,8 @@ describe("phase 5 pipeline regressions", () => {
     expect(artifacts.get("planner-dossier.json")).toMatchObject({ runId: "artifact-run-id" });
   });
 
-  it("includes the context hint contract in planner prompts", () => {
-    const promptBuilder = createPromptBuilder(fakeLensRegistry());
-    const prompt = promptBuilder.buildPlannerPrompt({ dossier: fakeDossier(["app.ts"]), lenses: [], skills: [] }).prompt;
-
-    expect(prompt).toContain("Context hint contract");
-    expect(prompt).toContain("mechanical retrieval mode");
-    expect(prompt).toContain("kind:\"enclosing_symbol\"");
-    expect(prompt).toContain("kind:\"call_site\"");
-    expect(prompt).toContain("kind:\"line_range\"");
-    expect(prompt).toContain("symbol names the callee/helper/API whose callers or usages should be inspected");
-    expect(prompt).toContain("do not use call_site when the desired context is that symbol's own body");
-    expect(prompt).toContain("put semantic intent in reason");
-  });
-
-  it("keeps the Stage 5 prompt focused on object-argument scheduling", () => {
-    const promptBuilder = createPromptBuilder(fakeLensRegistry());
-    const prompt = promptBuilder.buildPlannerPrompt({ dossier: fakeDossier(["app.ts"]), lenses: [], skills: [] }).prompt;
-
-    expect(prompt).toContain("Build a lightweight coverage plan");
-    expect(prompt).toContain("Every changed file always lists its hunk IDs in hunkIndex");
-    expect(prompt).toContain("calling submit_plan exactly once with object arguments");
-    expect(prompt).toContain("Do not pass a JSON string");
-    expect(prompt).toContain("do not wrap the object in a plan field");
-    expect(prompt).toContain("Omit empty optional arrays");
-    expect(prompt).toContain("if there are no surroundingContextHints, omit that field or send an empty array");
-    expect(prompt).not.toContain("Omit empty arrays.");
-    expect(prompt).not.toContain("Do not return review questions");
-    expect(prompt).not.toContain("proof obligations");
-    expect(prompt).not.toContain("standalone reviewEmphasis");
-    expect(prompt).not.toContain("should not claim bugs exist");
-  });
-
-  it("projects planner dossiers as compact routing input while preserving routeable hunks", () => {
-    const longExcerpt = `+${"changed ".repeat(80)}`;
-    const longSignature = `export function routePayment(${Array.from({ length: 30 }, (_, index) => `arg${index}: string`).join(", ")})`;
-    const dossier: PlannerDossier = {
-      ...fakeDossier(["src/routine.ts", "src/critical.ts", "src/example.test.ts"]),
-      pr: {
-        title: "Planner projection",
-        body: "body ".repeat(700),
-        url: "https://example.test/pr/1",
-        baseRefName: "main",
-        headRefName: "feature"
-      },
-      commits: [{ sha: "abc123", title: "Refactor routing", body: "commit body ".repeat(200) }],
-      files: fakeDossier(["src/routine.ts", "src/critical.ts", "src/example.test.ts"]).files.map((file, index) => {
-        const hunk = file.hunks[0]!;
-        const symbolFacts = {
-          path: file.path,
-          hunkId: hunk.hunkId,
-          enclosingSymbol: index === 0 ? "routine" : "routePayment",
-          symbolKind: "function" as const,
-          symbolRange: [1, 80] as [number, number],
-          changedLines: Array.from({ length: 80 }, (_, line) => line + 1),
-          changedLinesSide: "new" as const,
-          signature: longSignature,
-          source: "tree-sitter" as const,
-          confidence: "syntactic" as const
-        };
-        if (index === 1) {
-          return {
-            ...file,
-            reviewPriority: "high" as const,
-            labels: ["payments"],
-            hunks: [{
-              ...hunk,
-              symbolFacts,
-              staticSignals: [{
-                ruleId: "generic-risk",
-                path: file.path,
-                line: 10,
-                side: "RIGHT" as const,
-                category: "correctness",
-                confidence: "medium" as const,
-                explanation: "risk ".repeat(80),
-                snippet: "snippet ".repeat(80)
-              }],
-              omittedSignalCount: 2,
-              excerpt: longExcerpt
-            }]
-          };
-        }
-        if (index === 2) {
-          return {
-            ...file,
-            testStatus: "test" as const,
-            hunks: [{ ...hunk, symbolFacts, excerpt: longExcerpt }]
-          };
-        }
-        return {
-          ...file,
-          hunks: [{ ...hunk, symbolFacts, excerpt: longExcerpt }]
-        };
-      })
-    };
-
-    const projection = plannerDossierPromptProjection(dossier) as {
-      runId?: string;
-      pr?: { body: string };
-      commits: Array<{ body: string }>;
-      files: Array<{ path: string; hunks: Array<Record<string, unknown>> }>;
-      promptProjection: Record<string, number | string>;
-    };
-    const promptHunks = projection.files.flatMap((file) => file.hunks.map((hunk) => ({ path: file.path, hunk })));
-
-    expect(projection.runId).toBeUndefined();
-    expect(promptHunks.map((entry) => entry.hunk.hunkId)).toEqual(["h1", "h2", "h3"]);
-    expect(promptHunks[0]?.hunk.detail).toBe("compact");
-    expect(promptHunks[1]?.hunk.detail).toBe("rich");
-    expect(promptHunks[2]?.hunk.detail).toBe("rich");
-    expect(String(promptHunks[0]?.hunk.excerpt)).toHaveLength(120);
-    expect((promptHunks[0]?.hunk.symbolFacts as Record<string, unknown>).path).toBeUndefined();
-    expect((promptHunks[1]?.hunk.symbolFacts as Record<string, unknown>).path).toBe("src/critical.ts");
-    expect(String((promptHunks[1]?.hunk.symbolFacts as Record<string, unknown>).signature)).toHaveLength(220);
-    expect(((promptHunks[1]?.hunk.staticSignals as Array<Record<string, unknown>>)[0]?.explanation as string).length)
-      .toBeLessThanOrEqual(180);
-    expect(projection.pr?.body.length).toBeLessThanOrEqual(1600);
-    expect(projection.commits[0]?.body.length).toBeLessThanOrEqual(500);
-    expect(projection.promptProjection).toMatchObject({
-      version: "planner-routing-v2",
-      indexedHunks: 3,
-      uniqueHunks: 3,
-      richHunks: 2,
-      compactHunks: 1,
-      staticSignalHunksPreserved: 1,
-      symbolFactsIncluded: 3,
-      highPriorityHunks: 1,
-      testHunks: 1,
-      labeledHunks: 1
-    });
-    expect(plannerDossierProjectionStats(dossier)).toMatchObject(projection.promptProjection);
-    expect(stableJson(projection).length).toBeLessThan(stableJson({ ...dossier, runId: undefined }).length);
-    expect(dossier.files[0]?.hunks[0]?.excerpt).toBe(longExcerpt);
-  });
-
-  it("emits planner projection telemetry before the Stage 5 model call", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const base = fakeDossier(["src/routine.ts", "src/example.test.ts"]);
-    const dossier: PlannerDossier = {
-      ...base,
-      files: base.files.map((file) =>
-        file.path.endsWith(".test.ts") ? { ...file, testStatus: "test" as const } : file
-      )
-    };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() =>
-        ({
-          diffUnderstanding: { declaredIntent: "projection telemetry", inferredBehavior: "projection telemetry" },
-          coverage: []
-        }) as T
-    };
-
-    await runPlanner(
-      dossier,
-      config(),
-      {
-        ...nullTelemetry(),
-        event: (event) => events.push(event)
-      },
-      {
-        runner,
-        promptBuilder: createPromptBuilder(fakeLensRegistry()),
-        lenses: [],
-        skills: []
-      }
-    );
-
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      level: "info",
-      message: "planner_prompt_projection",
-      data: expect.objectContaining({
-        rawDossierChars: expect.any(Number),
-        projectedDossierChars: expect.any(Number),
-        renderedPromptDossierChars: expect.any(Number),
-        indexedHunks: 2,
-        uniqueHunks: 2,
-        compactHunks: 1,
-        richHunks: 1
-      })
-    }));
-  });
-
-  it("keeps a path-associated hunk index through Run-A-sized full compaction", async () => {
-    const paths = Array.from({ length: 90 }, (_, index) => `pkg/file-${String(index + 1)}.ts`);
-    const base = fakeDossier(paths);
-    let nextHunk = 1;
-    const files = base.files.map((file, fileIndex) => {
-      const count = fileIndex < 33 ? 3 : 2;
-      const template = file.hunks[0]!;
-      const hunks = Array.from({ length: count }, (_, hunkIndex) => ({
-        ...template,
-        hunkId: `h${String(nextHunk++)}`,
-        oldStart: hunkIndex * 10 + 1,
-        newStart: hunkIndex * 10 + 1
-      }));
-      return { ...file, hunkCount: count, hunks };
-    });
-    const dossier: PlannerDossier = {
-      ...base,
-      files,
-      hunkIndex: files.map((file) => ({
-        path: file.path,
-        language: file.language,
-        hunkIds: file.hunks.map((hunk) => hunk.hunkId)
-      })),
-      totals: { ...base.totals, hunks: 213 }
-    };
-    const realBuilder = createPromptBuilder(fakeLensRegistry());
-    const forceFullCollapse = (candidate: PlannerDossier): string =>
-      candidate.files.length > 0
-        ? "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1)
-        : realBuilder.renderDossier(candidate);
-    const compacted = compactPlannerDossier(dossier, forceFullCollapse);
-
-    expect(compacted.files).toEqual([]);
-    expect(compacted.hunkIndex).toHaveLength(90);
-    expect(compacted.hunkIndex.flatMap((entry) => entry.hunkIds)).toHaveLength(213);
-    expect(compacted.directories.every((directory) => !("hunkIds" in directory))).toBe(true);
-    const projected = plannerDossierPromptProjection(compacted) as { hunkIndex: PlannerDossier["hunkIndex"] };
-    expect(projected.hunkIndex).toEqual(dossier.hunkIndex);
-
-    let submittedDossier: PlannerDossier | undefined;
-    const result = await runPlanner(dossier, config(), nullTelemetry(), {
-      runner: {
-        runStructured: async <T>() => ({
-          diffUnderstanding: { declaredIntent: "large plan", inferredBehavior: "large plan" },
-          coverage: (submittedDossier?.hunkIndex ?? []).flatMap((entry) => entry.hunkIds.map((hunkId) => ({
-            hunkId,
-            path: entry.path,
-            coverage: "normal",
-            lenses: [],
-            surroundingContextHints: [],
-            reason: "displayed id"
-          })))
-        }) as T
-      },
-      promptBuilder: {
-        ...fakePromptBuilder(),
-        renderDossier: forceFullCollapse,
-        buildPlannerPrompt: ({ dossier: promptDossier }: { dossier: PlannerDossier }) => {
-          submittedDossier = promptDossier;
-          return { prompt: JSON.stringify(promptDossier), templateVersion: "test", untrustedBlockCount: 1 };
-        }
-      },
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.plan.coverage).toHaveLength(213);
-    expect(result.plannerCoverage).toEqual({
-      submittedEntries: 213,
-      acceptedEntries: 213,
-      acceptedUniqueHunks: 213,
-      rejectedUnknownHunk: 0
-    });
-  });
-
-  it("planner fallback covers full hunks after dossier compaction clears prompt hunks", async () => {
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async () => {
-        throw new Error("planner unavailable");
-      }
-    };
-    const promptBuilder = {
-      ...fakePromptBuilder(),
-      renderDossier: (dossier: PlannerDossier) =>
-        dossier.files.some((file) => file.hunks.length > 0)
-          ? "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1)
-          : "fits"
-    };
-
-    const result = await runPlanner(fakeDossier(["pkg-a/a.ts", "pkg-a/b.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder,
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.degradedPlanning).toBe(true);
-    expect(result.plan.coverage.map((decision) => decision.hunkId).sort()).toEqual(["h1", "h2"]);
-    expect(result.plannerCoverage).toEqual({
-      submittedEntries: 0,
-      acceptedEntries: 0,
-      acceptedUniqueHunks: 0,
-      rejectedUnknownHunk: 0
-    });
-  });
-
-  it("degrades a planner chunk whose submission overflows the recovery inventory (#80)", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async () => {
-        throw new CodegenieError("llm_schema_invalid", "Recovery inventory budget exceeded; submission remains unresolved", { recoverable: false });
-      }
-    };
-    const promptBuilder = {
-      ...fakePromptBuilder(),
-      renderDossier: (dossier: PlannerDossier) => dossier.compaction.level === "chunked" ? "fits" : "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1),
-      buildPlannerPrompt: ({ dossier }: { dossier: PlannerDossier }) => ({
-        prompt: JSON.stringify(dossier),
-        templateVersion: "test",
-        untrustedBlockCount: 0
-      })
-    };
-
-    const result = await runPlanner(fakeDossier(["pkg-a/a.ts", "pkg-b/b.ts"]), config(), { ...nullTelemetry(), event: (event) => events.push(event) }, {
-      runner,
-      promptBuilder,
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.chunked).toBe(true);
-    expect(result.degradedPlanning).toBe(true);
-    expect(result.plan.coverage.map((decision) => decision.hunkId).sort()).toEqual(["h1", "h2"]);
-    expect(events.filter((event) => event.message === "planner chunk fallback used").length).toBeGreaterThan(0);
-    expect(events).toContainEqual(expect.objectContaining({ stage: 5, message: "stage_completed", data: expect.objectContaining({ degraded: true, chunked: true }) }));
-  });
-
-  it("closes stage 5 when an oversized dossier yields no planner chunks", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const promptBuilder = {
-      ...fakePromptBuilder(),
-      renderDossier: () => "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1)
-    };
-    const result = await runPlanner({ ...fakeDossier(["app.ts"]), files: [] }, config(), { ...nullTelemetry(), event: (event) => events.push(event) }, {
-      runner: { runStructured: async () => { throw new Error("planner must not be called"); } },
-      promptBuilder,
-      lenses: [],
-      skills: []
-    });
-    expect(result.degradedPlanning).toBe(true);
-    expect(events).toContainEqual(expect.objectContaining({ stage: 5, message: "stage_completed", data: expect.objectContaining({ degraded: true, chunks: 0 }) }));
-  });
-
-  it("chunk fallback covers full hunks when compacted chunks omit hunk detail", async () => {
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async () => {
-        throw new Error("chunk planner unavailable");
-      }
-    };
-    const promptBuilder = {
-      ...fakePromptBuilder(),
-      renderDossier: (dossier: PlannerDossier) => {
-        if (dossier.compaction.level !== "chunked") {
-          return "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1);
-        }
-        return dossier.files.some((file) => file.hunks.length > 0)
-          ? "x".repeat(MAX_DOSSIER_PROMPT_CHARS + 1)
-          : "fits";
-      },
-      buildPlannerPrompt: ({ dossier }: { dossier: PlannerDossier }) => ({
-        prompt: JSON.stringify(dossier),
-        templateVersion: "test",
-        untrustedBlockCount: 0
-      })
-    };
-
-    const result = await runPlanner(fakeDossier(["pkg-a/a.ts", "pkg-b/b.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder,
-      lenses: [],
-      skills: []
-    });
-
-    expect(result.chunked).toBe(true);
-    expect(result.degradedPlanning).toBe(true);
-    expect(result.plan.coverage.map((decision) => decision.hunkId).sort()).toEqual(["h1", "h2"]);
-  });
-
-  it("deduplicates conflicting planner coverage decisions before coverage aggregation", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const telemetry = {
-      ...nullTelemetry(),
-      event: (event: Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">) => {
-        events.push(event);
-      }
-    };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() =>
-        ({
-          diffUnderstanding: { declaredIntent: "duplicate hunk", inferredBehavior: "duplicate hunk" },
-          coverage: [
-            { hunkId: "h1", path: "app.ts", coverage: "skip", lenses: [], surroundingContextHints: [], reason: "skip duplicate" },
-            { hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "review duplicate" }
-          ]
-        }) as T
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), telemetry, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-    const coverage = aggregateRunCoverage(
-      result.plan,
-      [],
-      [{ packetId: "packet-1", lenses: ["core/code-review"], findings: [], followUpHints: [], uncertainties: [], status: "completed" }],
-      { incompleteCount: 0 },
-      nullTelemetry(),
-      { allFiles: fakeDiff().files, packets: [fakePacket()] }
-    );
-
-    expect(result.plan.coverage).toHaveLength(1);
-    expect(result.plannerCoverage).toEqual({
-      submittedEntries: 2,
-      acceptedEntries: 2,
-      acceptedUniqueHunks: 1,
-      rejectedUnknownHunk: 0
-    });
-    expect(result.plan.coverage[0]).toMatchObject({
-      hunkId: "h1",
-      coverage: "normal",
-      reason: expect.stringContaining("planner duplicate coverage decisions merged")
-    });
-    expect(coverage.reviewedHunks).toBe(1);
-    expect(coverage.skippedHunks).toBe(0);
-    expect(events.some((event) => event.message === "planner_conflicting_duplicate_hunk")).toBe(true);
-  });
-
-  it("normalizes hunk-scoped planner attention without global legacy emphasis", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const telemetry = {
-      ...nullTelemetry(),
-      event: (event: Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">) => {
-        events.push(event);
-      }
-    };
-    const baseDossier = fakeDossier(["app.ts"]);
-    const dossier: PlannerDossier = {
-      ...baseDossier,
-      hunkIndex: baseDossier.hunkIndex.map((entry) => ({ ...entry, oldPath: "old-app.ts" })),
-      files: baseDossier.files.map((file) => ({ ...file, oldPath: "old-app.ts" }))
-    };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() =>
-        ({
-          diffUnderstanding: { declaredIntent: "attention plan", inferredBehavior: "attention plan" },
-          coverage: [{
-            hunkId: "h1",
-            path: "app.ts",
-            coverage: "normal",
-            lenses: ["core/code-review", "missing/lens"],
-            surroundingContextHints: [],
-            reason: "review changed handler",
-            focusNotes: ["  app.ts changes handler, which returns a transformed amount  ", ""],
-            relatedSymbols: ["handler", "handler"],
-            relatedFiles: ["app.ts", "old-app.ts", "missing.ts"]
-          }]
-        }) as T
-    };
-
-    const result = await runPlanner(dossier, config(), telemetry, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-
-    expect(result.plan.coverage).toEqual([
-      expect.objectContaining({
-        hunkId: "h1",
-        lenses: ["core/code-review"],
-        focusNotes: ["app.ts changes handler, which returns a transformed amount"],
-        relatedSymbols: ["handler"],
-        relatedFiles: ["app.ts", "old-app.ts"]
-      })
-    ]);
-    expect(events).toEqual(expect.arrayContaining([
-      expect.objectContaining({ stage: 5, message: "planner_unknown_lens", lensId: "missing/lens" })
-    ]));
-  });
-
-  it("defaults omitted planner surrounding context hints to an empty list", async () => {
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() =>
-        ({
-          diffUnderstanding: { declaredIntent: "optional hints", inferredBehavior: "optional hints" },
-          coverage: [{
-            hunkId: "h1",
-            path: "app.ts",
-            coverage: "normal",
-            lenses: ["core/code-review"],
-            reason: "review changed handler"
-          }]
-        }) as T
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-
-    expect(result.plan.coverage).toEqual([
-      expect.objectContaining({
-        hunkId: "h1",
-        surroundingContextHints: []
-      })
-    ]);
-  });
-
-  it("reports the normal coverage fallback for a legacy planner skip", async () => {
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() =>
-        ({
-          diffUnderstanding: { declaredIntent: "invalid skip", inferredBehavior: "invalid skip" },
-          coverage: [
-            { hunkId: "h1", path: "app.ts", coverage: "skip", lenses: [], surroundingContextHints: [], reason: "   " }
-          ]
-        }) as T
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), nullTelemetry(), {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-    const packets = await buildReviewPackets(
-      result.plan,
-      [fakeDiffFile("app.ts")],
-      [fakeFacts("app.ts", "per-hunk")],
-      fakeRepositoryIndex(),
-      nullTelemetry(),
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-    const coverage = aggregateRunCoverage(
-      result.plan,
-      [],
-      [{ packetId: packets[0]?.id ?? "missing", lenses: ["core/code-review"], findings: [], followUpHints: [], uncertainties: [], status: "completed" }],
-      { incompleteCount: 0 },
-      nullTelemetry(),
-      { allFiles: fakeDiff().files, packets }
-    );
-
-    expect(result.plan.coverage[0]).toMatchObject({
-      hunkId: "h1",
-      coverage: "normal",
-      reason: "planner_skip_overridden"
-    });
-    expect(packets[0]?.hunks[0]?.plannerFallbackReason).toBe("planner_skip_overridden");
-    expect(coverage.reasons).toContain("app.ts: planner_skip_overridden");
-    expect(renderMarkdownReview({
-      summary: "Review completed.",
-      coverage,
-      findings: [],
-      summaryOnlyFindings: [],
-      needsHumanAttention: [],
-      noFindings: true
-    })).toContain("- app.ts: planner_skip_overridden");
-  });
-
-  it("treats omitted planner coverage as a quiet deterministic default", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const telemetry = {
-      ...nullTelemetry(),
-      event: (event: Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">) => {
-        events.push(event);
-      }
-    };
+  it("treats a hunk missing from the plan as a quiet deterministic default", async () => {
+    const telemetry = nullTelemetry();
     const file = fakeMultiHunkFile([
       { id: "h1", newStart: 1, content: "one" },
       { id: "h2", newStart: 10, content: "two" }
@@ -7071,8 +5093,7 @@ describe("phase 5 pipeline regressions", () => {
         path: "app.ts",
         coverage: "deep",
         lenses: ["core/code-review"],
-        surroundingContextHints: [],
-        reason: "explicit planner override"
+        reason: "explicit decision"
       }]
     };
 
@@ -7103,201 +5124,7 @@ describe("phase 5 pipeline regressions", () => {
 
     expect(packetHunks.map((hunk) => hunk.hunkId).sort()).toEqual(["h1", "h2"]);
     expect(packetHunks.find((hunk) => hunk.hunkId === "h1")?.plannerFallbackReason).toBeUndefined();
-    expect(events.some((event) => event.message === "planner_missing_coverage")).toBe(false);
-    expect(coverage.reasons.some((reason) => reason.includes("planner_missing_coverage") || reason.includes("default_coverage"))).toBe(false);
-  });
-
-  it("ignores unknown planner hunk ids without reducing deterministic packet coverage", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const telemetry = {
-      ...nullTelemetry(),
-      event: (event: Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">) => {
-        events.push(event);
-      }
-    };
-    const baseDossier = fakeDossier(["app.ts"]);
-    const dossier: PlannerDossier = {
-      ...baseDossier,
-      hunkIndex: [{ path: "app.ts", language: "typescript", hunkIds: ["h1", "h2"] }],
-      files: [
-        {
-          ...baseDossier.files[0]!,
-          hunkCount: 2,
-          hunks: [
-            {
-              hunkId: "h1",
-              header: "@@ -1 +1 @@",
-              oldStart: 1,
-              oldLines: 1,
-              newStart: 1,
-              newLines: 1,
-              changedNewLineNumbers: [1],
-              changedOldLineNumbers: [],
-              staticSignals: [],
-              omittedSignalCount: 0,
-              excerpt: "+one"
-            },
-            {
-              hunkId: "h2",
-              header: "@@ -10 +10 @@",
-              oldStart: 10,
-              oldLines: 1,
-              newStart: 10,
-              newLines: 1,
-              changedNewLineNumbers: [10],
-              changedOldLineNumbers: [],
-              staticSignals: [],
-              omittedSignalCount: 0,
-              excerpt: "+two"
-            }
-          ]
-        }
-      ],
-      totals: { ...baseDossier.totals, hunks: 2 }
-    };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() =>
-        ({
-          diffUnderstanding: { declaredIntent: "unknown hunk", inferredBehavior: "unknown hunk" },
-          coverage: [
-            { hunkId: "h1-suffix", path: "app.ts", coverage: "skip", lenses: [], surroundingContextHints: [], reason: "bad model hunk id" },
-            { hunkId: "h2", path: "app.ts", coverage: "deep", lenses: ["core/code-review"], surroundingContextHints: [], reason: "valid override" }
-          ]
-        }) as T
-    };
-    const file = fakeMultiHunkFile([
-      { id: "h1", newStart: 1, content: "one" },
-      { id: "h2", newStart: 10, content: "two" }
-    ]);
-
-    const result = await runPlanner(dossier, config(), telemetry, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{
-        id: "core/code-review",
-        title: "Core",
-        description: "core",
-        skillIds: [],
-        enabledByDefault: true,
-        enabled: true,
-        languages: []
-      }],
-      skills: []
-    });
-    const packets = await buildReviewPackets(
-      result.plan,
-      [file],
-      [fakeFacts("app.ts", "per-hunk")],
-      fakeRepositoryIndex(),
-      telemetry,
-      { config: config(), enabledLenses: ["core/code-review"] }
-    );
-    const packetHunks = packets.flatMap((packet) => packet.hunks);
-
-    expect(result.plan.coverage.map((decision) => decision.hunkId)).toEqual(["h2"]);
-    expect(result.plannerCoverage).toEqual({
-      submittedEntries: 2,
-      acceptedEntries: 1,
-      acceptedUniqueHunks: 1,
-      rejectedUnknownHunk: 1
-    });
-    expect(packetHunks.map((hunk) => hunk.hunkId).sort()).toEqual(["h1", "h2"]);
-    expect(packetHunks.find((hunk) => hunk.hunkId === "h2")?.plannerFallbackReason).toBeUndefined();
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      level: "warn",
-      message: "planner_unknown_hunk",
-      data: expect.objectContaining({ hunkId: "h1-suffix" })
-    }));
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      level: "warn",
-      message: "planner_coverage_lost",
-      data: expect.objectContaining({ submittedEntries: 2, acceptedEntries: 1, rejectedUnknownHunk: 1 })
-    }));
-  });
-
-  it("uses hunk-index language when overriding a legacy skip for compacted hunks", async () => {
-    const dossier = fakeDossier(["app.ts"]);
-    const compacted: PlannerDossier = {
-      ...dossier,
-      files: dossier.files.map((file) => ({ ...file, hunks: [] })),
-      directories: [
-        {
-          root: ".",
-          fileCount: 1,
-          hunkCount: 1,
-          changedLines: 1,
-          languages: ["typescript"],
-          labels: [],
-          maxReviewPriority: "normal",
-          testFileCount: 0,
-          representativePaths: ["app.ts"]
-        }
-      ],
-      compaction: { level: "compacted", omitted: [{ what: "per-hunk detail", count: 1, reason: "test" }] }
-    };
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() =>
-        ({
-          diffUnderstanding: { declaredIntent: "invalid skip", inferredBehavior: "invalid skip" },
-          coverage: [
-            { hunkId: "h1", path: "app.ts", coverage: "skip", lenses: [], surroundingContextHints: [], reason: " " }
-          ]
-        }) as T
-    };
-
-    const result = await runPlanner(compacted, config(), nullTelemetry(), {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [
-        { id: "core/code-review", title: "Core", description: "core", skillIds: [], enabledByDefault: true, enabled: true, languages: [] },
-        { id: "lang/typescript", title: "TS", description: "ts", skillIds: [], enabledByDefault: true, enabled: true, languages: ["typescript"] }
-      ],
-      skills: []
-    });
-
-    expect(result.plan.coverage[0]).toMatchObject({
-      hunkId: "h1",
-      coverage: "normal",
-      lenses: ["core/code-review", "lang/typescript"],
-      reason: "planner_skip_overridden"
-    });
-  });
-
-  it("reports total planner coverage loss as an error without manufacturing fallback submissions", async () => {
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() => ({
-        diffUnderstanding: { declaredIntent: "bad id", inferredBehavior: "bad id" },
-        coverage: [{
-          hunkId: "app.ts",
-          path: "app.ts",
-          coverage: "deep",
-          lenses: [],
-          surroundingContextHints: [],
-          reason: "path substituted for id"
-        }]
-      }) as T
-    };
-
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), {
-      ...nullTelemetry(),
-      event: (event) => events.push(event)
-    }, { runner, promptBuilder: fakePromptBuilder(), lenses: [], skills: [] });
-
-    expect(result.plan.coverage).toEqual([]);
-    expect(result.plannerCoverage).toEqual({
-      submittedEntries: 1,
-      acceptedEntries: 0,
-      acceptedUniqueHunks: 0,
-      rejectedUnknownHunk: 1
-    });
-    expect(events).toContainEqual(expect.objectContaining({
-      level: "error",
-      message: "planner_coverage_lost",
-      data: expect.objectContaining({ submittedEntries: 1, acceptedEntries: 0, rejectedUnknownHunk: 1 })
-    }));
+    expect(coverage.reasons.some((reason) => reason.includes("default_coverage"))).toBe(false);
   });
 
   it("records a verifier recovery-inventory overflow as an incomplete verdict, not a run failure (#80)", async () => {
@@ -7311,134 +5138,9 @@ describe("phase 5 pipeline regressions", () => {
     expect(result.incompleteCount).toBe(1);
   });
 
-  it("degrades to the default plan when the planner submission overflows the recovery inventory (#80)", async () => {
-    const overflow = new CodegenieError("llm_schema_invalid", "Recovery inventory budget exceeded; submission remains unresolved", { recoverable: false });
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const result = await runPlanner(fakeDossier(["app.ts"]), config(), { ...nullTelemetry(), event: (event) => events.push(event) }, {
-      runner: { runStructured: async () => { throw overflow; } },
-      promptBuilder: fakePromptBuilder(),
-      lenses: [{ id: "core/code-review", title: "core", description: "core", skillIds: [], enabledByDefault: true, enabled: true, languages: [] }],
-      skills: []
-    });
-    expect(result.degradedPlanning).toBe(true);
-    expect(result.plan.coverage.length).toBeGreaterThan(0);
-    // Stage 5 closes its lifecycle on the fallback path too.
-    expect(events).toContainEqual(expect.objectContaining({ stage: 5, message: "stage_completed", data: expect.objectContaining({ degraded: true }) }));
-  });
-
-  it("removes wrong-language planner lenses and restores exact deterministic defaults", async () => {
-    const base = fakeDossier(["lib.rs", "service.py"]);
-    const dossier: PlannerDossier = {
-      ...base,
-      hunkIndex: base.hunkIndex.map((entry, index) => ({
-        ...entry,
-        language: index === 0 ? "rust" : "python"
-      })),
-      files: base.files.map((file, index) => ({
-        ...file,
-        language: index === 0 ? "rust" : "python"
-      }))
-    };
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() => ({
-        diffUnderstanding: { declaredIntent: "language routing", inferredBehavior: "language routing" },
-        coverage: [
-          { hunkId: "h1", path: "lib.rs", coverage: "normal", lenses: ["lang/python"], surroundingContextHints: [], reason: "wrong language" },
-          { hunkId: "h2", path: "service.py", coverage: "normal", lenses: [], surroundingContextHints: [], reason: "empty lenses" }
-        ]
-      }) as T
-    };
-    const descriptor = (id: string, languages: string[]) => ({
-      id,
-      title: id,
-      description: id,
-      skillIds: [],
-      enabledByDefault: true,
-      enabled: true,
-      languages
-    });
-
-    const result = await runPlanner(dossier, config(), {
-      ...nullTelemetry(),
-      event: (event) => events.push(event)
-    }, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: [
-        descriptor("core/code-review", []),
-        descriptor("lang/rust", ["rust"]),
-        descriptor("lang/python", ["python"])
-      ],
-      skills: []
-    });
-
-    expect(result.plan.coverage).toEqual([
-      expect.objectContaining({ hunkId: "h1", lenses: ["core/code-review", "lang/rust"], reason: expect.stringContaining("planner_empty_lenses") }),
-      expect.objectContaining({ hunkId: "h2", lenses: ["core/code-review", "lang/python"], reason: expect.stringContaining("planner_empty_lenses") })
-    ]);
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 5,
-      message: "planner_incompatible_language_lens",
-      lensId: "lang/python",
-      data: expect.objectContaining({ hunkId: "h1", hunkLanguage: "rust", lensLanguages: ["python"] })
-    }));
-  });
-
-  it("keeps a real mixed shared lens when its neutral skill applies to the hunk language", async () => {
-    const dossier = fakeDossier(["lib.rs"]);
-    dossier.files[0] = { ...dossier.files[0]!, language: "rust" };
-    const telemetry = nullTelemetry();
-    const registry = buildLensRegistry(
-      [
-        languageProjectionSkill("neutral", [], "neutral"),
-        languageProjectionSkill("python", ["python"], "python")
-      ],
-      defaultConfig.lenses,
-      { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined },
-      telemetry
-    );
-    expect(registry.lens("shared/review")).toMatchObject({
-      languages: ["python"],
-      languageNeutral: true
-    });
-    const runner: Pick<LlmRunner, "runStructured"> = {
-      runStructured: async <T>() => ({
-        diffUnderstanding: { declaredIntent: "mixed lens", inferredBehavior: "mixed lens" },
-        coverage: [{
-          hunkId: "h1",
-          path: "lib.rs",
-          coverage: "normal",
-          lenses: ["shared/review"],
-          surroundingContextHints: [],
-          reason: "use shared guidance"
-        }]
-      }) as T
-    };
-
-    const result = await runPlanner(dossier, config(), telemetry, {
-      runner,
-      promptBuilder: fakePromptBuilder(),
-      lenses: registry.enabledLenses(),
-      skills: []
-    });
-
-    expect(result.plan.coverage[0]?.lenses).toEqual(["shared/review"]);
-  });
-
-  it("bases posting completeness on actual coverage even with legacy planner counters", async () => {
-    const partialReason = "planner reviewed only the first dossier chunk";
-    const partialPlan: ReviewPlan = {
-      ...fakePlan(),
-      partialReview: {
-        isPartial: true,
-        reason: partialReason,
-        reviewedHunks: 1,
-        totalHunks: 2
-      }
-    };
+  it("bases posting completeness on actual coverage", async () => {
     const completed = aggregateRunCoverage(
-      partialPlan,
+      fakePlan(),
       [],
       [{ packetId: "packet-1", lenses: ["core/code-review"], findings: [], followUpHints: [], uncertainties: [], status: "completed" }],
       { incompleteCount: 0 },
@@ -7447,16 +5149,15 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     expect(completed.partial).toBe(false);
-    expect(completed.reasons).not.toContain(partialReason);
 
-    const coverage = aggregateRunCoverage(partialPlan, [], [], { incompleteCount: 0 }, nullTelemetry(),
+    const coverage = aggregateRunCoverage(fakePlan(), [], [], { incompleteCount: 0 }, nullTelemetry(),
       { allFiles: fakeDiff().files, packets: [] });
     expect(coverage.partial).toBe(true);
     expect(coverage.reasons).toContain("1 hunk(s) could not be reviewed");
 
     const result = await dedupeRankAndComposeReview(
       { verified: [], verdicts: [] },
-      partialPlan,
+      fakePlan(),
       {
         mode: "branch",
         repoRoot: "/tmp/repo",
@@ -7484,8 +5185,10 @@ describe("phase 5 pipeline regressions", () => {
     );
   });
 
-  it("does not disclose deterministic default coverage as a planner fallback", () => {
-    const fallbackReason = "default_coverage: default review packet used";
+  it.each([
+    "default_coverage: default review packet used",
+    "planner_empty_lenses: deterministic_default"
+  ])("does not disclose the internal plan fallback reason %s", (fallbackReason) => {
     const baseHunk = fakePacket().hunks[0];
     if (!baseHunk) {
       throw new Error("expected fake hunk");
@@ -7506,7 +5209,7 @@ describe("phase 5 pipeline regressions", () => {
       { allFiles: [fakeMultiHunkFile([{ id: "h1", newStart: 1, content: "one" }, { id: "h2", newStart: 10, content: "two" }])], packets: [packet] }
     );
 
-    expect(coverage.reasons.some((reason) => reason.includes("planner_missing_coverage") || reason.includes("default_coverage"))).toBe(false);
+    expect(coverage.reasons.some((reason) => reason.includes(fallbackReason))).toBe(false);
     const markdown = renderMarkdownReview({
       summary: "Review completed.",
       coverage,
@@ -7515,8 +5218,7 @@ describe("phase 5 pipeline regressions", () => {
       needsHumanAttention: [],
       noFindings: true
     });
-    expect(markdown).not.toContain("planner_missing_coverage");
-    expect(markdown).not.toContain("default_coverage");
+    expect(markdown).not.toContain(fallbackReason.split(":")[0]);
   });
 
   it("counts incomplete packet results as failed partial coverage", () => {
@@ -7853,28 +5555,12 @@ describe("phase 5 pipeline regressions", () => {
     if (incomplete > 0) expect(report).toContain(`- Verification incomplete for ${incomplete} candidate${incomplete === 1 ? "" : "s"}.`);
   });
 
-  it.each([
-    { scenario: "complete recovered plan", fallback: false, incomplete: false },
-    { scenario: "complete default fallback", fallback: true, incomplete: false },
-    { scenario: "recovered plan with incomplete evidence", fallback: false, incomplete: true }
-  ])("discloses planning separately from incomplete work: $scenario", async ({ fallback, incomplete }) => {
+  it.each([false, true])("composes from the declared intent and signals of the deterministic plan (incomplete evidence: %s)", async (incomplete) => {
     const cfg = { ...config(), github: { ...defaultConfig.github, summaryWhenNoFindings: true } };
     const telemetry = nullTelemetry();
     const dossier = fakeDossier(["app.ts", "b.ts", "c.ts", "d.ts", "e.ts"]);
-    const { reason: _reason, ...decision } = fakePlan().coverage[0]!;
-    const rawPlan = { diffUnderstanding: fakePlan().diffUnderstanding, coverage: [decision] };
-    const lenses = [{ id: "core/code-review", title: "Core", description: "core", skillIds: [],
-      enabledByDefault: true, enabled: true, languages: [] }];
-    const { plan, degradedPlanning } = await runPlanner(dossier, cfg, telemetry, {
-      runner: { async runStructured<T>(request: LlmStructuredRequest<T>) {
-        if (fallback) throw new CodegenieError("llm_schema_invalid", "Planner could not submit a valid plan");
-        return request.schemaRepair?.recoverInvalidSubmit?.({ stage: 5, submitTool: "submit_plan", error: "missing reason",
-          submitCalls: [{ id: "submit", arguments: rawPlan }], extraToolNames: [], schemaRepairUsed: false }) as T;
-      } },
-      promptBuilder: fakePromptBuilder(), skills: [], lenses
-    });
-    expect(degradedPlanning).toBe(true);
-    expect(plan.plannerRecovery?.sparseRecoveredPlan).toBe(fallback ? undefined : true);
+    const plan = deterministicPlan(dossier, [{ id: "core/code-review", title: "Core", description: "core", skillIds: [],
+      enabledByDefault: true, enabled: true, languages: [] }]);
     const files = dossier.hunkIndex.map(({ path, hunkIds }) => {
       const file = fakeDiffFile(path);
       file.hunks[0]!.id = hunkIds[0]!;
@@ -7889,14 +5575,12 @@ describe("phase 5 pipeline regressions", () => {
         reason: evidenceFailure, origin: "tool", workItem: packet.id, recoveryExhausted: true }] } : {})
     }));
     const verified = { verified: [], verdicts: [], incompleteCount: 0 };
-    const coverage = aggregateRunCoverage(plan, [], packetResults, verified, telemetry, { allFiles: files, packets, degradedPlanning });
-    const legacyReason = "planner degraded; deterministic default plan used";
-    expect(coverage.reasons).toContain(legacyReason);
-    expect(coverage).toMatchObject({ degradedPlanning: true, reviewedHunks: 5, failedHunks: 0, partial: false });
+    const coverage = aggregateRunCoverage(plan, [], packetResults, verified, telemetry, { allFiles: files, packets });
+    expect(coverage).toMatchObject({ degradedPlanning: false, reviewedHunks: 5, failedHunks: 0, partial: false });
     const coverageForComposer = structuredClone(coverage);
     const promptBuilder = createPromptBuilder(fakeLensRegistry());
     const expectedPrompt = promptBuilder.buildComposerPrompt({ groupedFindingsJson: "[]", coverage: coverageForComposer,
-      intent: `Declared intent: ${plan.diffUnderstanding.declaredIntent}\nInferred behavior: ${plan.diffUnderstanding.inferredBehavior}\nNo explicit intent signals were detected from PR or commit text.`,
+      intent: "Declared intent: Review local diff.\nNo explicit intent signals were detected from PR or commit text.",
       followUpHintNotes: [] }).prompt;
     const runner: Pick<LlmRunner, "runStructured"> = { async runStructured<T>(request: LlmStructuredRequest<T>) {
       expect(request.prompt).toBe(expectedPrompt);
@@ -7907,13 +5591,11 @@ describe("phase 5 pipeline regressions", () => {
     refreshReviewHealth(result);
     const budget = new BudgetLedger(cfg).summary(result.coverage);
 
-    expect(result.coverage).toMatchObject({ degradedPlanning: true, partial: incomplete, reasons: [legacyReason] });
+    expect(result.coverage).toMatchObject({ degradedPlanning: false, partial: incomplete, reasons: [] });
     expect(budget.completeness).toBe(incomplete ? "partial" : "complete");
     expect(budget.partialReasons).toEqual(incomplete ? [`Stage 7: ${evidenceFailure}`] : []);
-    const disclosure = "Planning needed deterministic recovery or fallback. This changes how review attention is allocated while keeping every eligible hunk in scope.";
     for (const output of [renderMarkdownReview(result), result.postingPlan!.reviewBody]) {
-      expect(output.split(disclosure)).toHaveLength(2);
-      expect(output).not.toMatch(/planner failed|default plan used|review completed with degraded planning/iu);
+      expect(output).not.toMatch(/planner|deterministic_default/iu);
       expect(output.includes("**Review incomplete.**")).toBe(incomplete);
       if (incomplete) expect(output).toContain("required evidence gathering remains incomplete");
       else expect(output).toContain("Reviewed 5/5 hunks.");
@@ -8195,7 +5877,7 @@ describe("phase 5 pipeline regressions", () => {
     const packets = await buildReviewPackets(
       {
         ...fakePlan(file.path),
-        coverage: [{ hunkId: "h1", path: file.path, coverage: plannedCoverage, lenses: ["core/tests"], surroundingContextHints: [], reason: "test rewrite" }]
+        coverage: [{ hunkId: "h1", path: file.path, coverage: plannedCoverage, lenses: ["core/tests"], reason: "test rewrite" }]
       },
       [file],
       [facts],
@@ -8221,7 +5903,7 @@ describe("phase 5 pipeline regressions", () => {
     const packets = await buildReviewPackets(
       {
         ...fakePlan(file.path),
-        coverage: [{ hunkId: "h1", path: file.path, coverage: "deep", lenses: ["core/tests"], surroundingContextHints: [], reason: "test rewrite" }]
+        coverage: [{ hunkId: "h1", path: file.path, coverage: "deep", lenses: ["core/tests"], reason: "test rewrite" }]
       },
       [file],
       [facts],
@@ -8245,7 +5927,7 @@ describe("phase 5 pipeline regressions", () => {
     const packets = await buildReviewPackets(
       {
         ...fakePlan(file.path),
-        coverage: [{ hunkId: "h1", path: file.path, coverage: "deep", lenses: ["core/tests"], surroundingContextHints: [], reason: "test rewrite" }]
+        coverage: [{ hunkId: "h1", path: file.path, coverage: "deep", lenses: ["core/tests"], reason: "test rewrite" }]
       },
       [file],
       [facts],
@@ -8361,19 +6043,6 @@ describe("phase 5 pipeline regressions", () => {
     for (const prompt of [discovery, verification]) {
       expect(prompt).not.toMatch(/\b(?:read_symbol|find_definition|read_diff_blocks|find_symbol_mentions|read_file_outline|find_likely_tests)\b/u);
     }
-  });
-
-  it("omits empty skill headings without changing projected skill text", () => {
-    const builder = createPromptBuilder(fakeLensRegistry());
-    const skill = fakeTestsSkill();
-    const plannerInput = { dossier: fakeDossier(["app.ts"]), lenses: [] };
-
-    const plannerWithSkill = builder.buildPlannerPrompt({ ...plannerInput, skills: [skill] });
-    const plannerWithoutSkills = builder.buildPlannerPrompt({ ...plannerInput, skills: [] });
-    expect(plannerWithSkill.projection!.text).not.toBe("");
-    expect(plannerWithoutSkills.prompt).toBe(plannerWithSkill.prompt.replace(
-      `\n\nAvailable skill summaries:\n${plannerWithSkill.projection!.text}`, ""
-    ));
   });
 
   it.each(["current", "six"] as const)("omits %s read-tools line for tool-free packets", (toolSurface) => {
@@ -9639,7 +7308,7 @@ describe("phase 5 pipeline regressions", () => {
     });
     const facts = paths.map((filePath) => fakeFacts(filePath, "per-hunk"));
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "mixed files", inferredBehavior: "mixed files" },
+      diffUnderstanding: { declaredIntent: "mixed files" },
       coverage: files.map((file) => ({
         hunkId: file.hunks[0]!.id,
         path: file.path,
@@ -11130,9 +8799,6 @@ describe("phase 5 pipeline regressions", () => {
       resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model" } }),
       complete: async (_model, context, options) => {
         const tools = context.tools.map(tool => tool.name);
-        if (tools.includes("submit_plan")) return assistantMessage([toolCall("plan", "submit_plan", {
-          diffUnderstanding: { declaredIntent: "test", inferredBehavior: "update constants" }, coverage: []
-        })]);
         expect(tools).toContain("read_range");
         const prompt = JSON.stringify((context.messages[0] as { content: unknown }).content);
         failingPrompt ??= prompt;
@@ -11184,7 +8850,7 @@ describe("phase 5 pipeline regressions", () => {
     }
   });
 
-  it.each(["plan", "review"] as const)("attributes a mixed-stage %s failure to models that actually ran", async failedStage => {
+  it.each(["review", "verify"] as const)("attributes a mixed-stage %s failure to models that actually ran", async failedStage => {
     const repo = initRepo();
     writeRepoFile(repo, "app.ts", "export const value = 1;\n"); commitAll(repo, "base");
     git(repo, ["checkout", "-b", "feature"]); writeRepoFile(repo, "app.ts", "export const value = 2;\n"); commitAll(repo, "feature");
@@ -11192,9 +8858,13 @@ describe("phase 5 pipeline regressions", () => {
     const adapter: PiAiAdapter = {
       resolveModel: request => ({ provider: request.provider ?? "scripted", id: request.model ?? "global", raw: { id: request.model ?? "global", api: "faux", reasoning: true } }),
       complete: async (_model, context) => {
-        if (failedStage === "review" && context.tools.some(tool => tool.name === "submit_plan")) return assistantMessage([toolCall("plan", "submit_plan", {
-          diffUnderstanding: { declaredIntent: "test", inferredBehavior: "update" }, coverage: []
-        })]);
+        const tools = context.tools.map(tool => tool.name);
+        if (failedStage === "verify" && !tools.includes("submit_verdict")) return tools.includes("submit_review")
+          ? assistantMessage([toolCall("review", "submit_review", { findings: [{
+              title: "finding", severity: "high", confidence: "high", path: "app.ts", category: "correctness",
+              evidence: { changedCode: "+export const value = 2;" }, failureMode: "bad", whyThisMatters: "matters", verification: "verified"
+            }], followUpHints: [], uncertainties: [] })])
+          : assistantMessage([{ type: "text", text: "Found a bug in app.ts:1." }]);
         throw Object.assign(new Error("You have reached your specified API usage limits."), { status: 400 });
       },
       validateToolCall: (_tools, call) => call.arguments
@@ -11203,17 +8873,17 @@ describe("phase 5 pipeline regressions", () => {
     try {
       await expect(runReview({ mode: "branch", branchName: "feature" }, {
         ...config(), llm: { provider: "scripted", model: "global", reasoning: "high", maxConcurrentCalls: 1,
-          stages: { plan: { model: "scripted/planner", reasoning: "low" }, review: { model: "scripted/unused", reasoning: "high" } } }
+          stages: { review: { model: "scripted/reviewer", reasoning: "low" }, verify: { model: "scripted/verifier", reasoning: "high" } } }
       }, { repoRoot: repo, runArtifactDir: artifactDir, piAdapter: adapter, onRetainedReview: review => { retained = review; } })).rejects.toBeDefined();
-      if (failedStage === "plan") {
-        expect(retained?.runStats?.model).toEqual({ provider: "scripted", id: "planner", reasoning: "low" });
-        expect(retained?.runStats?.usedModels).toEqual([{ provider: "scripted", id: "planner" }]);
-        expect(renderMarkdownReview(retained!)).toContain("scripted/planner · low · cost unknown");
-        expect(renderMarkdownReview(retained!)).not.toContain("scripted/unused");
+      if (failedStage === "review") {
+        expect(retained?.runStats?.model).toEqual({ provider: "scripted", id: "reviewer", reasoning: "low" });
+        expect(retained?.runStats?.usedModels).toEqual([{ provider: "scripted", id: "reviewer" }]);
+        expect(renderMarkdownReview(retained!)).toContain("scripted/reviewer · low · cost unknown");
+        expect(renderMarkdownReview(retained!)).not.toContain("scripted/verifier");
       } else {
-        expect(retained?.runStats?.model).toEqual({ provider: "scripted", id: "unused", reasoning: "high" });
-        expect(retained?.runStats?.usedModels).toEqual([{ provider: "scripted", id: "planner" }, { provider: "scripted", id: "unused" }]);
-        expect(renderMarkdownReview(retained!)).toContain("scripted/unused +1 more · high · cost unknown");
+        expect(retained?.runStats?.model).toEqual({ provider: "scripted", id: "reviewer", reasoning: "low" });
+        expect(retained?.runStats?.usedModels).toEqual([{ provider: "scripted", id: "reviewer" }, { provider: "scripted", id: "verifier" }]);
+        expect(renderMarkdownReview(retained!)).toContain("scripted/reviewer +1 more · low · cost unknown");
       }
     } finally { rmSync(repo, { recursive: true, force: true }); rmSync(artifactDir, { recursive: true, force: true }); }
   });
@@ -11222,7 +8892,7 @@ describe("phase 5 pipeline regressions", () => {
     { status: 503, message: "provider unavailable", code: "provider_unavailable", reason: "server_error", calls: 4,
       error: "Review failed: Provider scripted (model scripted-model) returned HTTP 503 after 4 attempts" },
     { status: 400, code: "llm_call_failed", message: "You have reached your specified API usage limits.", reason: "usage_limit", calls: 1, error: "LLM provider usage limit reached" }
-  ])("reports planning failures and unavailable coverage for provider HTTP $status", async (providerFailure) => {
+  ])("reports review failures and incomplete coverage for provider HTTP $status", async (providerFailure) => {
     const repo = initRepo();
     writeRepoFile(repo, "app.ts", "export const value = 1;\n");
     commitAll(repo, "base");
@@ -11259,13 +8929,13 @@ describe("phase 5 pipeline regressions", () => {
       expect(providerCalls).toBe(providerFailure.calls);
       const markdown = readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8");
       expect(markdown).toContain("**Review failed.");
-      expect(markdown).toContain(`Stage 5: ${providerFailure.code}`);
+      expect(markdown).toContain(`Stage 7: ${providerFailure.code}`);
       expect(markdown).toContain("**Coverage unavailable:");
       expect(markdown).not.toContain("0/0 hunks");
       expect(markdown).not.toContain("assigned hunks were reviewed");
       expect(markdown).not.toContain("Coverage levels");
       expect(JSON.parse(readFileSync(path.join(runArtifactDir, "final-review.json"), "utf8"))).toMatchObject({
-        health: { status: "failed", diagnostics: [expect.objectContaining({ stage: 5 })] },
+        health: { status: "failed", diagnostics: [expect.objectContaining({ stage: 7 })] },
         coverage: { unavailable: true, partial: true }
       });
       const runJson = JSON.parse(readFileSync(path.join(runArtifactDir, "run.json"), "utf8")) as {
@@ -11278,7 +8948,7 @@ describe("phase 5 pipeline regressions", () => {
         context: { reason: string };
       };
       expect(errorJson).toMatchObject({
-        stage: 5,
+        stage: 7,
         errorCode: providerFailure.code,
         error: providerFailure.error,
         context: { reason: providerFailure.reason }
@@ -11307,12 +8977,6 @@ describe("phase 5 pipeline regressions", () => {
     const runner: LlmRunner = {
       runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        if (request.stage === 5) {
-          return {
-            diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-            coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "test" }]
-          } as T;
-        }
         if (request.stage === 7) {
           return {
             findings: [
@@ -11395,12 +9059,6 @@ describe("phase 5 pipeline regressions", () => {
     const runner: LlmRunner = {
       runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        if (request.stage === 5) {
-          return {
-            diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-            coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "test" }]
-          } as T;
-        }
         if (request.stage === 7) {
           return {
             findings: [{
@@ -11606,10 +9264,6 @@ describe("phase 5 pipeline regressions", () => {
     commitAll(repo, "feature");
     const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-runs-")), "run-budget-cache");
     const adapter = scriptedPiAdapter([
-      assistantMessage([toolCall("submit-plan", "submit_plan", {
-        diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-        coverage: [{ hunkId: "h1", path: "app.ts", coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "test" }]
-      })]),
       assistantMessage([{ type: "text", text: "Found a bug in app.ts:1." }]),
       assistantMessage([toolCall("submit-review", "submit_review", {
         findings: [
@@ -11640,7 +9294,7 @@ describe("phase 5 pipeline regressions", () => {
       { mode: "branch", branchName: "feature" },
       {
         ...config(),
-        review: { ...config().review, maxModelCalls: 4 },
+        review: { ...config().review, maxModelCalls: 3 },
         cache: { ...defaultConfig.cache, enabled: true },
         telemetry: { ...defaultConfig.telemetry, enabled: true, runDir: path.dirname(runArtifactDir) },
         llm: { provider: "scripted", model: "scripted-model", maxConcurrentCalls: 1 }
@@ -11654,7 +9308,7 @@ describe("phase 5 pipeline regressions", () => {
     const modelCalls = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("model-calls-summary.json")), "utf8")) as {
       cache: { write: number; disabled: number };
     };
-    expect(adapter.calls).toBe(4);
+    expect(adapter.calls).toBe(3);
     expect(modelCalls.cache.write).toBeGreaterThan(0);
     expect(modelCalls.cache.disabled).toBe(0);
     expect(coverage.status).toMatchObject({ budgetStopped: true, partial: true });
@@ -11662,122 +9316,65 @@ describe("phase 5 pipeline regressions", () => {
     expect(coverage.status.reasons).toContain("semantic composition skipped; deterministic fallback used");
   });
 
-  it("writes effective planner fallback reasons into reviewed coverage records", async () => {
+  it.each([
+    { name: "runs no Stage 5 model call and reviews from the deterministic plan", restrictTo: undefined, assigned: undefined, fallback: false },
+    { name: "applies a compatible custom --lens without a fallback", restrictTo: ["team/api"], assigned: ["team/api"], fallback: false },
+    { name: "keeps the reason internal when --lens fits no changed file", restrictTo: ["lang/go"], assigned: ["lang/go"], fallback: true }
+  ])("$name", async ({ restrictTo, assigned, fallback }) => {
     const repo = initRepo();
-    writeRepoFile(repo, "a.ts", "export const a = 1;\n");
-    writeRepoFile(repo, "b.ts", "export const b = 1;\n");
-    commitAll(repo, "base");
-    git(repo, ["checkout", "-b", "feature"]);
-    writeRepoFile(repo, "a.ts", "export const a = 2;\n");
-    writeRepoFile(repo, "b.ts", "export const b = 2;\n");
-    commitAll(repo, "feature");
-    const diff = parseDiff(git(repo, ["diff", "main...feature"]));
-    const aHunk = diff.files.find((file) => file.path === "a.ts")?.hunks[0];
-    const bHunk = diff.files.find((file) => file.path === "b.ts")?.hunks[0];
-    if (!aHunk || !bHunk) {
-      throw new Error("expected test hunks");
-    }
-    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "run-planner-fallback-records");
-    const runner: LlmRunner = {
-      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
-      runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        if (request.stage === 5) {
-          return {
-            diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-            coverage: [
-              {
-                hunkId: bHunk.id,
-                path: "b.ts",
-                coverage: "normal",
-                lenses: [],
-                surroundingContextHints: [],
-                reason: "planner selected no lenses"
-              }
-            ]
-          } as T;
-        }
-        if (request.stage === 7) {
-          return { findings: [], followUpHints: [], uncertainties: [] } as T;
-        }
-        if (request.stage === 10) {
-          return { summary: "No credible findings.", composedFindings: [] } as T;
-        }
-        throw new Error(`unexpected stage ${String(request.stage)}`);
-      }
-    };
-
-    await runReview(
-      { mode: "branch", branchName: "feature" },
-      { ...config(), telemetry: { ...defaultConfig.telemetry, enabled: true, runDir: path.dirname(runArtifactDir) } },
-      { repoRoot: repo, runArtifactDir, runner }
-    );
-
-    const coverage = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("coverage.json")), "utf8")) as {
-      records: Array<{ hunkId: string; path: string; source: string; status: string; reason?: string }>;
-    };
-    const defaultRecord = coverage.records.find((record) => record.hunkId === aHunk.id);
-    expect(defaultRecord).toMatchObject({
-      hunkId: aHunk.id,
-      path: "a.ts",
-      source: "deterministic_default",
-      status: "reviewed"
-    });
-    expect(defaultRecord?.reason).toBeUndefined();
-    expect(coverage.records).toContainEqual(expect.objectContaining({
-      hunkId: bHunk.id,
-      path: "b.ts",
-      source: "planner",
-      status: "reviewed",
-      reason: expect.stringContaining("planner_empty_lenses")
-    }));
-  });
-
-  it("writes degraded planner default coverage records as deterministic defaults", async () => {
-    const repo = initRepo();
+    writeRepoFile(repo, ".codegenie/skills/api.md", [
+      "---", "id: team/api", "title: API rules", 'lenses: ["team/api"]', "languages: []", 'categories: ["correctness"]',
+      "enabledByDefault: true", "---", "", "# Checks", "", "- Keep the API stable.", ""
+    ].join("\n"));
     writeRepoFile(repo, "app.ts", "export const value = 1;\n");
     commitAll(repo, "base");
     git(repo, ["checkout", "-b", "feature"]);
     writeRepoFile(repo, "app.ts", "export const value = 2;\n");
     commitAll(repo, "feature");
-    const diff = parseDiff(git(repo, ["diff", "main...feature"]));
-    const hunk = diff.files.find((file) => file.path === "app.ts")?.hunks[0];
-    if (!hunk) {
-      throw new Error("expected test hunk");
-    }
-    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "run-degraded-planner-default-records");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-run-")), "run-deterministic-plan");
+    const stages: number[] = [];
     const runner: LlmRunner = {
-      runText: async () => ({ text: "Review findings.", investigationRounds: 0 }),
+      runText: async (request) => {
+        stages.push(request.stage);
+        expect(request.prompt).not.toContain("Keep the API stable.");
+        return { text: "No findings.", investigationRounds: 0 };
+      },
       runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        if (request.stage === 5) {
-          throw new Error("planner unavailable");
-        }
-        if (request.stage === 7) {
-          return { findings: [], followUpHints: [], uncertainties: [] } as T;
-        }
-        if (request.stage === 10) {
-          return { summary: "No credible findings.", composedFindings: [] } as T;
-        }
-        throw new Error(`unexpected stage ${String(request.stage)}`);
+        stages.push(request.stage);
+        return (request.stage === 7
+          ? { findings: [], followUpHints: [], uncertainties: [] }
+          : { summary: "No credible findings.", composedFindings: [] }) as T;
       }
     };
+    const readJson = (name: string) => JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath(name)), "utf8")) as unknown;
 
+    const cfg = config();
     await runReview(
       { mode: "branch", branchName: "feature" },
-      { ...config(), telemetry: { ...defaultConfig.telemetry, enabled: true, runDir: path.dirname(runArtifactDir) } },
+      { ...cfg, lenses: { ...cfg.lenses, ...(restrictTo ? { restrictTo } : {}) },
+        telemetry: { ...defaultConfig.telemetry, enabled: true, runDir: path.dirname(runArtifactDir) } },
       { repoRoot: repo, runArtifactDir, runner }
     );
 
-    const coverage = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("coverage.json")), "utf8")) as {
-      status: { degradedPlanning: boolean };
-      records: Array<{ hunkId: string; path: string; source: string; status: string; reason?: string }>;
-    };
-    expect(coverage.status.degradedPlanning).toBe(true);
-    expect(coverage.records).toContainEqual(expect.objectContaining({
-      hunkId: hunk.id,
-      path: "app.ts",
-      source: "deterministic_default",
-      status: "reviewed"
-    }));
+    expect(stages.length).toBeGreaterThan(0);
+    expect(stages).not.toContain(5);
+    const registry = buildLensRegistry(
+      (await loadSkills({ repoRoot: repo, extraSkillPaths: [], logger: fakeLogger(), telemetry: nullTelemetry() })).skills,
+      { ...cfg.lenses, ...(restrictTo ? { restrictTo } : {}) }, fakeLogger(), nullTelemetry());
+    const plan = readJson("review-plan.json") as ReviewPlan;
+    expect(plan).toEqual(deterministicPlan(readJson("planner-dossier.json") as PlannerDossier, registry.enabledLenses()));
+    expect(plan.coverage[0]!.lenses).toEqual(fallback ? [] : assigned ?? expect.arrayContaining(["core/code-review", "lang/typescript", "team/api"]));
+
+    const packetDir = path.join(runArtifactDir, "stages/06-packets/packets");
+    const packets = readdirSync(packetDir).map(name => JSON.parse(readFileSync(path.join(packetDir, name), "utf8")) as ReviewPacket);
+    expect(packets.map(packet => packet.lenses)).toEqual([assigned ?? expect.arrayContaining(["team/api"])]);
+    expect(packets[0]!.hunks[0]!.plannerFallbackReason).toBe(fallback ? "planner_empty_lenses: deterministic_default" : undefined);
+    const events = readFileSync(path.join(runArtifactDir, "events.jsonl"), "utf8");
+    expect(events.includes('"planner_empty_lenses"')).toBe(fallback);
+    expect(readFileSync(path.join(runArtifactDir, "final-review.md"), "utf8")).not.toMatch(/planner_empty_lenses|deterministic_default/u);
+    expect((readJson("coverage.json") as { records: unknown[] }).records).toEqual([
+      expect.objectContaining({ path: "app.ts", source: "deterministic_default", status: "reviewed" })
+    ]);
   });
 
   it("uses stable fingerprints that exclude wording and exact anchor line shifts", async () => {
@@ -13719,7 +11316,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(result.findings[0]?.finalBody?.includes("File: descriptors remain open when the new early return runs.\nClose them before returning.")).toBe(true);
   });
 
-  it("groups unreviewed partial coverage by file and suppresses default planner reasons", () => {
+  it("groups unreviewed partial coverage by file and suppresses internal plan reasons", () => {
     const hunkOne = fakePacket().hunks[0];
     if (!hunkOne) {
       throw new Error("expected hunk");
@@ -13759,7 +11356,7 @@ describe("phase 5 pipeline regressions", () => {
         }
       }
     );
-    coverage.reasons.push("planner_missing_coverage: defaulted h1");
+    coverage.reasons.push("planner_empty_lenses: deterministic_default");
     coverage.reasons.push("default_coverage: normal fallback");
 
     const markdown = renderMarkdownReview({
@@ -13778,7 +11375,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(markdown).toContain("**Incomplete work:** skipped due to budget 1, failed 1, verification incomplete 1.");
     expect(markdown).toContain("- `app.ts`: 2 hunks (multiple reasons:");
     expect(markdown).toContain("Verification incomplete for 1 candidate.");
-    expect(markdown).not.toContain("planner_missing_coverage");
+    expect(markdown).not.toContain("planner_empty_lenses");
     expect(markdown).not.toContain("default_coverage");
   });
 
@@ -13800,13 +11397,7 @@ describe("phase 5 pipeline regressions", () => {
       runStats: {
         model: { provider: "anthropic", id: "claude-opus-4-8", reasoning: "xhigh" },
         elapsedMs: 450_000,
-        git: { repo: "codegenie", base: "master", head: "feature/stats", headSha: "abcdef0123456789abcdef0123456789abcdef01" },
-        plannerCoverage: {
-          submittedEntries: 15,
-          acceptedEntries: 1,
-          acceptedUniqueHunks: 1,
-          rejectedUnknownHunk: 14
-        }
+        git: { repo: "codegenie", base: "master", head: "feature/stats", headSha: "abcdef0123456789abcdef0123456789abcdef01" }
       },
       budgetSummary: {
         completeness: "complete",
@@ -13844,7 +11435,6 @@ describe("phase 5 pipeline regressions", () => {
     expect(output).toContain("🤖 **Model:** anthropic claude-opus-4-8 xhigh");
     expect(output).toContain("**Elapsed time:** 7m 30s");
     expect(output).toContain("**Git:** `codegenie` from `master` to `feature/stats` (`abcdef0123`)");
-    expect(output).toContain("**Planner coverage:** submitted 15, accepted 1 entry / 1 unique hunk, rejected 14 unknown hunks");
     expect(output).toContain("**Review completeness:** complete.");
     expect(output).toContain("**Usage:** model calls 5, tokens 225, cost $0.1234.");
     expect(output).toContain("**Effective caps:** model calls 4 (configured 2, multiplier 2), tokens 200 (configured 100, multiplier 2).");
@@ -16620,14 +14210,14 @@ function config(): CodegenieConfig {
 
 function fakePlan(path = "app.ts"): ReviewPlan {
   return {
-    diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
-    coverage: [{ hunkId: "h1", path, coverage: "normal", lenses: ["core/code-review"], surroundingContextHints: [], reason: "test" }]
+    diffUnderstanding: { declaredIntent: "test intent" },
+    coverage: [{ hunkId: "h1", path, coverage: "normal", lenses: ["core/code-review"], reason: "test" }]
   };
 }
 
 function fakePlanForHunks(hunkIds: string[], path = "app.ts"): ReviewPlan {
   return {
-    diffUnderstanding: { declaredIntent: "test intent", inferredBehavior: "test behavior" },
+    diffUnderstanding: { declaredIntent: "test intent" },
     coverage: hunkIds.map((hunkId) => ({
       hunkId,
       path,
@@ -16989,7 +14579,6 @@ function fakeDossier(paths: string[]): PlannerDossier {
   return {
     runId: "test-run",
     mode: "branch",
-    depth: "normal",
     target: {},
     commits: [],
     policyFilesChanged: [],
@@ -17024,7 +14613,6 @@ function fakeDossier(paths: string[]): PlannerDossier {
         }
       ]
     })),
-    directories: [],
     filterSummary: { keptFiles: paths.length, skippedFiles: 0, skipped: [] },
     lenses: [],
     totals: {
@@ -17063,8 +14651,6 @@ function fakeTools(readText = ""): RepositoryTools {
 
 function fakePromptBuilder() {
   return {
-    renderDossier: () => "",
-    buildPlannerPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 }),
     buildPacketReviewTextPrompt: () => ({ systemPrompt: "You are an expert code reviewer", prompt: "", templateVersion: "p7.37", untrustedBlockCount: 0 }),
     buildPacketConvertPrompt: () => ({ systemPrompt: "Convert the review below into submit_review.", prompt: "", templateVersion: "p7c.1", untrustedBlockCount: 2 }),
     buildVerifierPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 }),
@@ -17080,26 +14666,6 @@ function fakeLensRegistry() {
     skillsForLens: () => [],
     skillsById: () => [],
     registryHash: () => "fake"
-  };
-}
-
-function fakeTestsSkill(): Skill {
-  return {
-    id: "core/tests",
-    title: "Test coverage review",
-    lenses: ["core/tests"],
-    languages: [],
-    categories: ["testing", "correctness"],
-    enabledByDefault: true,
-    source: "bundled",
-    filePath: "bundled-skills/core/tests.md",
-    contentSha: "fake",
-    summaryLine: "Review whether changed behavior is protected by useful tests.",
-    sections: {
-      checks: "Do not treat helper-level tests as equivalent to deleted integration or adapter tests unless the replacement exercises the same boundary.",
-      falsePositives: "Require concrete evidence that the production boundary or behavior is no longer exercised.",
-      examples: "If specialized adapter tests are replaced by a shared helper, verify the helper test still exercises the adapter boundary."
-    }
   };
 }
 

@@ -39,7 +39,6 @@ type PublishOptions = {
   provenance?: ReviewBodyProvenance;
   skipInlineComments?: boolean;
   policyExclusions?: ReadonlyArray<{ name: string; reason: string }>;
-  plannerSkipped?: boolean;
   postRequested?: boolean;
   verdictOnly?: boolean;
   verdictIdentityAllowed?: boolean;
@@ -152,7 +151,7 @@ export async function maybePublishToGitHub(
     const noHunks = finalReview.coverage.reviewedHunks === 0;
     let blocked: Exclude<GitHubReviewReason, "refused"> | undefined = previous.unknown || unreadableComments ? "prior-unknown" :
       policyTriggers.length > 0 ? "policy-changed" : health === "failed" ? "failed" :
-        opts.plannerSkipped === true || health === "incomplete" ? "incomplete" : undefined;
+        health === "incomplete" ? "incomplete" : undefined;
     const prior = new Map<string, OpenReviewIssue>();
     for (const { open: issues } of previous.markers) {
       for (const issue of issues) {

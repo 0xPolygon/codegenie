@@ -9,7 +9,7 @@ import { parseDiff } from "../src/git/diff-parser.js";
 import { classifyChangedFiles, filterDiffFiles } from "../src/git/file-classifier.js";
 import { resolveReviewInput } from "../src/git/review-input-resolver.js";
 import { buildReviewPackets } from "../src/pipeline/packet-builder.js";
-import { buildPlannerDossier, defaultPlan } from "../src/pipeline/planner.js";
+import { buildPlannerDossier, deterministicPlan } from "../src/pipeline/planner.js";
 import { buildRepositoryIndex } from "../src/repo/repository-index.js";
 import { buildLensRegistry, skillsCompatibleWithLanguage } from "../src/skills/lens-registry.js";
 import { projectSkills } from "../src/skills/prompt-builder.js";
@@ -84,7 +84,7 @@ describe("Plan 101 language-skill semantic fixtures", () => {
         telemetry,
         { lenses: registry.enabledLenses() }
       );
-      const plan = defaultPlan(dossier, registry.enabledLenses(), `Plan 101 ${semanticCase.language} fixture`);
+      const plan = deterministicPlan(dossier, registry.enabledLenses());
       const packets = await buildReviewPackets(plan, kept, facts, index, telemetry, {
         config: defaultConfig,
         enabledLenses: registry.enabledLenses().map((lens) => lens.id)

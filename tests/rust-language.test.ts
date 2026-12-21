@@ -6,7 +6,7 @@ import { parseDiff } from "../src/git/diff-parser.js";
 import { classifyChangedFiles, filterDiffFiles } from "../src/git/file-classifier.js";
 import { resolveReviewInput } from "../src/git/review-input-resolver.js";
 import { buildReviewPackets } from "../src/pipeline/packet-builder.js";
-import { buildPlannerDossier, defaultPlan } from "../src/pipeline/planner.js";
+import { buildPlannerDossier, deterministicPlan } from "../src/pipeline/planner.js";
 import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
 import { buildRepositoryIndex } from "../src/repo/repository-index.js";
 import { TreeSitterService } from "../src/repo/tree-sitter/tree-sitter-service.js";
@@ -62,7 +62,7 @@ describe("Plan 98 Rust vertical slice", () => {
       telemetry,
       { lenses: lenses.enabledLenses() }
     );
-    const plan = defaultPlan(dossier, lenses.enabledLenses(), "Rust structural fixture");
+    const plan = deterministicPlan(dossier, lenses.enabledLenses());
     const packets = await buildReviewPackets(plan, kept, facts, index, telemetry, {
       config: defaultConfig,
       enabledLenses: lenses.enabledLenses().map((lens) => lens.id)

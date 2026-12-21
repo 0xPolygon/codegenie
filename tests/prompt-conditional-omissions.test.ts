@@ -532,7 +532,7 @@ describe("prompt batch 1 conditional omissions", () => {
       retainedSourceRefs: sources.filter((source) => source.kind === "test").map((source) => source.id)
     };
     const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "Adjust rounding", inferredBehavior: "Uses Math.floor" },
+      diffUnderstanding: { declaredIntent: "Adjust rounding" },
       coverage: []
     };
     const resolved: ResolvedReviewInput = {

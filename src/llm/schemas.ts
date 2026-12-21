@@ -1,13 +1,10 @@
 import { StringEnum } from "./string-enum.js";
 import { Type, type Static } from "typebox";
 import type { ReviewStage } from "../types.js";
-import { LineRangeSchema } from "./line-range-schema.js";
 
 const SeveritySchema = StringEnum(["critical", "high", "medium", "low"] as const);
 
 const ConfidenceSchema = StringEnum(["high", "medium", "low"] as const);
-
-const CoverageSchema = StringEnum(["deep", "normal", "light"] as const);
 
 const FindingCategorySchema = StringEnum(["logic_bug", "correctness", "security", "performance", "architecture", "testing", "maintainability"] as const);
 
@@ -22,74 +19,6 @@ export const DiffAnchorSchema = Type.Object(
     startLine: Type.Optional(Type.Integer({ minimum: 1 })),
     startSide: Type.Optional(StringEnum(["RIGHT", "LEFT"] as const)),
     commitSha: Type.Optional(Type.String({ minLength: 1, maxLength: 80 }))
-  },
-  { additionalProperties: false }
-);
-
-const SurroundingContextHintSchema = Type.Object(
-  {
-    kind: StringEnum(["enclosing_symbol", "call_site", "test", "line_range", "other"] as const, {
-      description: "Mechanical context retrieval mode: `enclosing_symbol` reads the named body, `call_site` finds caller/usage bodies for the named callee/helper, `test` targets tests, `line_range` targets explicit lines. Put semantic intent in reason."
-    }),
-    path: Type.Optional(Type.String({
-      minLength: 1,
-      maxLength: 500,
-      description: "File to inspect or use as the initial scope for the hint."
-    })),
-    symbol: Type.Optional(Type.String({
-      minLength: 1,
-      maxLength: 200,
-      description: "For enclosing_symbol, the symbol body to read. For call_site, the callee/helper whose callers or usages should be inspected."
-    })),
-    lineRange: Type.Optional(LineRangeSchema),
-    reason: Type.String({ minLength: 1, maxLength: 1000 }),
-    expectedUse: StringEnum(["packet_context", "tool_lookup"] as const, {
-      description: "Use packet_context for context Stage 6 should attach now; use tool_lookup for guidance the reviewer can inspect later."
-    })
-  },
-  { additionalProperties: false }
-);
-
-export const SubmitPlanSchema = Type.Object(
-  {
-    diffUnderstanding: Type.Object(
-      {
-        declaredIntent: Type.String({ minLength: 1, maxLength: 2000 }),
-        inferredBehavior: Type.String({ minLength: 1, maxLength: 4000 })
-      },
-      { additionalProperties: false }
-    ),
-    coverage: Type.Array(
-      Type.Object(
-        {
-          hunkId: Type.String({ minLength: 1, maxLength: 200 }),
-          path: Type.String({ minLength: 1, maxLength: 500 }),
-          coverage: CoverageSchema,
-          lenses: Type.Array(Type.String({ minLength: 1, maxLength: 100 }), { maxItems: 20 }),
-          surroundingContextHints: Type.Optional(Type.Array(SurroundingContextHintSchema, {
-            maxItems: 20,
-            description: "Optional mechanical context hints. Omit this field when there are no hints."
-          })),
-          reason: Type.String({ minLength: 1, maxLength: 1000 }),
-          focusNotes: Type.Optional(Type.Array(Type.String({
-            minLength: 1,
-            maxLength: 300,
-            description: "Short hunk-scoped advisory notes grounded in the planner dossier. Do not include bug claims or questions."
-          }), { maxItems: 5 })),
-          relatedSymbols: Type.Optional(Type.Array(Type.String({
-            minLength: 1,
-            maxLength: 200,
-            description: "Concrete symbol names Stage 6 may use to attach deterministic related changed context."
-          }), { maxItems: 12 })),
-          relatedFiles: Type.Optional(Type.Array(Type.String({
-            minLength: 1,
-            maxLength: 500,
-            description: "Concrete file paths Stage 6 may use to attach deterministic related changed context."
-          }), { maxItems: 12 }))
-        },
-        { additionalProperties: false }
-      )
-    )
   },
   { additionalProperties: false }
 );
@@ -281,13 +210,11 @@ export const SubmitCompositionSchema = Type.Object(
   { additionalProperties: false }
 );
 
-export type SubmitPlan = Static<typeof SubmitPlanSchema>;
 export type SubmitPacketReview = Static<typeof SubmitPacketReviewSchema>;
 export type SubmitVerificationVerdict = Static<typeof SubmitVerificationVerdictSchema>;
 export type SubmitComposition = Static<typeof SubmitCompositionSchema>;
 
 export const SCHEMA_VERSIONS = {
-  submit_plan: 7,
   submit_review: 5,
   submit_verdict: 11,
   submit_composition: 9
@@ -295,8 +222,6 @@ export const SCHEMA_VERSIONS = {
 
 export function submitToolNameForStage(stage: ReviewStage): keyof typeof SCHEMA_VERSIONS {
   switch (stage) {
-    case 5:
-      return "submit_plan";
     case 7:
       return "submit_review";
     case 9:

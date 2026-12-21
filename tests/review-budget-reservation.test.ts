@@ -20,7 +20,6 @@ const budgetAdapter: PiAiAdapter = {
       };
     }
     const submissions: Record<string, Record<string, unknown>> = {
-      submit_plan: { diffUnderstanding: { declaredIntent: "fixture", inferredBehavior: "fixture" }, coverage: [] },
       submit_review: { reviewStatus: "no_findings", noFindingReason: "Reviewed the change.", findings: [], followUpHints: [], uncertainties: [] },
       submit_composition: { summary: "No credible findings.", composedFindings: [] }
     };

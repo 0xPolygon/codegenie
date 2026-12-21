@@ -9,6 +9,11 @@ const stageModelSchema = z.string().regex(/^[^/\s]+\/[^\s]+$/u).refine(value => 
 const stageSelectionSchema = z.object({ model: stageModelSchema.optional(), reasoning: reasoningLevelSchema.optional() }).strict();
 export const stageSelectionsSchema = z.object({ plan: stageSelectionSchema.optional(), review: stageSelectionSchema.optional(),
   verify: stageSelectionSchema.optional(), compose: stageSelectionSchema.optional() }).strict();
+export const PLAN_STAGE_IGNORED = "the plan stage no longer calls a model; its settings are ignored";
+/** Existing configs may still select a plan model. The selection is accepted and dropped. */
+export function withoutPlanStage({ plan, ...stages }: z.infer<typeof stageSelectionsSchema>): CodegenieConfig["llm"]["stages"] {
+  return plan !== undefined && Object.keys(stages).length === 0 ? undefined : stages as CodegenieConfig["llm"]["stages"];
+}
 export const severitySchema = z.enum(["critical", "high", "medium", "low"]);
 export const confidenceSchema = z.enum(["high", "medium", "low"]);
 export const logLevelSchema = z.enum(["debug", "info", "warn", "error"]);
