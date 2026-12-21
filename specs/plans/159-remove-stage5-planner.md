@@ -1,6 +1,6 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: DRAFT r2 for team co-sign (r2 applies operator 4870). Content approval needs architect, architect-2 and lead-dev-2 to sign the same hash, no open reviewer finding and an operator check (operator 4629). Any single budget request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator.
+Status: DRAFT r3 for team co-sign (r2 applies operator 4870; r3 closes reviewer 4871). Content approval needs architect, architect-2 and lead-dev-2 to sign the same hash, no open reviewer finding and an operator check (operator 4629). Any single budget request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator.
 Authors: architect (lead), architect-2, lead-dev-2.
 Base: master `809d22d`. Re-pin at E0 to the master that is current then.
 Requested by: operator 4857 (item 3), after the researcher's harness survey (lesson 4).
@@ -21,7 +21,7 @@ Everything only the LLM planner needs is deleted in the same branch: the prompt,
 
 **Why.** The planner removes noise as well as cost. Its decisions vary run to run on the same PR: per-hunk coverage is identical across 5 fresh runs for only 52% of DeepSeek hunks (74% Opus), and a DeepSeek hunk marked `deep` once is `deep` in every run only 30% of the time. Each run therefore gets a different budget, profile and tool access for the same code. The deterministic plan gives the same packet the same treatment every time, and saves a serial model call.
 
-**Ship rule.** B ships if it matches or beats master on both models under the shared gates below (owner: matching master is a win; deletion is a win).
+**Ship rule.** B ships only if it matches or beats master on both models under gates 1–4 (Stage 9 screen) **and** gate 5 (paired Stage 10 composer replay) below. Owner: matching master is a win; deletion is a win.
 
 ## Inventory ($0, stored runs)
 
@@ -157,6 +157,18 @@ The shared screen contract (architect-2 4593), with one difference: Stage 5 is f
 3. Draw-1 distinct verified unsupported findings ≤ control.
 4. Draw-1 important and original counts ≥ control, or the two-draw sums after expansion.
 
+### Gate 5: paired Stage 10 composer replay (reviewer 4871)
+
+B changes one composer input: the intent text loses the planner's inferred behavior (`composer.ts:592`). The Stage 9 screen cannot see that, so the composer change gets its own paired test with everything else held fixed.
+
+- **Input.** For each PR and model, the draw-1 **control** Stage 9 survivors, merged across that PR's file batches, with the same coverage and attention inputs.
+- **Arms.** Compose twice through the exported Stage 10 path (`dedupeRankAndComposeReview`): A-intent is master's string with A's captured `inferredBehavior`; B-intent is declared intent plus the intent-signal summary. Nothing else differs. The E0 dry run asserts the two prompts differ only in the intent block.
+- **Compare.** Published findings (inline and summary) per PR. Identical publications need no grading. Each discordant publication is repeated once on both intents; only a discordance that repeats in the same direction is confirmed.
+- **Gate 5, per model.** Zero confirmed losses of a published important or guard mechanism. Confirmed net published original ≥ 0. Published unsupported ≤ A-intent. Confirmed discordances are graded blind by reviewer and architect-2 with the same rubric.
+- **Cost.** 16 PR-model pairs × 2 intents, plus repeats: about $10–20, mostly Opus. It is inside the $300 cap.
+
+If gate 5 fails while gates 1–4 pass, the fallback is to keep the composer input unchanged by passing the dossier's declared intent as both declared intent and inferred behavior. That needs a plan amendment and a re-run of gate 5 only.
+
 ### Reported next to the gates (operator 4870)
 
 Per model and arm: Stage 7 tool calls, investigation rounds, result chars and cost, as totals and per packet, plus the same split by profile move. A recall loss from shallower review then shows in the gate readout itself instead of being averaged out.
@@ -169,7 +181,7 @@ Per model and arm: Stage 7 tool calls, investigation rounds, result chars and co
 
 ## Cost
 
-Plan 152's draw 1 on the same set and contract cost $131.36 for both arms (436 units). Expect about $130 for draw 1 and $190–250 with repeats; a full second-draw expansion on one model adds up to about $65 (Opus) or $5 (DeepSeek). Cap: $300 including holds, so under $400. Lead-dev-2 reprices at preflight.
+Plan 152's draw 1 on the same set and contract cost $131.36 for both arms (436 units). Expect about $130 for draw 1 and $190–250 with repeats; a full second-draw expansion on one model adds up to about $65 (Opus) or $5 (DeepSeek). Gate 5 adds about $10–20. Cap: $300 including holds, so under $400. Lead-dev-2 reprices at preflight.
 
 ## Retry ledger (#673)
 
@@ -183,7 +195,7 @@ The planner itself is not reintroduced without new evidence.
 
 - **Budget drop.** About 37% (Opus) and 62% (DeepSeek) of packets lose a planner-driven `investigate` profile. Gates 1, 2 and 4 cover it; the profile diagnostic attributes it.
 - **Tools on formerly simple packets.** 9–13% of packets gain read tools. Gate 3 covers unsupported findings.
-- **Composer and publication are not screened.** The screen stops at Stage 9. The composer change (no inferred behavior) is checked only by the step 5 test and a dry-run rendering per PR in E0. Plan 156 Stage 2 or the next full run covers publication.
+- **Composer and publication.** Gate 5 isolates the composer input change on fixed control survivors. The combined effect of B's different Stage 9 survivors on publication is not measured; gates 1–4 cover the survivors themselves.
 - **One planner draw for A.** Planner decisions vary run to run (inventory above). A's single captured draw is one sample of master's behavior, which the repeats do not resample.
 - **Other plans' screens.** Plans 153–158 freeze Stage 5. Once 159 ships, that step is moot for later screens; plans already in flight keep their frozen inputs.
 - **Noise.** Ten important labels. Repeats limit noise but cannot remove it.
