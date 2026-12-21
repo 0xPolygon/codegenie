@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseDiff } from "../src/git/diff-parser.js";
 import { packTextToolResult } from "../src/llm/search-result-packing.js";
-import { buildRepositoryToolDefinitions, buildSixReadChangeTool } from "../src/llm/tool-definitions.js";
+import { buildRepositoryToolDefinitions, buildReadChangeTool } from "../src/llm/tool-definitions.js";
 import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
 import { RepositoryToolsFacade } from "../src/repo/repository-index.js";
 import { SourceResolver } from "../src/repo/source-resolver.js";
@@ -32,7 +32,7 @@ async function diffFixture(before: Record<string, string>, change: (repo: string
     return { diff, tools, calls, call: (args: { path: string } | { packetId: string }) =>
       tool.execute(args, new AbortController().signal),
       change: (args: ReadChangeInput, currentHunks?: readonly string[]) =>
-        buildSixReadChangeTool(tools, currentHunks ? { currentHunks } : {}).execute(args, new AbortController().signal),
+        buildReadChangeTool(tools, currentHunks ? { currentHunks } : {}).execute(args, new AbortController().signal),
       currentChange: (args: ReadChangeInput) => buildRepositoryToolDefinitions(tools)
         .find(entry => entry.name === "read_change")!.execute(args, new AbortController().signal),
       dispose: () => rmSync(repo, { recursive: true, force: true }) };
@@ -374,6 +374,89 @@ describe("read_change", () => {
       expect(result.text).toContain("   1       export function existing()");
       expect(result.text).toContain("        1  export function replacement()");
       expect(result.text).not.toMatch(/[+-]export function/u);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("returns the change overview with a one-line note when context is passed without a selector (#682)", async () => {
+    const path = "src/provider/adapter.ts";
+    const fixture = await diffFixture({ [path]: "export function existing() { return 1; }\n" }, repo =>
+      writeRepoFile(repo, path, "export function existing() { return 2; }\n"));
+    try {
+      const overview = await fixture.change({});
+      const lenient = await fixture.change({ context: "function" });
+      expect(lenient.isError).toBeUndefined();
+      expect(lenient.text).toContain("Note: context applies only with path or hunkId; returning change overview instead.\n");
+      expect(lenient.text).toContain("Changed files (1)");
+      expect(lenient.text).toContain(overview.packable!.open);
+
+      // Blank cursor with no selector + context is also normalized/dropped to overview
+      const blankCursor = await fixture.change({ context: "function", cursor: "" });
+      expect(blankCursor.isError).toBeUndefined();
+      expect(blankCursor.text).toContain("Note: context applies only with path or hunkId; returning change overview instead.\n");
+
+      // Selector + context remains unchanged (no note line)
+      const withSelector = await fixture.change({ path, context: "function" });
+      expect(withSelector.isError).toBeUndefined();
+      expect(withSelector.text).not.toContain("context applies only with path or hunkId");
+
+      // Placeholder cursors remain strictly refused even with context, using the stock cursor-bound wording (not the context error)
+      for (const bad of [{ cursor: "0" }, { cursor: "none" }, { context: "function" as const, cursor: "0" }]) {
+        const refused = await fixture.change(bad);
+        expect(refused).toMatchObject({ isError: true, errorCode: "invalid_args" });
+        expect(refused.text).toContain("Cursor does not match the pinned revision and tool query");
+        expect(refused.text).toContain("omit the cursor to restart");
+        expect(refused.text).not.toContain("Function context requires path or hunkId");
+        expect(refused.text).not.toContain("returning change overview instead");
+      }
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("continues a packed multi-page directory with context and refuses placeholder cursors through the packer (#682)", async () => {
+    const files = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [
+      `src/pkg-${String(i).padStart(2, "0")}/module-entry.ts`,
+      `export const item${i} = 1;\n`
+    ]));
+    const fixture = await diffFixture(files, repo => {
+      for (const filePath of Object.keys(files)) {
+        writeRepoFile(repo, filePath, `export const item = 2;\n`);
+      }
+    });
+    try {
+      // First page packed under the discovery allowance emits a real continuation cursor.
+      const page1Raw = await fixture.change({});
+      const page1 = packTextToolResult(page1Raw, 4000);
+      expect(page1.isError).not.toBe(true);
+      const cursor = continuation(page1.text);
+
+      // Continuing with context="function" and the real cursor returns page 2 with the context note.
+      const page2Raw = await fixture.change({ context: "function", cursor });
+      expect(page2Raw.isError).not.toBe(true);
+      const page2 = packTextToolResult(page2Raw, 4000);
+      expect(page2.isError).not.toBe(true);
+      expect(page2.text.startsWith("Note: context applies only with path or hunkId; returning change overview instead.\n")).toBe(true);
+      expect(page2.text).toContain("Changed files (65)");
+      expect(page2.text).not.toContain("Function context requires path or hunkId");
+      // Page 2 delivers entries omitted from page 1.
+      const stockPage2 = packTextToolResult(await fixture.change({ cursor }), 4000);
+      expect(page2.packable?.records[0]).toBe(stockPage2.packable?.records[0]);
+
+      // Context + placeholder cursor hits stock cursor-binding refusal with omit-cursor guidance, never the context error or note.
+      const placeholderRaw = await fixture.change({ context: "function", cursor: "0" });
+      const placeholder = packTextToolResult(placeholderRaw, 4000);
+      expect(placeholder).toMatchObject({ isError: true, errorCode: "invalid_args" });
+      expect(placeholder.text).toContain("Cursor does not match the pinned revision and tool query");
+      expect(placeholder.text).toContain("omit the cursor to restart");
+      expect(placeholder.text).not.toContain("Function context requires path or hunkId");
+      expect(placeholder.text).not.toContain("returning change overview instead");
+
+      // Budget-rejected directory result does not prepend the context note.
+      const rejected = packTextToolResult(page2Raw, 64);
+      expect(rejected).toMatchObject({ isError: true, errorCode: "budget_exhausted" });
+      expect(rejected.text).not.toContain("returning change overview instead");
     } finally {
       fixture.dispose();
     }

@@ -1,0 +1,18 @@
+id: mn-03-mirrored-name-control
+family: multi_name_discovery
+source: control
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Locate every function declaration named `normalizeWhitespace` across files
+  under `src/pipeline/`. Output `path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - src/pipeline/packet-builder.ts:1314
+    - src/pipeline/planner.ts:1501
+  evidence:
+    - contains: packet-builder.ts
+      side: head
+    - contains: planner.ts
+      side: head

@@ -1,0 +1,18 @@
+id: es-05-normalize-tool-args
+family: enclosing_symbol
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Determine the smallest enclosing function covering line 68 of
+  `src/llm/tool-definitions.ts` and report its exact 1-based line range as
+  `src/llm/tool-definitions.ts:START-END`.
+answerFormat: line_range
+evidenceKind: full_source
+expected:
+  answer: src/llm/tool-definitions.ts:65-72
+  evidence:
+    - path: src/llm/tool-definitions.ts
+      side: head
+      lines:
+        - 65
+        - 72

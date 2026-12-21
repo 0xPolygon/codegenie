@@ -1,0 +1,18 @@
+id: es-04-build-diff-anchor-index
+family: enclosing_symbol
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Determine the smallest enclosing function covering line 115 of
+  `src/git/diff-parser.ts` and report its exact 1-based line range as
+  `src/git/diff-parser.ts:START-END`.
+answerFormat: line_range
+evidenceKind: full_source
+expected:
+  answer: src/git/diff-parser.ts:100-132
+  evidence:
+    - path: src/git/diff-parser.ts
+      side: head
+      lines:
+        - 100
+        - 132

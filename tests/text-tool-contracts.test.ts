@@ -3,7 +3,7 @@ import { textRepository } from "./helpers/text-repository.js";
 import { createToolResultCache } from "../src/llm/tool-result-cache.js";
 import { createPackableToolResult, packOutlineToolResult, packSearchToolResult, packTextToolResult, searchHitRanges } from "../src/llm/search-result-packing.js";
 import { withMeta } from "../src/llm/repository-tool-guidance.js";
-import { assertRepositoryToolArguments, buildRepositoryToolDefinitions, buildSixReadRangeTool, buildSixSearchTool } from "../src/llm/tool-definitions.js";
+import { assertRepositoryToolArguments, buildRepositoryToolDefinitions } from "../src/llm/tool-definitions.js";
 import { clearRegisteredSecretsForTests, registerSecret } from "../src/telemetry/redaction.js";
 import type { ToolResultMeta } from "../src/types.js";
 import { writeRepoFile } from "./helpers/git.js";
@@ -67,9 +67,9 @@ describe("text tools: exact range and model-facing argument contracts", () => {
   });
 
   it("explains the source object required by every source-bearing repository tool", () => {
-    const tools = [...fixture.definitions, buildSixReadRangeTool(fixture.tools), buildSixSearchTool(fixture.tools)]
+    const tools = fixture.definitions
       .filter(tool => Boolean((tool.parameters as { properties?: Record<string, unknown> }).properties?.source));
-    expect(tools.length).toBeGreaterThanOrEqual(7);
+    expect(tools.length).toBeGreaterThanOrEqual(6);
     for (const tool of tools) {
       expect(() => assertRepositoryToolArguments(tool, { source: "head" })).toThrow('source must be an object: {"kind":"head"} or {"kind":"base"}');
       try { assertRepositoryToolArguments(tool, { source: "head" }); } catch (error) {
@@ -79,12 +79,10 @@ describe("text tools: exact range and model-facing argument contracts", () => {
   });
 
   it.each([
-    ["current", "find_definition", { symbolName: "SharedCall" }, true, ""],
-    ["current", "find_likely_tests", { path: "src/shared.ts" }, false, ""],
-    ["six", "find_usages", { name: "SharedCall" }, false, "scope and pathGlob at the top level beside source"],
-    ["six", "search_files", { query: "SharedCall" }, false, "pathGlob, mode and contextMode at the top level beside source"]
-  ] as const)("describes the accepted source objects for %s %s", (toolSurface, name, args, auto, filters) => {
-    const tool = buildRepositoryToolDefinitions(fixture.tools, { toolSurface }).find(item => item.name === name)!;
+    ["find_definition", { symbolName: "SharedCall" }, true, ""],
+    ["find_likely_tests", { path: "src/shared.ts" }, false, ""]
+  ] as const)("describes the accepted source objects for %s", (name, args, auto, filters) => {
+    const tool = buildRepositoryToolDefinitions(fixture.tools).find(item => item.name === name)!;
     expect(() => assertRepositoryToolArguments(tool, args)).not.toThrow();
     for (const kind of ["head", "base", ...(auto ? ["auto"] : [])]) {
       expect(tool.description).toContain(JSON.stringify({ kind }));
@@ -95,22 +93,6 @@ describe("text tools: exact range and model-facing argument contracts", () => {
       expect(() => assertRepositoryToolArguments(tool, { ...args, source: { kind: "auto" } })).toThrow("Invalid arguments");
     }
     if (filters) expect(tool.description).toContain(filters);
-  });
-
-  it("retains the default source and gives shape-only guidance when nested options conflict", () => {
-    const tool = buildSixSearchTool(fixture.tools);
-    expect(() => assertRepositoryToolArguments(tool, {
-      query: "SharedCall", pathGlob: "src/**", source: { pathGlob: "src/**", mode: "literal" }
-    })).toThrow('Corrected call arguments: {"query":"SharedCall","pathGlob":"src/**","mode":"literal"}');
-    for (const source of [
-      { kind: "base", pathGlob: "pkg/**" },
-      { kind: "auto", mode: "literal" },
-      { kind: "base", caseSensitive: false }
-    ]) {
-      expect(() => assertRepositoryToolArguments(tool, { query: "SharedCall", pathGlob: "src/**", source })).toThrow(
-        /^source must contain only \{"kind":"head"\} or \{"kind":"base"\}\. Pass pathGlob, mode, contextMode as top-level arguments beside source$/u
-      );
-    }
   });
 
   it("redacts corrected call arguments and omits echoes that cannot fit as complete JSON", () => {

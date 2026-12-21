@@ -1,15 +1,12 @@
-import { withMeta, withSixToolMeta, renderSourceBlockHeader, numberSourceLine } from "./repository-tool-guidance.js";
+import { withMeta, renderSourceBlockHeader, numberSourceLine } from "./repository-tool-guidance.js";
 import { createPackableToolResult, renderOutlineToolResult, searchHitRanges } from "./search-result-packing.js";
 import { submissionIssues } from "./submit-preservation.js";
 import { Type } from "typebox";
-import type { DeliveredSourceRange, RepositoryTools, ReviewToolSurface, SearchPage, SearchPageOptions, SourceFileMap, SourceSelector, SymbolLookupSourceSelector, ToolResultMeta, UnifiedDiff } from "../types.js";
+import type { DeliveredSourceRange, RepositoryTools, SearchPage, SearchPageOptions, SourceSelector, SymbolLookupSourceSelector, ToolResultMeta, UnifiedDiff } from "../types.js";
 import { CodegenieError, isCodegenieError } from "../util/errors.js";
 import type { ToolDefinition, ToolExecutionResult } from "./llm-runner.js";
 import { withRepositoryToolCallContext } from "../repo/repository-index.js";
 import { hasSearchContext, MAX_QUERY_CHARS, SearchBudgetError, searchContextPosition, searchDeliveryMeta } from "../repo/search.js";
-import { buildFindUsagesTool } from "./usage-tool.js";
-import { MAX_SMALL_SOURCE_CHARS } from "../repo/source-file-map.js";
-import { buildReadDefinitionTool } from "./definition-tool.js";
 import { definitionDiscoveryNote } from "../repo/definition-page.js";
 import type { ReadChangeInput } from "../repo/read-change.js";
 import { LineRangeSchema } from "./line-range-schema.js";
@@ -40,27 +37,10 @@ const LIST_FILES_GUIDANCE = "List tracked files at the head revision using a rep
 export type RepositoryToolDefinitionOptions = {
   stage?: 7 | 9;
   includeLikelyTests?: boolean;
-  toolSurface?: ReviewToolSurface;
   currentHunks?: readonly string[];
   changedDiff?: UnifiedDiff;
   searchScopePaths?: Partial<Record<SourceSelector["kind"], readonly string[]>>;
 };
-
-const SIX_TOOL_NAMES = ["read_change", "read_range", "read_definition", "find_usages", "search_files", "list_files"] as const;
-const sixToolFactories: Partial<Record<typeof SIX_TOOL_NAMES[number], (tools: RepositoryTools, options: RepositoryToolDefinitionOptions) => ToolDefinition>> = {
-  read_definition: buildReadDefinitionTool,
-  read_change: buildSixReadChangeTool,
-  read_range: buildSixReadRangeTool,
-  find_usages: buildFindUsagesTool,
-  search_files: buildSixSearchTool,
-  list_files: buildSixListFilesTool
-};
-
-export function assertRepositoryToolSurfaceAvailable(surface: ReviewToolSurface = "current"): void {
-  if (surface === "six" && SIX_TOOL_NAMES.some(name => !sixToolFactories[name])) {
-    throw new CodegenieError("config_error", 'review.toolSurface = "six" requires a build with all six repository tools. Select "current" for this build.');
-  }
-}
 
 export function normalizeRepositoryToolArguments(tool: ToolDefinition, args: Record<string, unknown>): Record<string, unknown> {
   const properties = (tool.parameters as { properties?: Record<string, unknown> }).properties;
@@ -77,7 +57,7 @@ export function assertRepositoryToolArguments(tool: Pick<ToolDefinition, "name" 
   const input = args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : undefined;
   const source = input?.source;
   if (properties?.source && input && typeof source === "string") {
-    const auto = tool.name === "read_symbol" || tool.name === "find_definition" || tool.name === "read_definition" ? ', or {"kind":"auto"}' : "";
+    const auto = tool.name === "read_symbol" || tool.name === "find_definition" ? ', or {"kind":"auto"}' : "";
     const suggest = tool.name === "find_definition" || (tool.name === "find_likely_tests" && (input.path !== undefined || input.symbol !== undefined));
     const hint = suggest ? correctedSourceCallHint(tool.parameters, { ...input, source: { kind: source } }) : "";
     throw new CodegenieError("invalid_args", `source must be an object: {"kind":"head"} or {"kind":"base"}${auto}; not a string${hint}`);
@@ -85,8 +65,7 @@ export function assertRepositoryToolArguments(tool: Pick<ToolDefinition, "name" 
   const issues = submissionIssues(tool.parameters, args);
   if (issues.length) {
     if (properties?.source && input && source && typeof source === "object" && !Array.isArray(source)) {
-      const filters = (tool.name === "find_usages" ? ["scope", "pathGlob"]
-        : tool.name === "search_files" && properties.mode ? ["pathGlob", "mode", "contextMode"] : [])
+      const filters = (tool.name === "search_files" && properties.mode ? ["pathGlob", "mode", "contextMode"] : [])
         .filter(key => Object.hasOwn(properties, key));
       if (filters.length && Object.keys(source).some(key => key !== "kind")) {
         const hint = nestedSourceCallHint(tool.parameters, input, source, filters);
@@ -144,10 +123,6 @@ function literalSearchRetryHint(error: CodegenieError, parameters: ToolDefinitio
 }
 
 export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: RepositoryToolDefinitionOptions = {}): ToolDefinition[] {
-  assertRepositoryToolSurfaceAvailable(options.toolSurface);
-  if (options.toolSurface === "six") {
-    return SIX_TOOL_NAMES.map(name => sixToolFactories[name]!(tools, options));
-  }
   const currentStage7 = options.stage === 7;
   const defaultSearchContext = <T>(args: T) =>
     args && typeof args === "object" && !Array.isArray(args) && !Object.hasOwn(args, "contextMode")
@@ -165,7 +140,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     ...(tools.searchFilesPage ? { cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })) } : {})
   }, { additionalProperties: false });
   const definitions: ToolDefinition[] = [
-    buildSixReadChangeTool(tools, options),
+    buildReadChangeTool(tools, options),
     buildBoundedReadRangeTool(tools, options),
     {
       name: "read_file_outline",
@@ -454,7 +429,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
       })
     },
     tools.listFilesPage ? {
-      ...buildSixListFilesTool(tools),
+      ...buildPagedListFilesTool(tools),
       description: LIST_FILES_GUIDANCE + " Continue from the returned cursor with the same glob."
     } : {
       name: "list_files",
@@ -477,7 +452,7 @@ export function buildRepositoryToolDefinitions(tools: RepositoryTools, options: 
     && !(options.includeLikelyTests === false && name === "find_likely_tests"));
 }
 
-export function buildSixReadChangeTool(tools: RepositoryTools, options: RepositoryToolDefinitionOptions = {}): ToolDefinition {
+export function buildReadChangeTool(tools: RepositoryTools, options: RepositoryToolDefinitionOptions = {}): ToolDefinition {
   const currentHunks = options.currentHunks;
   return {
     name: "read_change",
@@ -494,9 +469,24 @@ export function buildSixReadChangeTool(tools: RepositoryTools, options: Reposito
     } : {}),
     execute: (args, signal) => wrapTool(signal, async () => {
       if (!tools.readChange) throw new CodegenieError("config_error", "This repository cannot read changed hunks.");
-      const result = await tools.readChange(args as ReadChangeInput, currentHunks);
-      if (!result.packable) return { text: withMeta(result.text ?? "", result.meta), meta: result.meta };
-      const packed = createPackableToolResult(result.packable, result.meta);
+      const input = args as ReadChangeInput;
+      // Plan 154 (#682 candidate b): match the measured Plan 153 wrapper — when context is passed
+      // without path or hunkId, drop context, omit an empty cursor, and forward any other cursor
+      // (issued or placeholder) to the stock cursor-binding check. Prepend the note on successful
+      // directory results only.
+      const lenientOverview = input.context !== undefined
+        && input.path === undefined
+        && input.hunkId === undefined;
+      const forwarded: ReadChangeInput = lenientOverview
+        ? (input.cursor !== undefined && input.cursor !== "" ? { cursor: input.cursor } : {})
+        : input;
+      const result = await tools.readChange(forwarded, currentHunks);
+      const note = lenientOverview && result.meta.deliveryStatus !== "budget_rejected"
+        ? "Note: context applies only with path or hunkId; returning change overview instead.\n"
+        : "";
+      if (!result.packable) return { text: withMeta(`${note}${result.text ?? ""}`, result.meta), meta: result.meta };
+      const packable = note ? { ...result.packable, open: `${note}${result.packable.open}` } : result.packable;
+      const packed = createPackableToolResult(packable, result.meta);
       return result.meta.deliveryStatus === "budget_rejected"
         ? { text: packed.text, meta: packed.meta!, isError: true, errorCode: "budget_exhausted" } : packed;
     })
@@ -629,93 +619,6 @@ function changedReadRows(options: RepositoryToolDefinitionOptions, meta: ToolRes
   })))].sort((a, b) => a - b);
 }
 
-function normalizeSixReadRangeBounds(args: Record<string, unknown>): Record<string, unknown> {
-  const source = args.source;
-  if (source === null || typeof source !== "object" || (!("startLine" in source) && !("endLine" in source))) {
-    return args;
-  }
-  const { kind, startLine, endLine } = source as Record<string, unknown>;
-  if ("startLine" in args || "endLine" in args || "cursor" in args ||
-    (kind !== "head" && kind !== "base") || Object.keys(source).length !== 3 ||
-    typeof startLine !== "number" || typeof endLine !== "number" ||
-    !Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || startLine > endLine) {
-    throw new CodegenieError("invalid_args", "Provide both top-level startLine and endLine as inclusive integers with 1 <= startLine <= endLine. Use source only for its revision kind, and omit the declaration map cursor when giving bounds");
-  }
-  return { ...args, startLine, endLine, source: { kind } };
-}
-
-export function buildSixReadRangeTool(tools: RepositoryTools, options: RepositoryToolDefinitionOptions = {}): ToolDefinition {
-  const bounded = buildBoundedReadRangeTool(tools, options, withSixToolMeta);
-  return {
-    name: "read_range",
-    description: 'Read pinned repository source at head or base. Use top-level startLine and endLine for a numbered range and source: {kind:"head"} or {kind:"base"} for the revision. Omit both bounds for a small complete file or a paged declaration map. Pass its cursor with the same path and source to continue the map.',
-    normalizeArguments: normalizeSixReadRangeBounds,
-    ...(bounded.resultCacheScope ? { resultCacheScope: (args: Record<string, unknown>) => args.startLine !== undefined
-      ? bounded.resultCacheScope?.(args) : undefined } : {}),
-    parameters: Type.Object({
-      path: Type.String({ minLength: 1 }),
-      source: SourceSelectorSchema,
-      startLine: Type.Optional(Type.Integer({ minimum: 1 })),
-      endLine: Type.Optional(Type.Integer({ minimum: 1 })),
-      cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 }))
-    }, { additionalProperties: false }),
-    execute: (args, signal) => {
-      const { path, source, startLine, endLine, cursor } = args as {
-        path: string; source?: SourceSelector; startLine?: number; endLine?: number; cursor?: string;
-      };
-      if (cursor === undefined && (startLine !== undefined || endLine !== undefined)) return bounded.execute(args, signal);
-      return wrapTool(signal, async () => {
-        if (startLine !== undefined || endLine !== undefined) {
-          throw new CodegenieError("invalid_args", "Use the declaration map cursor without line bounds.");
-        }
-        if (!tools.readSourceFileMap) throw new CodegenieError("config_error", "This repository cannot produce file maps.");
-        const map = await runWithoutFacadeRecording(tools, () => tools.readSourceFileMap!(path, source, cursor));
-        const fallback = renderSourceFileMap(map);
-        const totalLines = map.meta.totalLines;
-        if (map.smallSource === undefined || totalLines === undefined) return fallback;
-
-        const lines = map.smallSource.split("\n").slice(0, totalLines);
-        const revision = source?.kind ?? "head";
-        const meta = {
-          backend: "text" as const, precision: "exact" as const, degraded: false,
-          requestedSource: revision, sourceUsed: revision, lookupStatus: "found" as const,
-          deliveryStatus: totalLines ? "full" as const : "empty" as const,
-          totalLines, requestedRange: { path: map.path, startLine: 1, endLine: Math.max(1, totalLines) },
-          ...(totalLines ? { deliveredLineRange: [1, totalLines] as [number, number] } : {})
-        };
-        const sourceResult = createPackableToolResult({
-          open: "", records: lines.map((line, index) => numberSourceLine(line, index + 1)),
-          separator: "\n", close: map.smallSource.endsWith("\n") ? "\n" : ""
-        }, meta);
-        return sourceResult.text.length <= MAX_SMALL_SOURCE_CHARS
-          ? { ...sourceResult,
-            ...(meta.deliveredLineRange ? { sourceLineRange: meta.deliveredLineRange, rawSource: map.smallSource } : {}),
-            budgetFallback: fallback }
-          : fallback;
-      });
-    }
-  };
-}
-
-function renderSourceFileMap(map: SourceFileMap): ToolExecutionResult {
-  const { meta, path, declarations, totalDeclarations, offset, next } = map;
-  if (meta.totalLines === undefined) return { text: withSixToolMeta("", meta), meta };
-  const header = `${path}@${meta.sourceUsed} file map, ${meta.totalLines} lines`;
-  if (!declarations.length) {
-    const note = meta.lookupStatus === "unavailable" ? "Declaration parsing is unavailable." : "No declarations found.";
-    return createPackableToolResult({
-      open: `${header}\n`, records: [`${note} Use read_range with line bounds.`], separator: "\n", close: ""
-    }, meta);
-  }
-  const records = declarations.map(({ symbol }, index) =>
-    `${offset + index + 1}\t${symbol.nativeKind ?? symbol.kind} ${symbol.name}\tlines ${symbol.lineRange[0]}-${symbol.lineRange[1]}`);
-  const labels = declarations.map(({ cursor }, index) => `declaration ${offset + index + 1}, cursor=${cursor}`);
-  return createPackableToolResult({
-    open: `${header}, ${totalDeclarations} declarations\n`, records, separator: "\n", close: "", labels,
-    ...(next ? { nextPage: `declaration ${offset + declarations.length + 1}, cursor=${next}` } : {})
-  }, meta);
-}
-
 function searchScopeOptions(options: RepositoryToolDefinitionOptions, args: SearchPageOptions): { scopePaths?: readonly string[] } {
   const scopePaths = args.pathGlob === undefined ? undefined : options.searchScopePaths?.[args.source?.kind ?? "head"];
   return scopePaths?.length ? { scopePaths } : {};
@@ -725,31 +628,6 @@ function searchCacheScope(args: Record<string, unknown>, options: RepositoryTool
   const inner = currentStage7 && args.contextMode === "symbols" ? "innermost-search-symbol" : undefined;
   const { scopePaths } = searchScopeOptions(options, args as SearchPageOptions);
   return scopePaths ? JSON.stringify([inner, scopePaths]) : inner;
-}
-
-export function buildSixSearchTool(tools: RepositoryTools, recoveryOptions: RepositoryToolDefinitionOptions = {}): ToolDefinition {
-  const parameters = Type.Object({
-    query: Type.String({ minLength: 1, maxLength: MAX_QUERY_CHARS }),
-    mode: Type.Optional(Type.Union([Type.Literal("regex"), Type.Literal("literal")])),
-    pathGlob: Type.Optional(Type.String({ minLength: 1 })),
-    source: SourceSelectorSchema,
-    contextMode: Type.Optional(Type.Union([Type.Literal("none"), Type.Literal("lines"), Type.Literal("symbols")])),
-    cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 }))
-  }, { additionalProperties: false });
-  return {
-    name: "search_files",
-    description: 'Search pinned repository source. Pass source as {"kind":"head"} (default) or {"kind":"base"}. Pass pathGlob, mode and contextMode at the top level beside source. Use mode "regex" for POSIX ERE (default, e.g. "track\\(") or mode "literal" for source text (e.g. "track("). Continue with the returned cursor and the same query, mode, source, pathGlob and contextMode.',
-    parameters,
-    resultCacheScope: args => searchCacheScope(args, recoveryOptions),
-    execute: (args, signal) => wrapTool(signal, async () => {
-      const { query, ...options } = args as SearchPageOptions & { query: string };
-      if (!tools.searchFilesPage) throw new CodegenieError("config_error", "This repository cannot produce search pages.");
-      const page = await runWithoutFacadeRecording(tools, () => tools.searchFilesPage!(query, {
-        ...options, ...searchScopeOptions(recoveryOptions, options), mode: options.mode ?? "regex"
-      }));
-      return renderSearchPage(page, options.source?.kind ?? "head");
-    }, error => literalSearchRetryHint(error, parameters, args))
-  };
 }
 
 function renderSearchPage(page: SearchPage, revision: SourceSelector["kind"]): ToolExecutionResult {
@@ -807,7 +685,7 @@ function renderSearchRows(page: SearchPage, revision: SourceSelector["kind"], no
   }, page.meta), searchResults: page.rows.map(row => row.hit) };
 }
 
-export function buildSixListFilesTool(tools: RepositoryTools): ToolDefinition {
+function buildPagedListFilesTool(tools: RepositoryTools): ToolDefinition {
   return {
     name: "list_files",
     description: "List committed paths in the pinned head tree matching a repository glob. Continue with the same glob and returned cursor. Use read_change for removed or renamed paths.",

@@ -67,7 +67,7 @@ describe("reliable search", () => {
     expect(emptyScope.emptyScope).toBe(true);
   });
 
-  it.each(["current", "six"] as const)("offers a verified one-file retry for case-22's wide glob on %s", async toolSurface => {
+  it("offers a verified one-file retry for case-22's wide glob", async () => {
     const { resolver, git } = await fixture();
     const path = "src/data/a.txt";
     vi.spyOn(git, "lsTree").mockResolvedValue([
@@ -75,7 +75,7 @@ describe("reliable search", () => {
     ]);
     const tools = new RepositoryToolsFacade({ resolver, diff: { files: [] },
       registry: new LanguageAdapterRegistry(new TreeSitterService()), telemetry: nullTelemetry() });
-    const search = buildRepositoryToolDefinitions(tools, { toolSurface, searchScopePaths: {
+    const search = buildRepositoryToolDefinitions(tools, { searchScopePaths: {
       base: ["missing.txt", path], head: ["src/domain/b.txt"]
     } }).find(tool => tool.name === "search_files")!;
     const signal = new AbortController().signal;
@@ -132,12 +132,12 @@ describe("reliable search", () => {
     expect(await resolver.grep("\\(\\?", { glob: "missing/**" })).toHaveLength(0);
   });
 
-  it.each(["current", "six"] as const)("pre-checks unclosed ERE groups and supports a corrected retry on %s", async toolSurface => {
+  it("pre-checks unclosed ERE groups and supports a corrected retry", async () => {
     const { resolver, repo } = await fixture();
     writeRepoFile(repo, "decoder.go", "func (r Decoder) Decode() {}\n");
     resolver.binding.headCommit = commitAll(repo, "receiver declaration");
     const tools = new RepositoryToolsFacade({ resolver, diff: { files: [] }, registry: new LanguageAdapterRegistry(new TreeSitterService()), telemetry: nullTelemetry() });
-    const search = buildRepositoryToolDefinitions(tools, { toolSurface }).find(tool => tool.name === "search_files")!;
+    const search = buildRepositoryToolDefinitions(tools).find(tool => tool.name === "search_files")!;
     const grep = vi.spyOn(resolver, "grep");
     const signal = new AbortController().signal;
 
@@ -145,20 +145,16 @@ describe("reliable search", () => {
     expect(invalid).toMatchObject({ isError: true, errorCode: "invalid_args" });
     expect(invalid.text).toContain("unclosed parenthesis group");
     expect(invalid.text).toContain("name\\(");
-    expect(invalid.text.includes("mode=literal")).toBe(toolSurface === "six");
+    expect(invalid.text.includes("mode=literal")).toBe(false);
     expect(grep).not.toHaveBeenCalled();
 
     for (const query of ["func \\(.*Decode", "func (.*) Decode", "func [(].*Decode", "func [[:punct:]].*Decode", "Decode()"]) {
       const corrected = await search.execute({ query, pathGlob: "*.go" }, signal);
       expect(corrected.searchResults).toEqual([expect.objectContaining({ path: "decoder.go", line: 1 })]);
     }
-    if (toolSurface === "six") {
-      const literal = await search.execute({ query: "func (", mode: "literal", pathGlob: "*.go" }, signal);
-      expect(literal.searchResults).toEqual([expect.objectContaining({ path: "decoder.go", line: 1 })]);
-    }
   });
 
-  it.each(["current", "six"] as const)("suggests a schema-valid literal interpretation for invalid regex on %s", async toolSurface => {
+  it("suggests a schema-valid literal interpretation for invalid regex", async () => {
     const { resolver, repo } = await fixture();
     const literal = String.raw`literal\^$.*+?()[]{}|(`;
     writeRepoFile(repo, "literal.txt", `${literal}\nfunc(?=x)\n\\d\nbaseOnly(\n`);
@@ -166,10 +162,10 @@ describe("reliable search", () => {
     writeRepoFile(repo, "literal.txt", `${literal}\nfunc(?=x)\n\\d\n`);
     resolver.binding.headCommit = commitAll(repo, "literal patterns");
     const tools = new RepositoryToolsFacade({ resolver, diff: { files: [] }, registry: new LanguageAdapterRegistry(new TreeSitterService()), telemetry: nullTelemetry() });
-    const search = buildRepositoryToolDefinitions(tools, { toolSurface }).find(tool => tool.name === "search_files")!;
+    const search = buildRepositoryToolDefinitions(tools).find(tool => tool.name === "search_files")!;
     const signal = new AbortController().signal;
     for (const query of [literal, "[", "func(?=x)", String.raw`\d`]) {
-      const args = { query, pathGlob: "literal.txt", source: { kind: "head" }, contextMode: "lines", ...(toolSurface === "six" ? { mode: "regex" } : { maxResults: 5, caseSensitive: false }) };
+      const args = { query, pathGlob: "literal.txt", source: { kind: "head" }, contextMode: "lines", maxResults: 5, caseSensitive: false };
       const invalid = await search.execute(args, signal);
       expect(invalid).toMatchObject({ isError: true, errorCode: "invalid_args" });
       expect(invalid.text).toContain("To search for this exact text");
@@ -194,10 +190,10 @@ describe("reliable search", () => {
     expect(valid.searchResults).toHaveLength(2);
   });
 
-  it.each(["current", "six"] as const)("bounds and redacts suggestions and does not reuse a cursor on %s", async toolSurface => {
+  it("bounds and redacts suggestions and does not reuse a cursor", async () => {
     const { resolver } = await fixture();
     const tools = new RepositoryToolsFacade({ resolver, diff: { files: [] }, registry: new LanguageAdapterRegistry(new TreeSitterService()), telemetry: nullTelemetry() });
-    const search = buildRepositoryToolDefinitions(tools, { toolSurface }).find(tool => tool.name === "search_files")!;
+    const search = buildRepositoryToolDefinitions(tools).find(tool => tool.name === "search_files")!;
     const signal = new AbortController().signal, secret = "credential.foo+bar987654";
     registerSecret(secret);
     try {

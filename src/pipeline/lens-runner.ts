@@ -208,7 +208,6 @@ async function runPacket(
   signal: AbortSignal,
   collect?: (results: LlmToolResultSummary[]) => LlmToolResultSummary[]
 ): Promise<PacketReviewResult> {
-  const toolSurface = config.review.toolSurface ?? "current";
   const hasTools = packetHasRepositoryTools(packet);
   const currentHunks = packet.hunks.map(hunk => hunk.hunkId);
   const omittedAssigned: DeliveredSourceRange[] = packet.hunks.flatMap(hunk => [
@@ -222,7 +221,7 @@ async function runPacket(
   const projectedIds: string[] = [];
   const repositoryTools = !hasTools
     ? []
-    : buildRepositoryToolDefinitions(tools, { stage: 7, toolSurface, includeLikelyTests: shouldExposeLikelyTestsForPacket(packet),
+    : buildRepositoryToolDefinitions(tools, { stage: 7, includeLikelyTests: shouldExposeLikelyTestsForPacket(packet),
       searchScopePaths: { head: [packet.path], base: [packet.oldPath ?? packet.path] },
       ...(opts.diff ? { changedDiff: opts.diff } : {}),
       ...(currentHunks ? { currentHunks } : {}) });
@@ -245,7 +244,7 @@ async function runPacket(
     toolBudget: packet.toolBudget,
     ...(unreadAssignedRanges.length ? { unreadAssignedRanges } : {}),
     timeoutMs: config.review.perPassTimeoutMs,
-    telemetryContext: { workerId, packetId: packet.id, toolSurface, stage7Phase: "review" }
+    telemetryContext: { workerId, packetId: packet.id, stage7Phase: "review" }
   });
   const effectiveFinalizeReason = finalizeReason ?? review.finalizeReason;
   const reviewText = review.text.trim();
@@ -322,7 +321,7 @@ async function runPacket(
       templateVersion: convertPrompt.templateVersion,
       tools: [],
       timeoutMs: config.review.perPassTimeoutMs,
-      telemetryContext: { workerId, packetId: packet.id, toolSurface, stage7Phase: "convert" },
+      telemetryContext: { workerId, packetId: packet.id, stage7Phase: "convert" },
       normalizeSubmit: normalizeStage7Submit,
       // Plan 95: stage 7's deterministic submit cleanup rides the shared
       // recoverInvalidSubmit seam like every other stage; the engine and its

@@ -1,0 +1,27 @@
+id: cl-03-absent-caller-control
+family: caller_lookup
+source: control
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Find all callers of `nonExistentLegacyVerifierHook` under `src/`. If none
+  exist, state `none`.
+answerFormat: absence_check
+evidenceKind: absence_checked
+expected:
+  answer: none
+  evidence:
+    - side: head
+      target: nonExistentLegacyVerifierHook
+      admissibleTools:
+        current:
+          - search_files
+        six:
+          - search_files
+          - find_usages
+      admissibleScopes:
+        - ""
+        - "**"
+        - "**/*"
+        - "src/**"
+        - "src/**/*"
+      requireUsageScopeAll: true

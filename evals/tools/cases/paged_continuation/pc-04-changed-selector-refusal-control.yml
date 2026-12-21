@@ -1,0 +1,16 @@
+id: pc-04-changed-selector-refusal-control
+family: paged_continuation
+source: control
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+task: Verify what happens if a continuation cursor from page 1 of
+  `src/llm/pi-runner.ts` diff output is supplied with a mismatched selector
+  (`src/skills/prompt-builder.ts`). If rejected, state `none`.
+answerFormat: absence_check
+evidenceKind: rejected_control
+expected:
+  answer: none
+  evidence:
+    - errorCode: invalid_args
+      messageContains: Cursor does not match

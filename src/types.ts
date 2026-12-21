@@ -43,7 +43,6 @@ export type CodegenieConfig = {
     restrictTo?: string[];
   };
   review: {
-    toolSurface?: ReviewToolSurface;
     traceDependents?: TraceDependentsMode;
     verify: boolean;
     compositionReasoningStepDown: boolean;

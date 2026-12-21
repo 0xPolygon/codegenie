@@ -1,0 +1,23 @@
+id: pd-02-git-files
+family: path_discovery
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: List every tracked TypeScript file directly inside `src/git/` at head.
+  Output one repo-relative path per line.
+answerFormat: path_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - src/git/detectors.ts
+    - src/git/diff-parser.ts
+    - src/git/file-classifier.ts
+    - src/git/git-client.ts
+    - src/git/local-review.ts
+    - src/git/review-input-resolver.ts
+    - src/git/subprocess.ts
+  evidence:
+    - contains: src/git/diff-parser.ts
+      side: head
+    - contains: src/git/subprocess.ts
+      side: head

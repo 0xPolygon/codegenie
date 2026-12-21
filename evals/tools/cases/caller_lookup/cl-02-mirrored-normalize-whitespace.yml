@@ -1,0 +1,26 @@
+id: cl-02-mirrored-normalize-whitespace
+family: caller_lookup
+source: trace_mined
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: List every call site of the `normalizeWhitespace` helper defined in
+  `src/pipeline/planner.ts` (excluding its declaration and excluding calls to
+  any distinct helper of the same name in other modules). Output `path:line` one
+  per line.
+answerFormat: path_line_set
+evidenceKind: full_source
+expected:
+  answer:
+    - src/pipeline/planner.ts:1469
+    - src/pipeline/planner.ts:1483
+  evidence:
+    - path: src/pipeline/planner.ts
+      side: head
+      lines:
+        - 1469
+        - 1469
+    - path: src/pipeline/planner.ts
+      side: head
+      lines:
+        - 1483
+        - 1483

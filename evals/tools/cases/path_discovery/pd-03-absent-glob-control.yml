@@ -1,0 +1,22 @@
+id: pd-03-absent-glob-control
+family: path_discovery
+source: control
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: List all tracked files matching `src/nonexistent_plan153/**` at head. If
+  no files match, state `none`.
+answerFormat: absence_check
+evidenceKind: absence_checked
+expected:
+  answer: none
+  evidence:
+    - side: head
+      absentPathPrefix: src/nonexistent_plan153
+      admissibleTools:
+        current:
+          - list_files
+        six:
+          - list_files
+      admissibleScopes:
+        - "src/nonexistent_plan153/**"
+        - "src/nonexistent_plan153/**/*"

@@ -1,0 +1,19 @@
+id: cl-01-apply-coverage-escalations
+family: caller_lookup
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: List every call site of `applyCoverageEscalations` under `src/` (excluding
+  its function declaration and import statement). Output `path:line` one per
+  line.
+answerFormat: path_line_set
+evidenceKind: full_source
+expected:
+  answer:
+    - src/pipeline/review-runner.ts:300
+  evidence:
+    - path: src/pipeline/review-runner.ts
+      side: head
+      lines:
+        - 300
+        - 300

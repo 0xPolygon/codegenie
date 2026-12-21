@@ -1,0 +1,17 @@
+id: cd-07-stage9-placeholder-cursor-control
+family: clipped_diff
+source: control
+stage: 9
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+task: Check whether passing a placeholder continuation token (`none` or `0`)
+  when inspecting the pinned change directory during verification is accepted.
+  If rejected, state `none`.
+answerFormat: absence_check
+evidenceKind: rejected_control
+expected:
+  answer: none
+  evidence:
+    - errorCode: invalid_args
+      messageContains: Cursor

@@ -1,0 +1,20 @@
+id: pc-03-change-source-paged
+family: paged_continuation
+source: trace_mined
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+continuationPreflight:
+  tool: read_change
+  args:
+    path: src/llm/pi-runner.ts
+  expectedOmittedFact: Continued from "src/llm/pi-runner.ts"@head:586 (hunk db0dcfd7)
+task: Inspect the pinned diff hunks of `src/llm/pi-runner.ts` and continue to
+  the second page of diff output. Report the 8-character hunk ID being continued
+  at the top of page 2.
+answerFormat: exact_string
+evidenceKind: packed_fact
+expected:
+  answer: db0dcfd7
+  evidence:
+    - contains: Continued from "src/llm/pi-runner.ts"@head:586 (hunk db0dcfd7)

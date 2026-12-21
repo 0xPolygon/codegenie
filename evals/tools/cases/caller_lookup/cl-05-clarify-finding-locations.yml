@@ -1,0 +1,19 @@
+id: cl-05-clarify-finding-locations
+family: caller_lookup
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: List every call site of `clarifyFindingLocations` under `src/` (excluding
+  its function declaration and import statement). Output `path:line` one per
+  line.
+answerFormat: path_line_set
+evidenceKind: full_source
+expected:
+  answer:
+    - src/pipeline/lens-runner.ts:143
+  evidence:
+    - path: src/pipeline/lens-runner.ts
+      side: head
+      lines:
+        - 143
+        - 143

@@ -1,0 +1,19 @@
+id: mn-02-diff-anchor-helpers
+family: multi_name_discovery
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Locate the exported function declarations of `buildDiffAnchorIndex` and
+  `validateDiffAnchor` in `src/git/diff-parser.ts`. Output `symbol path:line`
+  one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - buildDiffAnchorIndex src/git/diff-parser.ts:100
+    - validateDiffAnchor src/git/diff-parser.ts:134
+  evidence:
+    - contains: buildDiffAnchorIndex
+      side: head
+    - contains: validateDiffAnchor
+      side: head

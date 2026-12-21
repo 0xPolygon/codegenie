@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`phase 5 pipeline regressions > builds the current Stage 7 review and convert requests with tools=false 1`] = `
+exports[`phase 5 pipeline regressions > builds Stage 7 review and convert requests with tools=false 1`] = `
 {
   "convertTemplateVersion": "p7c.1",
   "directory": "app.ts h1 [assigned]
@@ -12,7 +12,7 @@ Omitted 3 change entries.",
 }
 `;
 
-exports[`phase 5 pipeline regressions > builds the current Stage 7 review and convert requests with tools=true 1`] = `
+exports[`phase 5 pipeline regressions > builds Stage 7 review and convert requests with tools=true 1`] = `
 {
   "convertTemplateVersion": "p7c.1",
   "directory": "app.ts h1 [assigned]
@@ -27,37 +27,6 @@ Omitted 3 change entries; use read_change without a selector to page through the
     "read_symbol",
     "find_definition",
     "read_diff_blocks",
-    "search_files",
-    "list_files",
-  ],
-}
-`;
-
-exports[`phase 5 pipeline regressions > builds the six Stage 7 review and convert requests with tools=false 1`] = `
-{
-  "convertTemplateVersion": "p7c.1",
-  "directory": "app.ts h1 [assigned]
-sibling.ts h2
-Omitted 3 change entries.",
-  "readToolsLine": false,
-  "reviewTemplateVersion": "p7.37",
-  "tools": [],
-}
-`;
-
-exports[`phase 5 pipeline regressions > builds the six Stage 7 review and convert requests with tools=true 1`] = `
-{
-  "convertTemplateVersion": "p7c.1",
-  "directory": "app.ts h1 [assigned]
-sibling.ts h2
-Omitted 3 change entries; use read_change without a selector to page through the directory.",
-  "readToolsLine": true,
-  "reviewTemplateVersion": "p7.37",
-  "tools": [
-    "read_change",
-    "read_range",
-    "read_definition",
-    "find_usages",
     "search_files",
     "list_files",
   ],

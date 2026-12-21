@@ -18,12 +18,10 @@ const serialized = (name: string, parameters: ToolDefinition["parameters"]) => _
 }).parameters;
 
 describe("portable provider tool schemas", () => {
-  it("checks both repository surfaces, stage submissions and location clarification", () => {
+  it("checks the repository surface, stage submissions and location clarification", () => {
     const entries: Array<[string, ToolDefinition["parameters"]]> = [];
-    for (const toolSurface of ["current", "six"] as const) {
-      for (const tool of buildRepositoryToolDefinitions({} as RepositoryTools, { toolSurface, includeLikelyTests: true })) {
-        entries.push([`${toolSurface}:${tool.name}`, tool.parameters]);
-      }
+    for (const tool of buildRepositoryToolDefinitions({} as RepositoryTools, { includeLikelyTests: true })) {
+      entries.push([tool.name, tool.parameters]);
     }
     entries.push(["stage5", SubmitPlanSchema], ["stage7", SubmitPacketReviewSchema],
       ["stage9", SubmitVerificationVerdictSchema], ["stage10", composerSubmissionSchema([])], ["location", LocationSchema],

@@ -1,0 +1,18 @@
+id: es-01-tool-budget
+family: enclosing_symbol
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Determine the smallest enclosing function covering line 3085 of
+  `src/pipeline/packet-builder.ts` and report its exact 1-based line range as
+  `src/pipeline/packet-builder.ts:START-END`.
+answerFormat: line_range
+evidenceKind: full_source
+expected:
+  answer: src/pipeline/packet-builder.ts:3080-3096
+  evidence:
+    - path: src/pipeline/packet-builder.ts
+      side: head
+      lines:
+        - 3080
+        - 3096

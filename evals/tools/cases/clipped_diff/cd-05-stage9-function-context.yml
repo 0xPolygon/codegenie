@@ -1,0 +1,16 @@
+id: cd-05-stage9-function-context
+family: clipped_diff
+source: trace_mined
+stage: 9
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+task: Inspect diff hunk `b42c0491` of `src/skills/prompt-builder.ts` with
+  enclosing function context during verification and report the exact added
+  method name on head line 64.
+answerFormat: exact_string
+evidenceKind: packed_fact
+expected:
+  answer: buildPacketReviewTextPrompt
+  evidence:
+    - contains: buildPacketReviewTextPrompt(

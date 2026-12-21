@@ -44,8 +44,6 @@ describe("phase 6 live review path", () => {
 
     const fingerprint = reviewCacheFingerprint(baseConfig, resolved, "registry");
     expect(reviewCacheFingerprint(changedOutputDirs, resolved, "registry")).toBe(fingerprint);
-    expect(reviewCacheFingerprint({ ...baseConfig, review: { ...baseConfig.review, toolSurface: "current" } }, resolved, "registry")).toBe(fingerprint);
-    expect(reviewCacheFingerprint({ ...baseConfig, review: { ...baseConfig.review, toolSurface: "six" } }, resolved, "registry")).not.toBe(fingerprint);
     expect(reviewCacheFingerprint({
       ...baseConfig,
       lenses: { ...baseConfig.lenses, extraSkillPaths: ["/worktree/skills"] },
@@ -64,10 +62,10 @@ describe("phase 6 live review path", () => {
     }
   });
 
-  it("registers all six tools when the six-tool surface is selected", () => {
-    const definitions = buildRepositoryToolDefinitions({} as RepositoryTools, { toolSurface: "six" });
+  it("registers the single repository tool surface", () => {
+    const definitions = buildRepositoryToolDefinitions({} as RepositoryTools);
     expect(definitions.map(tool => tool.name)).toEqual([
-      "read_change", "read_range", "read_definition", "find_usages", "search_files", "list_files"
+      "read_change", "read_range", "read_file_outline", "read_symbol", "find_definition", "read_diff_blocks", "search_files", "find_symbol_mentions", "find_likely_tests", "list_files"
     ]);
   });
 
@@ -127,8 +125,8 @@ describe("phase 6 live review path", () => {
     expect(renderMarkdownReview(result)).toContain("Stage models (base reasoning)");
     const calls = readJsonl<{ stage: number; provider: string; model: string }>(path.join(runArtifactDir, "model-calls.jsonl"));
     expect(calls).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 5, provider: "openrouter", model: "planner" }),
-      expect.objectContaining({ stage: 7, provider: "scripted", model: "scripted-model", toolSurface: "current" }),
-      expect.objectContaining({ stage: 9, provider: "scripted", model: "scripted-model", reasoningConfigured: "medium", toolSurface: "current" }),
+      expect.objectContaining({ stage: 7, provider: "scripted", model: "scripted-model" }),
+      expect.objectContaining({ stage: 9, provider: "scripted", model: "scripted-model", reasoningConfigured: "medium" }),
       expect.objectContaining({ stage: 10, provider: "anthropic", model: "composer", reasoningConfigured: "low" })]));
   });
 

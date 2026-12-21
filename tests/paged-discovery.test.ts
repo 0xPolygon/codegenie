@@ -3,8 +3,6 @@ import { packTextToolResult, searchHitRanges } from "../src/llm/search-result-pa
 import {
   assertRepositoryToolArguments,
   buildRepositoryToolDefinitions,
-  buildSixListFilesTool,
-  buildSixSearchTool,
   normalizeRepositoryToolArguments
 } from "../src/llm/tool-definitions.js";
 import { writeRepoFile } from "./helpers/git.js";
@@ -21,25 +19,19 @@ function nextCursor(text: string): string {
   return cursor;
 }
 
-describe("six-tool discovery on pinned Git snapshots", () => {
-  it.each([
-    ["current", ["list_files", "read_change", "search_files"]],
-    ["six", ["find_usages", "list_files", "read_change", "read_definition", "read_range", "search_files"]]
-  ] as const)("treats empty cursors as first-page requests for every %s paged tool", async (toolSurface, expectedNames) => {
+describe("paged discovery on pinned Git snapshots", () => {
+  it("treats empty cursors as first-page requests for every paged tool", async () => {
     const path = "src/guard.ts";
     const fixture = await textRepository({ [path]: "export function guard() { return true; }\nguard();\n" });
     try {
-      const definitions = buildRepositoryToolDefinitions(fixture.tools, { toolSurface });
+      const definitions = buildRepositoryToolDefinitions(fixture.tools);
       const argsByTool: Record<string, Record<string, unknown>> = {
-        find_usages: { name: "guard" },
         list_files: { glob: "**" },
         read_change: {},
-        read_definition: { name: "guard", path },
-        read_range: { path },
         search_files: { query: "guard" }
       };
       const paged = definitions.filter(tool => (tool.parameters as { properties?: Record<string, unknown> }).properties?.cursor);
-      expect(paged.map(tool => tool.name).sort()).toEqual(expectedNames);
+      expect(paged.map(tool => tool.name).sort()).toEqual(["list_files", "read_change", "search_files"]);
       for (const tool of paged) {
         const omitted = argsByTool[tool.name]!;
         const supplied = { ...omitted, cursor: "" };
@@ -53,12 +45,10 @@ describe("six-tool discovery on pinned Git snapshots", () => {
         expect(first.isError).toBeUndefined();
         expect(await tool.execute(validated as Record<string, unknown>, signal)).toEqual(first);
       }
-      if (toolSurface === "current") {
-        const bounded = definitions.find(tool => tool.name === "read_range")!;
-        const args = { path, startLine: 1, endLine: 1, cursor: "" };
-        expect(normalizeRepositoryToolArguments(bounded, args)).toBe(args);
-        expect(() => assertRepositoryToolArguments(bounded, args)).toThrow("Invalid arguments");
-      }
+      const bounded = definitions.find(tool => tool.name === "read_range")!;
+      const args = { path, startLine: 1, endLine: 1, cursor: "" };
+      expect(normalizeRepositoryToolArguments(bounded, args)).toBe(args);
+      expect(() => assertRepositoryToolArguments(bounded, args)).toThrow("Invalid arguments");
     } finally {
       fixture.dispose();
     }
@@ -111,8 +101,8 @@ describe("six-tool discovery on pinned Git snapshots", () => {
       "bad.ts": "export function broken() {\n  function nested() { badTarget(); }\n  const invalid = ;\n}\n"
     }, { [path]: body("headInner") });
     try {
-      const search = (stage: 7 | 9, toolSurface: "current" | "six" = "current") =>
-        buildRepositoryToolDefinitions(fixture.tools, { stage, toolSurface }).find(tool => tool.name === "search_files")!;
+      const search = (stage: 7 | 9) =>
+        buildRepositoryToolDefinitions(fixture.tools, { stage }).find(tool => tool.name === "search_files")!;
       const current = search(7);
       const verifier = search(9);
       const signal = new AbortController().signal;
@@ -147,7 +137,7 @@ describe("six-tool discovery on pinned Git snapshots", () => {
         const opts = { query, contextMode: "symbols" };
         expect(await current.execute(opts, signal)).toEqual(await verifier.execute(opts, signal));
       }
-      for (const tool of [verifier, search(7, "six"), search(9, "six")]) {
+      for (const tool of [verifier]) {
         expect(normalizeRepositoryToolArguments(tool, args)).toBe(args);
         expect((await tool.execute(args, signal)).searchResults?.[0]?.enclosingSymbol).toBeUndefined();
         expect((await tool.execute(omitted, signal)).searchResults?.[0]?.enclosingSymbol)
@@ -190,16 +180,16 @@ describe("six-tool discovery on pinned Git snapshots", () => {
     } finally { fixture.dispose(); }
   });
 
-  it("separates literal and regex modes and renders each context line at its pinned position", async () => {
+  it("renders search context lines at pinned positions and rejects invalid ERE", async () => {
     const fixture = await textRepository({
       "src/example.ts": "const before = 1;\n\ttrack(before);\n// after\ntrack(2);\n"
     }, {
       "src/example.ts": "const before = 2;\n\tother(before);\n// after\ntrack(3);\n"
     });
     try {
-      const search = buildSixSearchTool(fixture.tools);
+      const search = buildRepositoryToolDefinitions(fixture.tools).find(tool => tool.name === "search_files")!;
       const signal = new AbortController().signal;
-      const args = { query: "track(", mode: "literal", contextMode: "lines", source: { kind: "base" }, pathGlob: "src/**/*.ts" };
+      const args = { query: "track\\(", contextMode: "lines", source: { kind: "base" }, pathGlob: "src/**/*.ts" };
       const result = await search.execute(args, signal);
       expect(result.meta?.searchDelivery).toMatchObject({ deliveredCount: 2, backendOmittedCount: 0, scanIncomplete: false });
       expect(result.text.match(/"src\/example\.ts"@base: 4 lines/gu)).toHaveLength(1);
@@ -210,7 +200,6 @@ describe("six-tool discovery on pinned Git snapshots", () => {
       const rejected = await search.execute({ query: "track(" }, signal);
       expect(rejected).toMatchObject({ isError: true, errorCode: "invalid_args" });
       expect(rejected.text).toContain("name\\(");
-      expect(rejected.text).toContain("Use mode=literal to search for source text.");
       const regex = await search.execute({ query: "track\\(" }, signal);
       expect(regex.text).toContain("4:1\ttrack(3);");
       expect(regex.meta?.searchDelivery?.deliveredCount).toBe(1);
@@ -227,9 +216,9 @@ describe("six-tool discovery on pinned Git snapshots", () => {
       "é.ts": "hit(200);\n"
     });
     try {
-      const search = buildSixSearchTool(fixture.tools);
+      const search = buildRepositoryToolDefinitions(fixture.tools).find(tool => tool.name === "search_files")!;
       const signal = new AbortController().signal;
-      const args = { query: "hit(", mode: "literal" };
+      const args = { query: "hit\\(" };
       const full = await search.execute(args, signal);
       expect(full.meta?.searchDelivery).toMatchObject({ deliveredCount: 50, scanIncomplete: true, discoveryOmittedCount: 1 });
       expect(full.text).toContain('"a.ts"@head:51, cursor=');
@@ -253,7 +242,7 @@ describe("six-tool discovery on pinned Git snapshots", () => {
       expect(refusal).toMatchObject({ errorCode: "budget_exhausted", meta: { searchDelivery: { deliveredCount: 0, budgetOmittedCount: 50 } } });
       const retry = await search.execute({ ...args, cursor: nextCursor(refusal.text) }, signal);
       expect(retry.text).toBe(full.text);
-      for (const change of [{ query: "different" }, { mode: "regex" }, { contextMode: "lines" },
+      for (const change of [{ query: "different" }, { contextMode: "lines" },
         { pathGlob: "*.ts" }, { source: { kind: "base" } }]) {
         const mismatch = await search.execute({ ...args, ...change, cursor: nextCursor(clipped.text) }, signal);
         expect(mismatch.errorCode).toBe("invalid_args");
@@ -270,9 +259,9 @@ describe("six-tool discovery on pinned Git snapshots", () => {
     expect(Buffer.byteLength(longLine)).toBe(33_565);
     const fixture = await textRepository({ [path]: `${longLine}\nhit(2); ${"z".repeat(320)}\n` });
     try {
-      const search = buildSixSearchTool(fixture.tools);
+      const search = buildRepositoryToolDefinitions(fixture.tools).find(tool => tool.name === "search_files")!;
       const signal = new AbortController().signal;
-      const args = { query: "hit(", mode: "literal", contextMode: "none", pathGlob: path };
+      const args = { query: "hit\\(", contextMode: "none", pathGlob: path };
       const result = await search.execute(args, signal);
       expect(result.meta?.searchDelivery).toMatchObject({
         deliveredCount: 2, backendOmittedCount: 0, scanIncomplete: false, shortenedExcerpts: 1
@@ -326,12 +315,12 @@ describe("six-tool discovery on pinned Git snapshots", () => {
     }
   });
 
-  it.each(["current", "six"] as const)("pages whole %s paths in pinned head order and reports exact omissions", async surface => {
+  it("pages whole paths in pinned head order and reports exact omissions", async () => {
     const paths = Array.from({ length: 503 }, (_, index) => `src/path-${String(index).padStart(3, "0")}.ts`);
     const fixture = await textRepository(Object.fromEntries(paths.map(path => [path, "export {};\n"])));
     try {
       writeRepoFile(fixture.repo, "src/untracked.ts", "export {};\n");
-      const list = surface === "six" ? buildSixListFilesTool(fixture.tools) : fixture.definitions.find(tool => tool.name === "list_files")!;
+      const list = fixture.definitions.find(tool => tool.name === "list_files")!;
       const signal = new AbortController().signal;
       const args = { glob: "src/*.ts" };
       const full = await list.execute(args, signal);

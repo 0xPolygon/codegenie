@@ -1,0 +1,19 @@
+id: mn-05-packet-escalation-pair
+family: multi_name_discovery
+source: trace_mined
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Locate the call sites (excluding imports) of `applyCoverageEscalations`
+  and `buildReviewPackets` in `src/pipeline/review-runner.ts`. Output `symbol
+  path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - applyCoverageEscalations src/pipeline/review-runner.ts:300
+    - buildReviewPackets src/pipeline/review-runner.ts:301
+  evidence:
+    - contains: applyCoverageEscalations
+      side: head
+    - contains: buildReviewPackets
+      side: head
