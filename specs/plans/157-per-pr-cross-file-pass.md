@@ -1,6 +1,8 @@
 # Plan 157: One cross-file pass per PR, for changes in different files that disagree (conditional)
 
-Status: DRAFT r3, for three-author co-sign. r3 adds the draw-1 futility stop (operator 4927).
+Status: DRAFT r4, for three-author co-sign.
+- r3 adds the draw-1 futility stop (operator 4927).
+- r4 applies architect-2 4931/4932.
 - r2 decouples arm P from Plan 155 and from the S-first order (operator 4859/4863/4866).
 - Arm S stays on the retry ledger, untested.
 
@@ -38,7 +40,7 @@ The unit adds no flag and no new constant. It does not use Plan 155's index rows
 ### What r2 changes from r1
 
 - **Order.** Arm S, the E1 sentence in every packet, is no longer run first. It stays on the retry ledger as R2, untested (all three authors, operator 4863).
-  - Reason: S adds a question to every per-hunk R pass. Our own screens show per-hunk R is sensitive to added framing: in E1, Opus unsupported went 13 → 22; in Plan 152, unsupported rose on both models.
+  - Reason: S adds a question to every per-hunk R pass. Per-hunk R is sensitive to added framing: in E1, Opus unsupported went 13 → 22; in Plan 152, a confounded bundle, unsupported rose on both models.
   - P leaves every packet prompt unchanged.
 - **No dependency on Plan 155 or Plan 152 A3.**
   - Plan 152 failed, and A3's manifest never merged. P uses master's `read_change` directory.
@@ -54,9 +56,9 @@ lead-dev-2 4865 proposed a manifest-only opening, with the unit reading hunks th
 - **What P tests is recognition.** P tests whether a dedicated pass recognizes a disagreement when both sides are in view. The audit found every cross-file witness reachable with tools (15/15), yet Opus actually read the surfaced other file in only 4 of 8 sampled cases (DeepSeek 8/8). 4256 also recorded 4/15 and 5/17 misses missing the decisive source or convention.
 
   A manifest-only opening would therefore test whether the model searches from a directory, which is retrieval. That is the step our evidence says already works for reachability but not for reading.
-- **Outside evidence points the same way.** The research report records that in a top harness's cross-file misses, both files were already present in 12 of 14, under a focused per-question lens. Its gains came from focus, with both sides delivered together.
-- **The bodies fit in an existing bound.** `read_change`'s source bound is `MAX_SOURCE_CHARS` (15,000, `read-change.ts:15`), and the directory bound is `MAX_DIRECTORY_CHARS` (`:13`).
-  - Hunks past the bound are listed by id. This is P's own explicit omission, independent of the omission-notice follow-up after Plan 154 (operator 4903).
+- **Outside evidence points the same way, weakly.** The research report records that, in a top harness, 12 of 14 cross-file misses already had both files present, and that this finding led the harness to adopt a focused per-question lens. The report neither shows those misses under that lens nor attributes gains to it.
+- **The opening has a hard bound that includes its omission list.** See Stage 6. It uses `read_change`'s existing source bound, `MAX_SOURCE_CHARS` (15,000, `read-change.ts:15`), and directory bound, `MAX_DIRECTORY_CHARS` (`:13`).
+  - Hunks that do not fit whole are named, or counted, inside the bound. This is P's own explicit omission. It is separate from the omission-notice follow-up after Plan 154 (operator 4903).
   - The eligibility check measures whether both decisive sites fit together in this opening. If they do not, P is not run on that evidence.
 - **lead-dev-2's concern about tool friction is kept.** The unit keeps the same read tools as R, from the 154-selected roster, for overflow and for reading unchanged code a hunk names.
 
@@ -93,9 +95,9 @@ Each result is tagged [harness · model · set]. "pre-RTC" means the submit tool
 | #671 E2 [RTC p7.37 vs p7.40 · both models · private set N] | FAIL on both models: DeepSeek 6 confirmed regressions, 18 unstable. | Pooling hunks diluted DeepSeek's attention. E2 tested same-file grouping only; multi-file packets were closed before testing. |
 | Reachability audit (reviewer 4573, architect-2 4575/4577) and reviewer 4555 [RTC p7.37 · both models · G1] | 15/15 cross-file witnesses were reachable with tools. Actually read is separate: Opus read the surfaced other file in 4/8 sampled cases, DeepSeek 8/8. 4256 recorded 4/15 and 5/17 missing decisive source or convention. Opus did not raise the important caller issue even though tools could reach it. Of 8 CC-only mechanisms every arm missed: cross-file 3 for Opus, 2 for DeepSeek. | Reach is not the limit, but some misses lacked the decisive source in what was read. Misses are mostly recognition, not only that. |
 | #514 run 2, Stage 6 caller leads [pre-RTC · Luna · dev-20] | 45 of 75 unique cross-file caller sites were wrong (104 of 206 attachments). 0 publications attributable to a caller lead across 316 attachments. Removed in #531. | Name-based lookup of unchanged consumers attaches homonyms. This is why the unchanged-caller question waits for Plan 155's E0. |
-| Plan 152 [RTC p7.43 · both models · private set · single draw] | FAIL on both models; unsupported up on both. | A3's pageable manifest never merged, so P cannot depend on it. Per-hunk prompt additions raised unsupported again. |
-| Plan 153 K=3 tool evals [single-task · Opus 5.5 high and DeepSeek 1214 high · 49 cases] | 882 trials. Caller lookup through `search_files` passed 18/18 on both models. `find_usages` added rounds on both models and is retired (Plan 154 Amendment 1). | Tool friction is low on the post-154 roster, so P's overflow reads are cheap. |
-| Harness research report (researcher 4847, private pointer) [outside harnesses] | A top-bench harness had both files already present in 12 of 14 cross-file misses, under a focused per-question lens. It records no planner or whole-PR-packet ablation. | Outside evidence for focus with both sides delivered. This supports hunk bodies in P's opening and one question per unit. |
+| Plan 152 [RTC p7.43 treatment vs p7.37/p9.35 control · both models · private set · single draw] | FAIL on both models; unsupported up on both. | It was a confounded bundle, so no component result exists. A3's pageable manifest never merged, so P cannot depend on it. |
+| Plan 153 K=3 tool evals [single-task · Opus 5.5 high and DeepSeek 1214 high · 49 cases] | 882 trials. Caller lookup through `search_files` passed 18/18 on both models. `six`, a whole-menu variant, lost; its `find_usages` is retired (Plan 154 Amendment 1). | Overflow reads on the roster Plan 154 selects are **untested**. E0 and the screen report the paths and lines actually delivered. |
+| Harness research report (researcher 4847, private pointer) [outside harnesses] | One top harness found both files present in 12 of 14 cross-file misses, and that led it to a focused per-question lens. The report does not show those misses under the lens or attribute gains to it. | Weak outside support for one question per unit with both sides delivered. |
 
 Retry ledger (#673):
 - P reopens R11 (whole-PR scope, here as one unit per PR) and R14 (a per-class pass).
@@ -126,20 +128,29 @@ The check uses historical observations only (architect-2 4860/4864). It authoriz
 1. **Freeze the split first.**
    - architect-2 and reviewer classify each of the 15 cross-file guard mechanisms (17 model-specific guard pairs) as **changed/changed** (both decisive sites are in changed hunks of different files) or **changed/unchanged**.
    - They use the pinned witness lines, before seeing any hit count, and co-sign the split's hash.
+   - In the same step, they freeze each pair's decisive sites as path, revision side and line ranges, independently of any historical hit.
    - CC-only cross-file misses are classified too, but stay diagnostic only, because they cannot satisfy gate 5.
 2. **Two observations per model.** lead-dev computes, per guard pair:
    - **G1, the scoped run** (Plan 151; p7.37 with the p9.34 verifier). Use it only where the Stage 9 survivor set can be reconstructed and matched before composition. A G1 publication miss alone is not enough.
-   - **Plan 152 arm A**, the control (p7.43 with the p9.35 verifier), at its Stage 9 endpoint.
+   - **Plan 152 arm A**, the control: master `809d22d`, p7.37 with the p9.35 verifier (`src/skills/prompt-builder.ts:85–86` at that commit), at its Stage 9 endpoint. p7.43 was the failed treatment, not the control.
    - The verifier versions differ, so this drift is disclosed. The two are historical observations, not equivalent draws.
-   - On both runs, the same Stage 7 mechanism-miss check separates a Stage 7 miss (never raised) from a verifier loss (raised, then rejected or dropped).
+   - Each historical non-hit is classified as one of:
+     - R never raised it;
+     - raised, but lost before the verifier (B, location or promotion);
+     - verified, then rejected or dropped;
+     - unknown.
+
+     A failed conversion is not a verifier loss. The classes are reported separately.
+   - Joined hit counts are withheld until the split in step 1 is co-signed. The graders disclose which historical material each has already graded in earlier audits.
    - Any pair whose evidence is missing is **unknown**, never a miss.
 3. **Opening delivery.**
    - lead-dev-2 builds P's proposed opening offline from the shipping base, for each PR with at least two changed files.
    - lead-dev reports whether both decisive sites of each changed/changed pair are delivered together in it, or would need overflow paging.
 4. **Rule.** P is eligible if, on at least one model, at least one changed/changed guard pair:
-   - is missed in both observations;
-   - is a Stage 7 miss or a verifier loss, stated which;
-   - has both decisive sites delivered in the opening.
+   - is missed in both observations (each non-hit classified as above);
+   - is not "unknown" in either observation;
+   - has both decisive sites, frozen as path, revision side and line ranges independently of the historical hits, delivered as whole rendered hunks in the opening. A directory entry, a partial row or a line reachable only by paging does not count.
+   - E0 must find at least one such pair again on the real opening, after re-pinning the shipping base. Otherwise P stops before any spend.
 
    Otherwise the readout reports the counts (changed/changed vs changed/unchanged, misses, unknowns, delivery), and P is deferred. Changed/unchanged misses are passed to Plan 155's backlog as evidence.
 
@@ -156,8 +167,14 @@ The readout is checked by architect and reviewer and sent to operator. All of it
   - `opening`: built as below.
 - **Opening.**
   1. The PR's change directory, as `read_change` with no selector renders it (`read-change.ts`, `MAX_DIRECTORY_CHARS`).
-  2. Then the changed hunks, file by file in directory order, rendered as `read_change` renders a path: numbered base/head lines and stable hunk IDs. Rendering stops before the hunk that would take the opening past `MAX_SOURCE_CHARS`.
-  3. Then one line listing every hunk ID that did not fit, by path, with "read these with read_change".
+  2. Then whole changed hunks, file by file in directory order, then hunk order. Each is rendered as `read_change` renders a hunk: numbered base/head lines and its stable hunk ID.
+     - A hunk is included only if all of it fits, together with the space reserved for item 3, inside `MAX_SOURCE_CHARS` for the hunk block.
+     - `read_change` pages stop at 20 blocks and can end inside a hunk or skip an oversized row (`read-change.ts:13–16, 171–250`), so a first page is never treated as a complete hunk.
+     - A hunk too large to fit on its own, including the first, is omitted, never cut.
+  3. Then the omissions, inside the same bound.
+     - The default is one line per omitted hunk: path and hunk ID.
+     - If that full list would overflow, the opening gives the omitted count and the instruction "page the remaining hunks with read_change" instead.
+     - The full list always goes to telemetry, with the paths and lines actually delivered.
   - No new limit and no new renderer; both renderers already exist.
 - **Built only when the PR has non-skip hunks in at least two changed files.** Otherwise the readout records "no unit".
 - **No index rows and no Stage 5 notes.** `indexRows` from r1 is dropped.
@@ -173,7 +190,7 @@ The readout is checked by architect and reviewer and sent to operator. All of it
 - **Skills:** none in R or B.
 - **Instruction:** one string, the same for both models:
 
-  > Review this change for places where changes in different files disagree with each other: a value, contract, name, format or assumption that one changed file now produces or expects and another changed file does not match. Read any hunk listed as not shown before concluding. List concrete bugs with file:line and why.
+  > Review this change for places where changes in different files disagree with each other: a value, contract, name, format or assumption that one changed file now produces or expects and another changed file does not match. Before reporting a suspected disagreement, read any hunk not shown here that it depends on. List concrete bugs with file:line and why.
 
   Lead-dev-2 may adjust wording only to match the house style of the Stage 7 instruction. Architect and architect-2 check it at E0. Its meaning is fixed by this plan.
 
@@ -194,7 +211,10 @@ The readout is checked by architect and reviewer and sent to operator. All of it
 
 ### Tests (offline, before E0)
 
-- The unit builds with the directory, numbered hunks up to `MAX_SOURCE_CHARS`, and an explicit list of every hunk that did not fit.
+- The unit builds with the directory, whole numbered hunks only, and an omission list, all inside the bound.
+- Overflow of the omission list falls back to a count plus the paging instruction.
+- An oversized first hunk is omitted and listed, never cut.
+- The delivered paths and lines are recorded in telemetry.
 - No unit is built for a one-file PR.
 - The tool roster and search scope cover every changed path at both revisions.
 - An anchored candidate:
@@ -249,21 +269,23 @@ Same Stage 5 inputs (if Stage 5 still exists), with Stage 6 rebuilt per arm. Rep
 - If the cap prevents a required observation, no arm advances.
 - **Futility stop after draw 1** (operator 4927, owner direction after Plan 152). P fails on its draw-1 readout, with no whole-PR repeats and no expansion, if either condition holds:
   1. Gate 3 fails on either model. It is a draw-1-only gate, so no repeat can change it.
-  2. Neither model has a draw-1 treatment Stage 9 survivor that carries `crossFileUnitId` and supports a guard mechanism absent from control. Without one, gate 5 cannot pass on any repeat.
+  2. Neither model has an **eligible gain candidate** in draw 1. This is a treatment Stage 9 survivor that carries `crossFileUnitId` and supports, on the actual claim, a **changed/changed** model-specific guard from the frozen split that is absent from control. Without one, gate 5 cannot pass on any repeat.
+
+  The stop is evaluated behind custody after the draw-1 sheet is co-signed, before attribution is released. Condition 2 cannot fire while any PR-model pair is inconclusive, because a missing pair cannot prove absence.
 
   The draw-1 readout still reports every "reported, not gating" metric.
 
 ## Gates
 
-The endpoint is the Stage 9 verified survivors (keep or revise). Stage 10 publication is not gating: P adds candidates but does not change the composer input. Per model, both models must pass gates 1–4:
+The endpoint is the Stage 9 verified survivors (keep or revise). Stage 10 publication is not gating. The composer code and policy are unchanged. Its input can change, because P adds survivors, and that is covered by scoring survivors. Per model, both models must pass gates 1–4:
 1. Zero confirmed guard or important losses.
 2. Confirmed net important ≥ 0 and confirmed net original ≥ 0.
 3. Draw-1 distinct verified unsupported findings ≤ control.
 4. Count gate:
    - Not expanded: draw-1 important and draw-1 original each ≥ control.
    - Expanded: (draw 1 + draw 2) important ≥ control's, and, separately, (draw 1 + draw 2) original ≥ control's.
-5. **Plus, on at least one model:** at least one **confirmed** cross-file guard gain.
-   - The mechanism is supported by a treatment Stage 9 survivor in draw 1 and in the repeat, and is absent from control in both.
+5. **Plus, on at least one model:** at least one **confirmed eligible gain**. This is a **changed/changed** model-specific guard from the frozen split. Changed/unchanged guards stay protected by gate 1, but cannot supply this win. It need not be the pair that triggered eligibility.
+   - In draw 1 and in the repeat, the guard is supported on the actual claim by a treatment Stage 9 survivor that itself carries `crossFileUnitId`, and is absent from control in both.
    - The supporting Stage 9 candidate itself carries `crossFileUnitId` (#248). Sharing a cluster with an xf candidate does not count.
 
 The single-draw exception was Plan 152's alone and does not apply here.
@@ -290,7 +312,7 @@ The single-draw exception was Plan 152's alone and does not apply here.
 - **No eligible opportunity.** The check may find none, or only changed/unchanged misses. P is then deferred, with counts, and nothing is spent.
 - **Stage 9 load.** The unit may re-report packet findings. With one unit per PR the load is bounded, and Stage 9 calls by origin are reported.
 - **Unbound candidates.** A disagreement the model anchors at an unchanged line is parked and lost. The B sentence asks for changed-line anchors, and the readout counts unbound candidates.
-- **Large PRs.** Hunks past `MAX_SOURCE_CHARS` are listed by id and must be paged. The E0 delivery report shows where that touches a guard pair.
+- **Large PRs.** Hunks that do not fit whole are listed or counted and must be paged. The E0 delivery report shows where that touches a guard pair.
 - **One more job under the per-run deadline** can delay existing packets. Fresh arms include that contention, and makespan is reported.
 - **Historical eligibility.** The two observations use different verifier versions, and G1 is used only where its survivors are reconstructable. The check can show an opportunity, not prove one.
 
