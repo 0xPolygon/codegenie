@@ -124,7 +124,7 @@ These files cost more than the average packet. Their own Plan 152 receipts for b
 - lead-dev-2 freezes the subset at E0 as a list of file unit IDs, with the list's hash. That is before Stage 1 is dispatched, so before any result is seen. Packet IDs are not used, because they can change when the base is re-pinned.
 - Gate 1 covers all 10 important items and all 6 Opus guard pairs, because their files are in the subset.
 - Gates 2 and 3 are read on the subset's files only.
-- Gate 5 is read on the five whole PRs only. A partial PR has no complete snapshot to compose.
+- Gate 5 is read only on the PRs that are whole in the final subset. A partial PR has no complete snapshot to compose.
 - The readout states the reduced Opus coverage next to every Opus figure.
 - If the priced stage passes $50, the whole-PR files are dropped, highest added cost first. A PR's added cost is what its files outside the important and guard set cost. The important and guard files stay. At Plan 152 prices this drops two of the five PRs and leaves 23 files and 40 packets, with Opus gate 5 on three whole PRs.
 - E0 reprices, freezes the final list and the PRs that are still whole, and reports the gate 5 denominator after the trim.
