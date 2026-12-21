@@ -44,6 +44,14 @@ const SYSTEM_PROMPT = [
   'Follow the requested output format exactly. Do not guess or fabricate lines or paths.'
 ].join(' ');
 
+export const ANSWER_FORMAT_INSTRUCTIONS = Object.freeze({
+  exact_string: 'Output format: reply with ONLY the exact requested value on a single plain line (no prose, labels, units, quotes, backticks, or markdown).',
+  line_range: 'Output format: reply with ONLY the exact 1-based range as path:START-END on a single plain line (no prose, quotes, backticks, or markdown).',
+  path_line_set: 'Output format: reply with ONLY the matching entries, one per line, in the exact format requested above (no bullets, numbering, prose, backticks, or extra paths).',
+  path_set: 'Output format: reply with ONLY the matching repo-relative file paths, one per plain line (no bullets, numbering, prose, backticks, or extra paths).',
+  absence_check: 'Output format: if none exist or the request is rejected, reply with ONLY `none` (or `not found` if explicitly requested above) on a single plain line, with no file paths or line numbers.'
+});
+
 const MODEL_SPECS = {
   opus: {
     key: 'opus',
@@ -289,7 +297,9 @@ export async function buildCaseEnvironment(caseDef, surface, dist) {
  * Build the opening user prompt for a tool-eval case (including optional openingWitness for reread-twin cases).
  */
 export function buildCasePrompt(caseDef) {
-  const parts = [caseDef.task];
+  const formatInstruction = ANSWER_FORMAT_INSTRUCTIONS[caseDef.answerFormat];
+  assert(formatInstruction, `Missing ANSWER_FORMAT_INSTRUCTIONS entry for answerFormat=${String(caseDef.answerFormat)}`);
+  const parts = [caseDef.task, formatInstruction];
   if (caseDef.assignment) {
     parts.push(`Assigned diff scope: path=${caseDef.assignment.path}, hunkIds=${caseDef.assignment.hunkIds.join(', ')}.`);
   }
@@ -760,6 +770,7 @@ async function main() {
   const distDigest = hashDirectory(DIST_DIR);
   const meterSha256 = sha256(readFileSync(METER_PATH));
   const http1FetchSha256 = sha256(readFileSync(HTTP1_FETCH_PATH));
+  const answerFormatInstructionsSha256 = sha256(JSON.stringify(ANSWER_FORMAT_INSTRUCTIONS));
   const { cases, publicCount, extraCount, manifestDigest, extraManifestDigest } = loadCases({
     casesDir: opts.casesDir,
     extraCasesDirs: opts.extraCasesDirs,
@@ -786,6 +797,7 @@ async function main() {
       distDigest,
       meterSha256,
       http1FetchSha256,
+      answerFormatInstructionsSha256,
       liveFetcherIsHttp1: LIVE_FETCHER === http1Fetch,
       stage9VerifierBudget: STAGE9_VERIFIER_TOOL_BUDGET,
       caseCount: cases.length,
@@ -942,6 +954,7 @@ async function main() {
     distDigest,
     meterSha256,
     http1FetchSha256,
+    answerFormatInstructionsSha256,
     manifestDigest,
     extraManifestDigest,
     models: opts.models.map((m) => MODEL_SPECS[m]),

@@ -25,10 +25,12 @@ import path from 'node:path';
 import test from 'node:test';
 import YAML from 'yaml';
 import { aggregateResults, comparePairedSuccessRounds, scoreTrial } from './checkers.mjs';
-import { loadCases, TOOL_EVAL_FAMILIES } from './loader.mjs';
+import { ANSWER_FORMATS, loadCases, TOOL_EVAL_FAMILIES } from './loader.mjs';
 import {
+  ANSWER_FORMAT_INSTRUCTIONS,
   assertLiveOutDir,
   buildCaseEnvironment,
+  buildCasePrompt,
   classifyTrialFailure,
   executeTrial,
   isInfrastructureFailure,
@@ -444,6 +446,27 @@ test('all 8 Plan 153 families (42 tracked public cases, 38-42 target) load with 
   assert.equal(loaded.extraCount, 0);
   const reloaded = loadCases();
   assert.equal(reloaded.manifestDigest, loaded.manifestDigest);
+
+  // lead-dev 4774: every answerFormat projects an explicit, tool-neutral, surface-identical output instruction
+  const FORBIDDEN_TOOL_NAMES = /\b(?:read_range|read_change|read_diff_blocks|read_symbol|read_file_outline|read_definition|find_definition|find_usages|find_symbol_mentions|search_files|list_files|find_likely_tests)\b/u;
+  for (const fmt of ANSWER_FORMATS) {
+    const instr = ANSWER_FORMAT_INSTRUCTIONS[fmt];
+    assert(typeof instr === 'string' && instr.startsWith('Output format:'), `Missing format instruction for ${fmt}`);
+    assert(!FORBIDDEN_TOOL_NAMES.test(instr), `Format instruction for ${fmt} must be tool-neutral`);
+  }
+  for (const c of loaded.cases) {
+    const promptA = buildCasePrompt(c);
+    const promptB = buildCasePrompt(c);
+    assert.equal(promptA, promptB);
+    assert(promptA.includes(ANSWER_FORMAT_INSTRUCTIONS[c.answerFormat]), `Case ${c.id} prompt missing output format instruction`);
+    assert(!FORBIDDEN_TOOL_NAMES.test(promptA), `Case ${c.id} prompt must remain tool-neutral`);
+  }
+  // Bare integer wording on count cases without leaking expected answer "45"
+  for (const id of ['cd-04-stage9-overview-empty', 'cd-06-stage7-overview-empty']) {
+    const p = buildCasePrompt(caseById.get(id));
+    assert(p.includes('bare integer'), `${id} prompt must explicitly request a bare integer`);
+    assert(!p.includes('45'), `${id} prompt must not interpolate expected answer`);
+  }
 });
 
 test('all 4 paged_continuation preflight cases pass packed-first-page preflight on current and six', async () => {

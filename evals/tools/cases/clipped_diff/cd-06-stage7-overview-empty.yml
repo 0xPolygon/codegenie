@@ -6,7 +6,8 @@ repo: codegenie
 base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
 head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
 task: Inspect the pinned change overview (without filtering by path or hunk) and
-  report the total number of changed files shown in the directory heading.
+  report only the bare integer count of changed files shown in the directory
+  heading.
 answerFormat: exact_string
 evidenceKind: packed_fact
 expected:
