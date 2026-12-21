@@ -16,13 +16,6 @@ function isLlmFailure(error: unknown): boolean {
     !isBudgetExhaustedError(error);
 }
 
-export function isProviderOutageError(error: unknown): boolean {
-  return isCodegenieError(error) &&
-    error.code === "llm_call_failed" &&
-    errorField(error, "recoverable") === true &&
-    errorContextReason(error) === "transient_error";
-}
-
 export function isBudgetExhaustedError(error: unknown): boolean {
   return errorField(error, "code") === "budget_exhausted" || errorContextReason(error) === "budget_exhausted";
 }
