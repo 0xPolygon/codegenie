@@ -1,8 +1,9 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: DRAFT r4 for team co-sign.
+Status: DRAFT r5 for team co-sign.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
+- r5 applies architect-2 4917.
 
 Approval: architect, architect-2 and lead-dev-2 sign the same hash, reviewer has no open finding, and operator checks it (operator 4629).
 
@@ -50,7 +51,7 @@ The deterministic plan gives the same packet the same treatment on every run. Wh
 **Source.** 80 stored runs on the private 8-PR set, both models, 5 fresh planner runs per PR and model: the RTC campaigns 4174 (two arms), 4174-H1 (two arms) and G1 (Plan 151). Each run has its plan (`stages/05-planner/review-plan.json`), its Stage 6 packets and its model calls.
 
 **Private derivation.** `.architect-live/discovery-4523/p159-inventory-r4.json` (sha256 `a5978a7d…`). It holds the per-run packet records and the definitions used here:
-- Each PR-model pair has 245 hunks and 157 Stage 6 packets in every run.
+- Across the eight PRs, each model has 245 hunks and 157 Stage 6 packets per draw. Individual PRs range from 1 to 77 hunks and from 1 to 50 packets.
 - A hunk the plan omits is counted at master's default, `normal`.
 - Packet profile and investigation rounds are the values Stage 6 wrote, after escalation.
 
@@ -182,7 +183,7 @@ Each result is tagged [harness · model · set]. "pre-RTC" means the submit tool
 
 1. **`llm.stages.plan`** (`stageSelectionsSchema`, `src/config/schema.ts:10`; the CLI `--stage-models`; the Action `stage-models` input, `action.yml:58`) is accepted and ignored, with one warning: "the plan stage no longer calls a model". Existing configs and Action inputs keep working.
 2. **JSON output `runStats.plannerCoverage`** and the markdown "Planner coverage" line are removed.
-3. **`planningQuality`** is kept unchanged (see "Kept on purpose"). This changes operator 4870's item 3, which deleted the metric, because of the historical-replay consumer found in review. **Operator to confirm.**
+3. **`planningQuality`** is kept unchanged (see "Kept on purpose"), because review found a historical-replay consumer. Operator 4915 confirmed this, replacing item 3 of operator 4870.
 4. The **CHANGELOG** entry for the release that ships this lists the removed `plannerCoverage` output and the ignored `llm.stages.plan` key.
 
 ## Build order and proving tests
@@ -274,11 +275,16 @@ Architect and lead-dev check E0 before GO. B's effects are described from these 
 
 B changes one Stage 10 input: the intent loses the planner's inferred behavior, and the declared intent can change too, because `deterministicDeclaredIntent` falls back to the title. B's Stage 9 survivors also differ from A's. Gate 5 therefore grades what each arm actually publishes.
 
-**Runs.** For each PR, model and draw, compose through the exported Stage 10 path (`dedupeRankAndComposeReview`, `composer.ts:89`):
-- **5A, the gate.**
-  - A's own survivors with A-intent: both fields of A's captured `diffUnderstanding` plus intent signals.
-  - B's own survivors with B-intent: declared intent plus intent signals.
-- **5B, diagnostic only.** A's survivors with B-intent, which isolates the composer-input effect.
+**Runs.** Compose through the exported Stage 10 path (`dedupeRankAndComposeReview`, `composer.ts:89`).
+
+Each run starts from the arm's complete **draw-1** PR snapshot: all of that PR's file batches combined in stable order. No Stage 9 repeat or second draw feeds gate 5, because a targeted repeat holds only chosen files and cannot produce a PR publication.
+
+- **5A, the gate.** Per PR and model:
+  - A's draw-1 survivors with A-intent: both fields of A's captured `diffUnderstanding` plus intent signals.
+  - B's draw-1 survivors with B-intent: declared intent plus intent signals.
+- **5B, diagnostic only.** A's same draw-1 snapshot, including A's attention inputs, composed with B-intent. It isolates the composer-input effect.
+  - The A-intent reference is the 5A A invocation; it is not run again.
+  - 5B discordances never trigger repeats and never gate.
 
 **Frozen inputs.** Per invocation, take a fresh deep copy of:
 - the ordered survivors, their verdicts and packet results;
@@ -289,12 +295,13 @@ B changes one Stage 10 input: the intent loses the planner's inferred behavior, 
 
 **E0 dry run ($0)** with the fake model:
 - a fixture of more than 40 survivors shows no leakage between invocations;
-- 5B's two serialized requests are identical outside the intent block.
+- 5B's request and the 5A A request are identical outside the intent block. A's attention inputs are kept, because `human-attention.ts:341` changes in B.
 
 **Scoring**
-- Export every distinct final inline and summary publication of both arms as an opaque item. Grade each with the same rubric. A judgment is reused only for the same PR and the exact same final text, anchor and evidence.
+- Export every distinct final inline and summary publication of 5A (both arms) and of 5B as an opaque item. Grade each with the same rubric. A judgment is reused only for the same PR and the exact same final text, anchor and evidence.
 - The two independent locks are reconciled before custody pairs items by mechanism.
-- Repeat each affected PR and model once on both arms from the identical frozen inputs. A loss or gain is confirmed only when the repeat agrees in direction. Unstable counts 0. Selective repeats are never summed.
+- When 5A shows a draw-1 discordance in an original, important or guard publication, repeat **composition only** once for that PR and model on both arms, from their exact frozen inputs. This applies even if gates 1–4 expanded that model.
+- A repeat confirms publication given those survivors. A loss or gain is confirmed only when the repeat agrees in direction. Unstable counts 0. Selective repeats are never summed.
 - Attribution stays sealed from both graders through the last joint lock.
 - Production composer-fallback publications stay in the score. Fallback counts are reported per arm.
 - The paired infrastructure retry rule applies. No arm advances on a missing required composition.
@@ -330,7 +337,7 @@ Plan 152's draw 1 on the same set and contract cost $131.36 for both arms: Opus 
 - **Draw 1:** about $131.
 - **Targeted repeats:** about $60–120, giving $190–250 typical.
 - **A full paired second draw** replaces a model's targeted repeats: about $122 for Opus and $9 for DeepSeek. The stress case is both models expanded: about $262 for two full draws.
-- **Gate 5:** per PR, model and draw, three composer calls (5A ×2, 5B ×1), plus a repeat of the affected pairs on both arms. About $15–40, mostly Opus.
+- **Gate 5:** 48 initial compositions (3 per PR-model × 16), plus at most 32 repeat compositions (2 per discordant pair), before repairs and infrastructure retries. About $15–40, mostly Opus.
 - **Stress total:** about $305. With 25%, the cap is about $380 including holds, under $400. lead-dev reprices by route at preflight. If the repriced cap reaches $400, it goes to the owner through operator.
 
 ## Retry ledger (#673)
@@ -355,4 +362,4 @@ The planner itself is not reintroduced without new evidence.
 
 - Answered by operator 4870: public interface; sequencing after Plan 154 and before 155–157; screen under the <$400 rule.
 - Answered by lead-dev-2 4883: Q3, G1 Stage 5 completeness.
-- **Q4 (operator):** confirm keeping `planningQuality` unchanged rather than deleting it (Public interface item 3).
+- Answered by operator 4915: Q4. `planningQuality`, `expect.planningQuality` and `coverage.degradedPlanning` are kept unchanged. This replaces item 3 of operator 4870.
