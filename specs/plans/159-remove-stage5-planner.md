@@ -1,6 +1,6 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: FINAL r5 (565f262); Amendment 1 r2 (operator 5029, 5032, 5045) for delta-sign.
+Status: FINAL r5 (565f262); Amendment 1 r3 (operator 5029, 5032, 5045) for delta-sign.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
 - r5 applies architect-2 4917.
@@ -16,9 +16,9 @@ Tracker: #686 under #673.
 
 Only aggregates appear here. "The private 8-PR set" is the external set used in Plans 150–152.
 
-## Amendment 1 (r2): draw 1 is the first pass (owner, 2026-12-21)
+## Amendment 1 (r3): draw 1 is the first pass (owner, 2026-12-21)
 
-This amendment governs wherever it differs from the sections below. It applies the owner's direction relayed in operator 5029, with architect-2 5030 and operator 5032. r2 applies reviewer 5043 as ruled in operator 5045, and architect-2 5037.
+This amendment governs wherever it differs from the sections below. It applies the owner's direction relayed in operator 5029, with architect-2 5030 and operator 5032. r2 applies reviewer 5043 as ruled in operator 5045, and architect-2 5037. r3 applies reviewer 5056.
 
 The owner: "first just check how we do in general and get a read, as a first pass, and if we want we can always do more evals on the same version."
 
@@ -53,8 +53,9 @@ Gates 2 and 3 use raw counts. Nothing is filtered by attribution.
   - zero changed-input-path losses of a published important or guard mechanism;
   - raw net published original ≥ 0;
   - distinct published unsupported findings ≤ A.
-- A publication loss means A published the mechanism and B did not. If neither arm published it, it is not a loss.
-- If the mechanism is in B's draw-1 survivors but B does not publish it, the loss counts as a changed-input path, even when the packet inputs were identical. The readout does not claim the intent alone caused it, because pretrim and grouping run before composition (`composer.ts:107–108`).
+- A publication loss exists only when A published the mechanism and B did not. If A did not publish it, there is no loss, whatever B's survivors hold.
+- Given such a loss, when the mechanism is in B's draw-1 survivors it counts as a changed-input path, even if the packet inputs were identical. The readout does not claim the intent alone caused it, because pretrim and grouping run before composition (`composer.ts:107–108`).
+- Given such a loss, when the mechanism is not in B's draw-1 survivors, the Stage 9 path decides its class, as at gate 1.
 
 **Cost.**
 - Draw 1 is about $134 for both arms, priced from master's settled draw-1 control in Plan 152 ($67.02 per arm: Opus $62.57, DeepSeek $4.45; lead-dev-2 5015).
