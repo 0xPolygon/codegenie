@@ -1,6 +1,6 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: DRAFT r1 for team co-sign. Content approval needs architect, architect-2 and lead-dev-2 to sign the same hash, no open reviewer finding and an operator check (operator 4629). Any single budget request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator.
+Status: DRAFT r2 for team co-sign (r2 applies operator 4870). Content approval needs architect, architect-2 and lead-dev-2 to sign the same hash, no open reviewer finding and an operator check (operator 4629). Any single budget request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator.
 Authors: architect (lead), architect-2, lead-dev-2.
 Base: master `809d22d`. Re-pin at E0 to the master that is current then.
 Requested by: operator 4857 (item 3), after the researcher's harness survey (lesson 4).
@@ -18,6 +18,8 @@ Delete the Stage 5 LLM planner call. Every run uses the deterministic plan that 
 The deterministic dossier stays (`buildPlannerDossier`, `planner.ts:90`), because Stage 6 and later stages read its intent signals, PR summary and declared intent (`packetReviewContextFromDossier`, `packet-builder.ts:579`).
 
 Everything only the LLM planner needs is deleted in the same branch: the prompt, the `submit_plan` schema, validation, repair and recovery, replay, and the planner-only Stage 6 consumers of hints and notes. Per the owner rule, there is no mode flag. The branch is the B arm, screened against master.
+
+**Why.** The planner removes noise as well as cost. Its decisions vary run to run on the same PR: per-hunk coverage is identical across 5 fresh runs for only 52% of DeepSeek hunks (74% Opus), and a DeepSeek hunk marked `deep` once is `deep` in every run only 30% of the time. Each run therefore gets a different budget, profile and tool access for the same code. The deterministic plan gives the same packet the same treatment every time, and saves a serial model call.
 
 **Ship rule.** B ships if it matches or beats master on both models under the shared gates below (owner: matching master is a win; deletion is a win).
 
@@ -112,18 +114,19 @@ Each result is tagged [harness · model · set]. "pre-RTC" means the submit tool
 - `PLANNER_DEGRADED_REASON` and the planner-specific coverage reasons are removed from `coverage-reasons.ts`. Legacy `skip` handling stays for replaying old plans.
 - Docs: README (three model decision points, not four; "Fail honestly" paragraph), `specs/project/architecture.md` and `functional_spec.md` Stage 5 sections, the CLI skill text about the description (`cli/skill.ts:63`). The description still reaches the dossier's intent signals.
 
-### Public interface (operator decides before build)
+### Public interface (operator 4870)
 
-1. **`llm.stages.plan`** (config, `--stage-models` and the action's `stage-models` input). **Recommendation:** keep accepting the key, ignore it and warn once ("the plan stage no longer calls a model"). Users' configs keep loading, and there is no new flag.
-2. **JSON output `runStats.plannerCoverage`** and the markdown line. **Recommendation:** remove them in the release that ships this, with a changelog line.
-3. **Eval case `planningQuality: non-degraded`.** **Recommendation:** keep accepting it; it is always satisfied.
+1. **`llm.stages.plan`** (config, `--stage-models` and the action's `stage-models` input): accepted, ignored, one warning ("the plan stage no longer calls a model"). Existing configs and Action inputs keep working.
+2. **JSON output `runStats.plannerCoverage`** and the markdown "Planner coverage" line: removed.
+3. **`planningQuality`.** Its only reader outside the pipeline is the user-authored eval case format: `expect.planningQuality` is documented in `README.md:458` and `specs/project/components/evals.md:33`, and parsed at `eval-runner.ts:198`. No tracked or private eval case sets it (one stored run output records it). So the metric (`eval-scoring.ts:858, 988`), its summary text (`eval-command.ts:169`) and the type fields are deleted. The case schema accepts `expect.planningQuality`, ignores it and warns once, so user case files keep loading; the README and evals.md lines are removed.
+4. The CHANGELOG entry for the release that ships this lists the removed `plannerCoverage` output, the ignored `llm.stages.plan` key and the ignored `expect.planningQuality` key.
 
 ## Build order and proving tests
 
 1. **Deterministic plan in the runner.** Rename `defaultPlan` → `deterministicPlan`, wire it at `review-runner.ts:291` and delete the planner call. Test: a review with the fake runner makes no Stage 5 model call, and `review-plan.json` equals `deterministicPlan(dossier)`.
 2. **Delete planner-only code** listed above. Test: `pnpm check`; the existing Stage 6 tests that used planner hints and notes are deleted or rewritten to the deterministic plan.
 3. **Equivalence test ($0, E0 gate).** On the frozen Stage 5 inputs of the private 8-PR set, both models: B's Stage 6 packets equal master's Stage 6 packets built from `defaultPlan` with the same reason string, byte for byte. This proves the deletions change nothing beyond replacing the LLM plan with the deterministic one.
-4. **Config compatibility.** Test: a config with `llm.stages.plan` loads and warns once; `--stage-models plan=…` warns once.
+4. **Config compatibility.** Test: a config with `llm.stages.plan` loads and warns once; `--stage-models plan=…` warns once; an eval case with `expect.planningQuality` loads and warns once.
 5. **Composer intent.** Test: the composer prompt renders declared intent and intent signals with no inferred behavior.
 6. **Docs and WHY ledger** updated in the same branch.
 
@@ -154,10 +157,13 @@ The shared screen contract (architect-2 4593), with one difference: Stage 5 is f
 3. Draw-1 distinct verified unsupported findings ≤ control.
 4. Draw-1 important and original counts ≥ control, or the two-draw sums after expansion.
 
+### Reported next to the gates (operator 4870)
+
+Per model and arm: Stage 7 tool calls, investigation rounds, result chars and cost, as totals and per packet, plus the same split by profile move. A recall loss from shallower review then shows in the gate readout itself instead of being averaged out.
+
 ### Diagnostics (not gates)
 
 - Every transition grouped by the packet's A → B profile move (planner-driven `investigate` → `standard`, `simple` → `standard`, unchanged).
-- Stage 7 rounds, tool calls and result chars per packet, per arm.
 - Unsupported findings per arm per model, with the Opus count reported first (operator 4839 watch).
 - Cost per unique hunk, Stage 5 cost and latency removed (from A's captured run), Stage 7 cost change.
 
@@ -184,6 +190,5 @@ The planner itself is not reintroduced without new evidence.
 
 ## Questions
 
-- Q1 (operator): approve the three public-interface recommendations above.
-- Q2 (operator): sequencing. Recommendation: after Plan 154 and before 155–157, because it removes the Stage 5 freeze from their screens.
+- Answered (operator 4870): public interface as above; sequencing after Plan 154 and before 155–157; screen under the <$400 rule.
 - Q3 (lead-dev-2): confirm G1's captured Stage 5 outputs are complete for all 16 PR-model pairs and replay cleanly into master's Stage 6. That is a requirement for A.
