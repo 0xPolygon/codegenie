@@ -1,6 +1,6 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: FINAL r5 (565f262); Amendment 1 r3 (operator 5029, 5032, 5045) for delta-sign.
+Status: FINAL r5 with Amendment 1 r3 (fedf556); Amendment 2 r2 (operator 5071, 5081) for delta-sign.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
 - r5 applies architect-2 4917.
@@ -66,11 +66,45 @@ Gates 2 and 3 use raw counts. Nothing is filtered by attribution.
 
 **Risks.** One draw cannot separate a real ±1 from sampling noise on ten important labels. Losses are judged on mechanism, and gains are taken as observed. Operator's borderline call is the remedy, not an automatic repeat.
 
+## Amendment 2: custom lenses and the empty-lens reason (2026-12-21)
+
+This amendment governs wherever it differs from the sections below. It records operator 5071, which approved architect 5070 on lead-dev-3's build questions (5067). The edits it makes below are marked "(Amendment 2)".
+
+**Why.** Skills are read at two stages only: the planner, and Stage 9 for the false-positive and safe-pattern sections (`STAGE_SECTION_MAP`, `prompt-builder.ts:262`). Stage 9 takes them from the lenses on the originating packet (`verifier.ts:603–613`). Once the planner is gone, a lens the deterministic plan never assigns has no effect anywhere. `defaultLensesForFile` assigns only `core/` lenses and one language lens, so repo skills under other lens ids would stop working, although the README documents them.
+
+**1. Lens rule.** `deterministicPlan` assigns, per hunk:
+- every enabled `core/` lens and the language lens, as `defaultLensesForFile` does today;
+- each other enabled lens whose id starts with neither `core/` nor `lang/`, when `languageNeutral === true || languages.length === 0 || languages.includes(language)`.
+
+That is the compatibility test the planner's own validation applies today (`planner.ts:1381–1395`), so B assigns a custom lens exactly where master would have accepted one. With no custom lens enabled, the output equals `defaultLensesForFile`'s.
+
+Known effects, left as they are:
+- Stage 6 keeps at most six lenses per packet (`MAX_LENSES_PER_PACKET`, `packet-builder.ts:139`), ordered language, core, then custom. Beyond that, a custom lens is dropped with the existing `packet_lenses_dropped` warning.
+- A custom lens whose id contains a risk word (`isRiskLensForContext`, `packet-builder.ts:2099`) sets the `risk_lens` context signal on every compatible packet, not only where the planner chose it.
+
+**2. Empty-lens reason.** A `--lens` restriction can leave a file with no compatible lens. Stage 6 then uses the first enabled lens with the reason `planner_empty_lenses: …` (`packet-builder.ts:1502–1515`). Master does the same when its planner assigns nothing usable; under B it happens every time.
+- Add `planner_empty_lenses` to `NON_DISCLOSABLE_COVERAGE_PREFIXES` (`coverage-reasons.ts:6`), so the internal text no longer reaches the report. Coverage is not reduced in that case.
+- Keep the Stage 6 warn event, the fallback itself and `PacketHunk.plannerFallbackReason`. Packet bytes stay equal to master's.
+
+**Tests.**
+- An enabled language-neutral custom lens is on every hunk's decision. A custom lens that declares another language is not.
+- With no custom lens enabled, the lens list equals today's `defaultLensesForFile` output.
+- `--lens` with an incompatible lens: the report shows no internal reason, and the telemetry event is still emitted.
+- `--lens` with a compatible custom lens: the packets carry that lens, with no fallback.
+
+**E0 additions.**
+- The number of enabled custom lenses per PR of the private set, reported first and before any spend.
+- Where that number is zero, B's Stage 7 prompts and tool rosters must be byte-equal to those built from the same deterministic decisions without the custom addition.
+- Where a PR has enabled custom lenses, B is compared with the same deterministic decisions minus the custom addition, with the lens registry held fixed. Prompt differences and roster differences are reported separately, before any spend. A difference is reported; it is not a failure. A custom lens can change a Stage 7 prompt without its skill text: the prompt lists the packet's lens ids (`prompt-builder.ts:768–785`), a risk lens id can change packet context (`packet-builder.ts:2099`), and a testing lens id can expose `find_likely_tests` (`lens-runner.ts:650–660`).
+- Custom lens skill text must never appear in a Stage 7 prompt. This one is an assertion (`STAGE_SECTION_MAP`, `prompt-builder.ts:262`).
+
+The paid screen waits for the sign-off of this amendment. The build does not.
+
 ## Decision
 
 Delete the Stage 5 LLM planner call. Every run uses the deterministic plan that already exists as the degraded-planning fallback (`defaultPlan`, `src/pipeline/planner.ts:1298`). For every hunk it sets:
 - coverage `deep` in files whose configured `reviewPriority` is `critical` or `high`, otherwise `normal`;
-- lenses from `defaultLensesForFile` (`planner.ts:1542`): every enabled `core/` lens plus the language lens, before Stage 6 filtering;
+- lenses from `defaultLensesForFile` (`planner.ts:1542`): every enabled `core/` lens plus the language lens, and each compatible custom lens (Amendment 2), before Stage 6 filtering;
 - no context hints, no focus notes, no related symbols or files.
 
 This is **not** what master gives a hunk the planner omits. Master's Stage 6 `effectiveDecision` (`packet-builder.ts:1487`) gives such a hunk:
@@ -234,7 +268,7 @@ Each result is tagged [harness · model · set]. "pre-RTC" means the submit tool
 1. **`llm.stages.plan`** (`stageSelectionsSchema`, `src/config/schema.ts:10`; the CLI `--stage-models`; the Action `stage-models` input, `action.yml:58`) is accepted and ignored, with one warning: "the plan stage no longer calls a model". Existing configs and Action inputs keep working.
 2. **JSON output `runStats.plannerCoverage`** and the markdown "Planner coverage" line are removed.
 3. **`planningQuality`** is kept unchanged (see "Kept on purpose"), because review found a historical-replay consumer. Operator 4915 confirmed this, replacing item 3 of operator 4870.
-4. The **CHANGELOG** entry for the release that ships this lists the removed `plannerCoverage` output and the ignored `llm.stages.plan` key.
+4. The **CHANGELOG** entry for the release that ships this lists the removed `plannerCoverage` output and the ignored `llm.stages.plan` key. It also lists the two Amendment 2 changes: custom lenses are assigned to every compatible file, and the empty-lens fallback reason no longer appears in the report.
 
 ## Build order and proving tests
 
@@ -245,7 +279,7 @@ Each result is tagged [harness · model · set]. "pre-RTC" means the submit tool
    - Test: `pnpm check`.
    - The existing Stage 6 tests that used planner hints and notes are deleted or rewritten to the deterministic plan.
 3. **Equivalence test ($0, E0 gate).** Use the frozen Stage 5 dossiers of the private 8-PR set, both models.
-   - B's Stage 6 packets must equal, byte for byte, master's Stage 6 packets built from `defaultPlan` with the same reason string.
+   - B's Stage 6 packets must equal, byte for byte, master's Stage 6 packets built from the output of B's `deterministicPlan` with the same reason string (Amendment 2). Where no custom lens is enabled, that output equals `defaultPlan`'s.
    - Stage 6 reads the dossier, not `inferredBehavior` (`packet-builder.ts:579`), so this proves the deletions change nothing beyond replacing the LLM plan with the deterministic one.
 4. **Config compatibility.**
    - Test: a config with `llm.stages.plan` loads and warns once.
@@ -275,6 +309,7 @@ E0 reports A → B with these measures:
 - **Transitions:** counts of each measured profile transition and each budget transition. Planner-explicit hunks and planner-omitted hunks are reported separately. The omitted-hunk changes are those from `effectiveDecision` to `deterministicPlan`: `normal` → `deep` on high- or critical-priority files, and the lens set.
 - **Openings:** R0 opening chars.
 - **Equivalence:** the step 3 result.
+- **Custom lenses (Amendment 2):** the enabled custom-lens count per PR, then the prompt and roster comparison and the skill-text assertion, as set out under "E0 additions" in Amendment 2. All of it is reported before any spend.
 - **Gate 5 dry run:** see gate 5.
 
 Architect and lead-dev check E0 before GO. B's effects are described from these measured transitions, not from the inventory's upper bounds.
@@ -406,6 +441,7 @@ The planner itself is not reintroduced without new evidence.
 - **Omitted hunks change too.** `deep` on high- or critical-priority files and a wider lens set apply where master used `normal` with two lenses. E0 reports this separately.
 - **One planner draw for A.** Planner decisions vary run to run (inventory above). A's single captured draw is one sample of master's behavior, and the repeats do not resample it.
 - **Other plans' screens.** Plans 153–158 freeze Stage 5. Once 159 ships, that step is moot for later screens. Plans already in flight keep their frozen inputs.
+- **Custom lenses (Amendment 2).** Repos with custom lenses get them on every compatible packet, where master's planner chose per hunk. The private set measures this only if it has such lenses; E0 reports the count.
 - **Noise.** There are ten important labels. Repeats limit noise but cannot remove it.
 
 ## Questions
