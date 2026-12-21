@@ -1,9 +1,10 @@
 # Plan 157: One cross-file pass per PR, for changes in different files that disagree (conditional)
 
-Status: DRAFT r5, for three-author co-sign.
+Status: DRAFT r6, for three-author co-sign.
 - r3 adds the draw-1 futility stop (operator 4927).
 - r4 applies architect-2 4931/4932.
 - r5 applies reviewer 4936 (Stage 10 input).
+- r6 adds operator 4937's publication condition to gate 5.
 - r2 decouples arm P from Plan 155 and from the S-first order (operator 4859/4863/4866).
 - Arm S stays on the retry ledger, untested.
 
@@ -272,7 +273,7 @@ Same Stage 5 inputs (if Stage 5 still exists), with Stage 6 rebuilt per arm. Rep
   1. Gate 3 fails on either model. It is a draw-1-only gate, so no repeat can change it.
   2. Neither model has an **eligible gain candidate** in draw 1. This is a treatment Stage 9 survivor that carries `crossFileUnitId` and supports, on the actual claim, a **changed/changed** model-specific guard from the frozen split that is absent from control. Without one, gate 5 cannot pass on any repeat.
 
-  The stop is evaluated behind custody after the draw-1 sheet is co-signed, before attribution is released. Condition 2 cannot fire while any PR-model pair is inconclusive, because a missing pair cannot prove absence.
+  The stop is evaluated behind custody after the draw-1 sheet is co-signed, before attribution is released. The stop stays Stage 9-based: a draw-1 survivor that is not published can still pass gate 5 through the repeat (operator 4937). Condition 2 cannot fire while any PR-model pair is inconclusive, because a missing pair cannot prove absence.
 
   The draw-1 readout still reports every "reported, not gating" metric.
 
@@ -280,12 +281,9 @@ Same Stage 5 inputs (if Stage 5 still exists), with Stage 6 rebuilt per arm. Rep
 
 The endpoint is the Stage 9 verified survivors (keep or revise), as in the shared contract. The composer's code, configuration, prompt and intent are unchanged, but its **input** changes: P's survivors join the `verified` findings passed to `dedupeRankAndComposeReview`. So published output can differ between arms, and an xf-origin survivor can still be merged, reworded or dropped at publication.
 
-Publication is outside the gates.
+Gates 1–4 keep that Stage 9 endpoint. Gate 5 adds one publication condition (operator 4937), because the bench scores what users receive. Every other publication outcome is diagnostic.
 
-**Publication diagnostic (reported, not gating; about $10).**
-- Each arm's complete draw-1 PR survivors are composed once through the unchanged Stage 10 path.
-- The readout reports, per eligible gain, whether it is published.
-- It also reports published counts per arm.
+**Composition.** Each arm's complete PR survivors are composed once through the unchanged Stage 10 path, for draw 1 and for every whole-PR repeat or second draw. This costs about $10–20.
 
 Per model, both models must pass gates 1–4:
 1. Zero confirmed guard or important losses.
@@ -296,6 +294,8 @@ Per model, both models must pass gates 1–4:
    - Expanded: (draw 1 + draw 2) important ≥ control's, and, separately, (draw 1 + draw 2) original ≥ control's.
 5. **Plus, on at least one model:** at least one **confirmed eligible gain**. This is a **changed/changed** model-specific guard from the frozen split. Changed/unchanged guards stay protected by gate 1, but cannot supply this win. It need not be the pair that triggered eligibility.
    - In draw 1 and in the repeat, the guard is supported on the actual claim by a treatment Stage 9 survivor that itself carries `crossFileUnitId`, and is absent from control in both.
+   - The gain also appears in the treatment's published review, on its mechanism, in at least one of draw 1 and the repeat (operator 4937).
+   - A gain that survives Stage 9 in both draws but is never published does not pass. The readout reports it as "verified, not published", with the composer's drop reason.
    - The supporting Stage 9 candidate itself carries `crossFileUnitId` (#248). Sharing a cluster with an xf candidate does not count.
 
 The single-draw exception was Plan 152's alone and does not apply here.
@@ -304,6 +304,7 @@ The single-draw exception was Plan 152's alone and does not apply here.
 - Calls by origin (R, B, location, Stage 9), Stage 9 keep rate by origin, and unbound count.
 - Duplicates of packet findings.
 - Unsupported findings by origin, with Opus by arm first (operator 4839 watch).
+- Publication of every xf-origin survivor per model and draw (published, merged, reworded or dropped), plus published counts per arm.
 - Actual two-site delivery per changed/changed guard pair: in the opening, paged, or not read.
 - Dollars, summed time and makespan per PR.
 
