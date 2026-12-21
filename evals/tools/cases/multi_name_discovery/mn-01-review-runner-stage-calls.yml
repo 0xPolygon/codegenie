@@ -1,0 +1,22 @@
+id: mn-01-review-runner-stage-calls
+family: multi_name_discovery
+source: trace_mined
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Locate the call sites (excluding imports) of `buildReviewPackets`,
+  `promoteUncertaintiesForVerification`, and `dedupeRankAndComposeReview` in
+  `src/pipeline/review-runner.ts`. Output `symbol path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - buildReviewPackets src/pipeline/review-runner.ts:301
+    - promoteUncertaintiesForVerification src/pipeline/review-runner.ts:340
+    - dedupeRankAndComposeReview src/pipeline/review-runner.ts:387
+  evidence:
+    - contains: buildReviewPackets
+      side: head
+    - contains: promoteUncertaintiesForVerification
+      side: head
+    - contains: dedupeRankAndComposeReview
+      side: head

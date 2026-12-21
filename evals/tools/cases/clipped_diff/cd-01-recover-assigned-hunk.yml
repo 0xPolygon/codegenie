@@ -1,0 +1,19 @@
+id: cd-01-recover-assigned-hunk
+family: clipped_diff
+source: trace_mined
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+assignment:
+  path: src/skills/prompt-builder.ts
+  hunkIds:
+    - 9f1d0b03
+task: Recover the full diff for assigned hunk `9f1d0b03` in
+  `src/skills/prompt-builder.ts` and report the exact exported type name
+  introduced on head line 39.
+answerFormat: exact_string
+evidenceKind: packed_fact
+expected:
+  answer: BuiltSystemPrompt
+  evidence:
+    - contains: export type BuiltSystemPrompt

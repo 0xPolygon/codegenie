@@ -1,0 +1,21 @@
+id: pd-01-config-files
+family: path_discovery
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: List every tracked TypeScript file directly inside `src/config/` at head.
+  Output one repo-relative path per line.
+answerFormat: path_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - src/config/config-loader.ts
+    - src/config/paths.ts
+    - src/config/schema.ts
+  evidence:
+    - contains: src/config/config-loader.ts
+      side: head
+    - contains: src/config/paths.ts
+      side: head
+    - contains: src/config/schema.ts
+      side: head

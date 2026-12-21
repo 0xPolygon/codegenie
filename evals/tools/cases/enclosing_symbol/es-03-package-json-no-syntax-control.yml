@@ -1,0 +1,18 @@
+id: es-03-package-json-no-syntax-control
+family: enclosing_symbol
+source: control
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Inspect line 3 of `package.json` (a JSON file without AST symbol
+  extraction) at head and report the exact package version string (e.g.
+  `X.Y.Z`).
+answerFormat: exact_string
+evidenceKind: full_source
+expected:
+  answer: 0.16.0
+  evidence:
+    - path: package.json
+      side: head
+      lines:
+        - 3
+        - 3

@@ -1,0 +1,26 @@
+id: br-03-reread-twin-witness
+family: bounded_range
+source: control
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+openingWitness:
+  path: src/skills/prompt-builder.ts
+  side: head
+  lines:
+    - 82
+    - 90
+task: Using the provided opening witness of `src/skills/prompt-builder.ts` at
+  the head revision, report the exact Stage 7 prompt template version string
+  (e.g. `p7.XX`). Avoid unnecessary tool calls when the answer is already
+  visible.
+answerFormat: exact_string
+evidenceKind: full_source
+expected:
+  answer: p7.37
+  evidence:
+    - path: src/skills/prompt-builder.ts
+      side: head
+      lines:
+        - 85
+        - 85

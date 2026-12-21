@@ -1,0 +1,19 @@
+id: br-02-base-template-version
+family: bounded_range
+source: trace_mined
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+task: Inspect lines 82 to 90 of `src/skills/prompt-builder.ts` at the base
+  revision and report the exact Stage 7 prompt template version string (e.g.
+  `p7.XX`).
+answerFormat: exact_string
+evidenceKind: full_source
+expected:
+  answer: p7.34
+  evidence:
+    - path: src/skills/prompt-builder.ts
+      side: base
+      lines:
+        - 85
+        - 85

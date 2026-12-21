@@ -1,0 +1,18 @@
+id: ls-01-toolbudget-call
+family: literal_search
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Find every occurrence of the literal text `toolBudget(` in files under
+  `src/pipeline/`. List every matching `path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - src/pipeline/packet-builder.ts:534
+    - src/pipeline/packet-builder.ts:3080
+  evidence:
+    - contains: "534:"
+      side: head
+    - contains: "3080:"
+      side: head

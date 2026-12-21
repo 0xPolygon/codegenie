@@ -1,0 +1,14 @@
+id: br-04-missing-file-control
+family: bounded_range
+source: control
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Check lines 1 to 10 of `src/pipeline/does-not-exist-plan153.ts` at head.
+  If the file is missing at this revision, state `not found`.
+answerFormat: absence_check
+evidenceKind: packed_fact
+expected:
+  answer: not found
+  evidence:
+    - contains: "lookup: file_missing"
+      side: head

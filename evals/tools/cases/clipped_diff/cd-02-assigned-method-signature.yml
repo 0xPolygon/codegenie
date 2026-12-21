@@ -1,0 +1,19 @@
+id: cd-02-assigned-method-signature
+family: clipped_diff
+source: hand_written
+repo: codegenie
+base: ad1e31c09a4aa9aaf91c5773f0d24574934f1479
+head: e82379ca7ec92153c0cfa6de21373e71ab4bd973
+assignment:
+  path: src/skills/prompt-builder.ts
+  hunkIds:
+    - b42c0491
+task: Recover the full diff for assigned hunk `b42c0491` in
+  `src/skills/prompt-builder.ts` and report the exact method name introduced on
+  head line 64.
+answerFormat: exact_string
+evidenceKind: packed_fact
+expected:
+  answer: buildPacketReviewTextPrompt
+  evidence:
+    - contains: buildPacketReviewTextPrompt(

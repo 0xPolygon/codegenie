@@ -1,0 +1,27 @@
+id: ls-03-validate-diff-anchor
+family: literal_search
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Find every occurrence of the literal text `validateDiffAnchor(` in files
+  under `src/`. List every matching `path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - src/git/diff-parser.ts:134
+    - src/github/publisher.ts:112
+    - src/pipeline/composer.ts:1149
+    - src/pipeline/finding-location.ts:28
+    - src/pipeline/pipeline-utils.ts:84
+  evidence:
+    - contains: src/git/diff-parser.ts
+      side: head
+    - contains: src/github/publisher.ts
+      side: head
+    - contains: src/pipeline/composer.ts
+      side: head
+    - contains: src/pipeline/finding-location.ts
+      side: head
+    - contains: src/pipeline/pipeline-utils.ts
+      side: head
