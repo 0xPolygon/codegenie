@@ -1,13 +1,13 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: FINAL r5 with Amendment 1 r3 (fedf556) and Amendment 2 r2 (dc6694a); Amendment 3 (operator 5104) for check.
+Status: FINAL r5 with Amendment 1 r3 (fedf556) and Amendment 2 r2 (dc6694a); Amendment 3 r2 (operator 5104, 5112) for check.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
 - r5 applies architect-2 4917.
 
 Approval: architect, architect-2 and lead-dev-2 sign the same hash, reviewer has no open finding, and operator checks it (operator 4629).
 
-Budget: any single request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator. Amendment 3 sets the staged cap at $70.
+Budget: any single request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator. Amendment 3 sets the staged cap at $80.
 
 Authors: architect (lead), architect-2, lead-dev-2.
 Base: master `809d22d`. Re-pin at E0 to the master that is current then.
@@ -104,11 +104,15 @@ The paid screen waits for the sign-off of this amendment. The build does not.
 
 This amendment governs wherever it differs from Amendment 1 and the sections below. It applies the owner's direction relayed in operator 5104: show the change on a small set first, and run more only if it earns it. Opus was 93% of Plan 152's screen cost ($122.40 of $131.36), so Opus is what is staged. The contract, truth, blind grading, attribution and gates stay as amended above.
 
-**Order.** E0 ($0), then Stage 1, then Stage 2. Each stage is one paired draw, graded blind before the next stage starts.
+**Order.** E0 ($0), then Stage 1, then Stage 2. Each stage is one paired draw, graded blind before the next stage starts. Both arms of every stage and every draw are fresh runs. No stored control is reused: the Opus subset is picked partly from where Plan 152's control found bugs, so an old control would bias the comparison against B.
 
 **Stage 1: DeepSeek on the full private set.** All 109 files (157 packets), both arms, with gate 5 on all 8 PRs. About $10.
-- A changed-input-path loss at gate 1 or gate 5 is clear harm. The plan stops, and no Opus call is made.
-- A miss on gate 2 or 3 alone goes to operator, who may order a second DeepSeek draw (about $9) before deciding on Stage 2.
+- A gate 1 or gate 5 loss on the first draw triggers one second paired DeepSeek draw on the full set, about $9. There are no per-item repeats.
+- Clear harm is the same item lost again: A has it and B does not, in both draws, on a changed-input path. That stops the plan before any Opus call.
+- Otherwise the result goes to operator with both draws' raw counts, and operator decides on Stage 2.
+- A miss on gate 2 or 3 alone goes to operator, who may order the second DeepSeek draw before deciding on Stage 2.
+
+One loss is not a stop because two runs of the same prompt each found 4 of DeepSeek's 10 important items and shared only 3 (G1 and Plan 152's control). A change with no effect would often lose one, and this plan changes most packet inputs, so the path test alone would not clear it (operator 5112).
 
 **Stage 2: Opus on a fixed subset.** Both arms, on:
 - every file that owns or reported an Opus important or guard item in the frozen truth sheet; and
@@ -130,14 +134,15 @@ On the Plan 152 roster that is 31 of 109 files and 51 of 157 packets. In Plan 15
 **Cost.**
 - Stage 1 is about $10: DeepSeek cost $8.96 for both arms in Plan 152, plus 24 compositions.
 - Stage 2 is about $45: 51 packets on both arms at Plan 152's Opus rate ($62.57 per arm for 157 packets) is about $41, plus 15 compositions.
-- **Cap: $70 including holds, for both stages together.** It replaces Amendment 1's $200.
+- A second DeepSeek draw, if triggered, is about $9.
+- **Cap: $80 including holds, for both stages together.** It replaces Amendment 1's $200. Opus stays at $50 or less.
 - Any Opus spend beyond Stage 2 needs the owner's approval through operator, whatever its size.
 
 **Risks.**
 - The Opus subset is chosen from where past findings were. Its original and unsupported counts do not estimate the whole set.
 - Opus publication is measured on the five smallest PRs only.
 
-No paid call is made before this amendment is signed. lead-dev-3 and lead-dev check it (operator 5104).
+No paid call is made before this amendment is signed. lead-dev-3 and lead-dev check the final hash, then operator checks it and merges (operator 5112).
 
 ## Decision
 
