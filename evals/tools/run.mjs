@@ -224,12 +224,19 @@ function wrapLenientReadChangeTool(tool) {
  * When repoIndexCache is provided, immutable (repoPath, base, head) RepositoryIndex instances
  * are reused across cases and surfaces (matching production's single index per PR) so web-tree-sitter
  * WASM linear memory is not exhausted by building hundreds of duplicate indexes in one process.
+ * When envOpts.useBuiltSurfaceOnly is true (Plan 154 multi-dist --arm mode), the arm's compiled dist/
+ * is used directly without setting review.toolSurface or applying eval-side wrappers.
  */
-export async function buildCaseEnvironment(caseDef, surface, dist, repoIndexCache = null) {
+export async function buildCaseEnvironment(caseDef, surface, dist, repoIndexCache = null, envOpts = {}) {
   const { configMod, diffMod, gitMod, pktBuilderMod, repoIdxMod, toolDefsMod } = dist;
-  const underlyingSurface = surface === 'current_lenient_read_change' ? 'current' : surface;
+  const useBuiltSurfaceOnly = Boolean(envOpts?.useBuiltSurfaceOnly);
+  const underlyingSurface = useBuiltSurfaceOnly
+    ? undefined
+    : (surface === 'current_lenient_read_change' ? 'current' : surface);
   const cfg = structuredClone(configMod.defaultConfig);
-  cfg.review.toolSurface = underlyingSurface;
+  if (underlyingSurface !== undefined) {
+    cfg.review.toolSurface = underlyingSurface;
+  }
 
   const indexKey = `${caseDef.repoPath}\0${caseDef.base ?? ''}\0${caseDef.head}`;
   let shared = repoIndexCache?.get(indexKey);
@@ -283,13 +290,13 @@ export async function buildCaseEnvironment(caseDef, surface, dist, repoIndexCach
   const stage = caseDef.stage === 9 ? 9 : 7;
   const rawTools = toolDefsMod.buildRepositoryToolDefinitions(repoIndex.tools, {
     stage,
-    toolSurface: underlyingSurface,
+    ...(underlyingSurface !== undefined ? { toolSurface: underlyingSurface } : {}),
     includeLikelyTests: Boolean(caseDef.includeLikelyTests),
     ...(searchScopePaths ? { searchScopePaths } : {}),
     ...(rawDiff ? { changedDiff: diff } : {}),
     ...(currentHunks ? { currentHunks } : {})
   });
-  const tools = surface === 'current_lenient_read_change'
+  const tools = !useBuiltSurfaceOnly && surface === 'current_lenient_read_change'
     ? rawTools.map((t) => (t.name === 'read_change' ? wrapLenientReadChangeTool(t) : t))
     : rawTools;
   const budget = stage === 9
@@ -297,7 +304,7 @@ export async function buildCaseEnvironment(caseDef, surface, dist, repoIndexCach
     : pktBuilderMod.toolBudget('normal', 'standard');
   const surfaceDigest = sha256(JSON.stringify({
     surface,
-    ...(surface === 'current_lenient_read_change' ? { lenientContextNote: LENIENT_CONTEXT_NOTE } : {}),
+    ...(!useBuiltSurfaceOnly && surface === 'current_lenient_read_change' ? { lenientContextNote: LENIENT_CONTEXT_NOTE } : {}),
     tools: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
   }));
 
@@ -659,9 +666,9 @@ export async function executeTrial({
  * Preflight a paged_continuation case through the actual production tool AND result packer
  * at env.budget.maxDiscoveryResultChars to verify page 1 omits the target fact and emits a cursor.
  */
-export async function preflightContinuationCase(caseDef, surface, dist, repoIndexCache = null) {
+export async function preflightContinuationCase(caseDef, surface, dist, repoIndexCache = null, envOpts = {}) {
   if (!caseDef.continuationPreflight) return { ok: true, skipped: true };
-  const env = await buildCaseEnvironment(caseDef, surface, dist, repoIndexCache);
+  const env = await buildCaseEnvironment(caseDef, surface, dist, repoIndexCache, envOpts);
   const { tool: toolName, args, expectedOmittedFact } = caseDef.continuationPreflight;
   const tool = env.tools.find((t) => t.name === toolName);
   if (!tool) return { ok: false, reason: `tool_not_on_surface:${toolName}` };
@@ -690,6 +697,7 @@ function parseCliArgs(argv) {
   const opts = {
     models: ['opus', 'deepseek'],
     surfaces: ['current', 'six'],
+    arms: [],
     family: null,
     casesDir: DEFAULT_CASES_DIR,
     extraCasesDirs: [],
@@ -703,7 +711,19 @@ function parseCliArgs(argv) {
     const a = argv[i];
     if (a === '--models') opts.models = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--surfaces') opts.surfaces = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
-    else if (a === '--family') opts.family = argv[++i];
+    else if (a === '--arm') {
+      const spec = argv[++i];
+      const eq = spec.indexOf('=');
+      if (eq <= 0 || eq === spec.length - 1) {
+        throw new Error(`--arm requires <name>=<distDir>, got: ${spec}`);
+      }
+      const name = spec.slice(0, eq).trim();
+      const distDir = path.resolve(spec.slice(eq + 1).trim());
+      if (opts.arms.some((entry) => entry.name === name)) {
+        throw new Error(`Duplicate --arm name: ${name}`);
+      }
+      opts.arms.push({ name, distDir });
+    } else if (a === '--family') opts.family = argv[++i];
     else if (a === '--cases') opts.casesDir = path.resolve(argv[++i]);
     else if (a === '--extra-cases') opts.extraCasesDirs.push(path.resolve(argv[++i]));
     else if (a === '--k') opts.k = Number(argv[++i]);
@@ -717,7 +737,38 @@ function parseCliArgs(argv) {
       throw new Error(`Unknown argument: ${a}`);
     }
   }
+  if (opts.arms.length > 0) {
+    opts.surfaces = opts.arms.map((entry) => entry.name);
+  }
   return opts;
+}
+
+/**
+ * Count exact #682 exposure calls (architect-2 4887 predicate):
+ * read_change with context present and neither path nor hunkId supplied.
+ */
+export function countReadChangeNoSelectorContextExposure(trials) {
+  const byGroup = {};
+  for (const t of trials) {
+    const key = `${t.model}|${t.family}|${t.surface}`;
+    byGroup[key] ??= { matchingCalls: 0, matchingTrials: 0, totalTrials: 0 };
+    byGroup[key].totalTrials += 1;
+    let callsInTrial = 0;
+    for (const tc of t.toolTranscript ?? []) {
+      if (
+        tc.tool === 'read_change' &&
+        tc.args &&
+        tc.args.context !== undefined &&
+        tc.args.path === undefined &&
+        tc.args.hunkId === undefined
+      ) {
+        callsInTrial += 1;
+      }
+    }
+    byGroup[key].matchingCalls += callsInTrial;
+    if (callsInTrial > 0) byGroup[key].matchingTrials += 1;
+  }
+  return byGroup;
 }
 
 async function resolveRealAdapterForModel(dist, modelSpec, apiKey, homeDir) {
@@ -777,8 +828,30 @@ export function assertLiveOutDir(outDir, repoRoot = REPO_ROOT) {
 
 async function main() {
   const opts = parseCliArgs(process.argv);
-  const dist = await loadDistModules(DIST_DIR);
-  const distDigest = hashDirectory(DIST_DIR);
+  const multiArm = opts.arms.length > 0;
+  const distBySurface = {};
+  const armDistDigests = {};
+  const repoIndexCacheBySurface = {};
+  let defaultDist;
+  let distDigest;
+  if (multiArm) {
+    for (const arm of opts.arms) {
+      distBySurface[arm.name] = await loadDistModules(arm.distDir);
+      armDistDigests[arm.name] = hashDirectory(arm.distDir);
+      repoIndexCacheBySurface[arm.name] = new Map();
+    }
+    defaultDist = distBySurface[opts.arms[0].name];
+    distDigest = armDistDigests[opts.arms[0].name];
+  } else {
+    defaultDist = await loadDistModules(DIST_DIR);
+    distDigest = hashDirectory(DIST_DIR);
+    const sharedCache = new Map();
+    for (const s of opts.surfaces) {
+      distBySurface[s] = defaultDist;
+      repoIndexCacheBySurface[s] = sharedCache;
+    }
+  }
+  const envOpts = { useBuiltSurfaceOnly: multiArm };
   const meterSha256 = sha256(readFileSync(METER_PATH));
   const http1FetchSha256 = sha256(readFileSync(HTTP1_FETCH_PATH));
   const answerFormatInstructionsSha256 = sha256(JSON.stringify(ANSWER_FORMAT_INSTRUCTIONS));
@@ -789,25 +862,27 @@ async function main() {
     repoMap: opts.repoMap
   });
 
-  const repoIndexCache = new Map();
-
   if (opts.dryRun) {
     globalThis.fetch = () => { throw new Error('Network calls are forbidden in --dry-run mode'); };
     const envDigests = {};
     const preflights = [];
     for (const surface of opts.surfaces) {
+      const sDist = distBySurface[surface];
+      const sCache = repoIndexCacheBySurface[surface];
       for (const c of cases) {
-        const env = await buildCaseEnvironment(c, surface, dist, repoIndexCache);
+        const env = await buildCaseEnvironment(c, surface, sDist, sCache, envOpts);
         envDigests[surface] ??= env.surfaceDigest;
         if (c.continuationPreflight) {
-          preflights.push({ caseId: c.id, surface, ...(await preflightContinuationCase(c, surface, dist, repoIndexCache)) });
+          preflights.push({ caseId: c.id, surface, ...(await preflightContinuationCase(c, surface, sDist, sCache, envOpts)) });
         }
       }
     }
     const failedPreflights = preflights.filter((p) => !p.ok);
     const report = {
       mode: 'dry_run',
+      multiArm,
       distDigest,
+      ...(multiArm ? { armDistDigests } : {}),
       meterSha256,
       http1FetchSha256,
       answerFormatInstructionsSha256,
@@ -823,14 +898,16 @@ async function main() {
       surfaces: opts.surfaces,
       k: opts.k,
       surfaceDigests: envDigests,
-      frozenVariants: {
-        current_lenient_read_change: {
-          baseSurface: 'current',
-          wrappedTool: 'read_change',
-          lenientContextNote: LENIENT_CONTEXT_NOTE,
-          cursorRefusalUnchanged: true
+      ...(!multiArm ? {
+        frozenVariants: {
+          current_lenient_read_change: {
+            baseSurface: 'current',
+            wrappedTool: 'read_change',
+            lenientContextNote: LENIENT_CONTEXT_NOTE,
+            cursorRefusalUnchanged: true
+          }
         }
-      },
+      } : {}),
       continuationPreflights: preflights
     };
     console.log(JSON.stringify(report, null, 2));
@@ -840,7 +917,7 @@ async function main() {
     return;
   }
 
-  const apiKey = resolveOpenRouterApiKey(dist);
+  const apiKey = resolveOpenRouterApiKey(defaultDist);
   if (!apiKey) {
     throw new Error('OpenRouter API key not found in OPENROUTER_API_KEY or Codegenie provider login (or pass --dry-run).');
   }
@@ -854,28 +931,33 @@ async function main() {
 
   // Preflight all continuation cases before spending a dollar
   for (const surface of opts.surfaces) {
+    const sDist = distBySurface[surface];
+    const sCache = repoIndexCacheBySurface[surface];
     for (const c of cases) {
       if (c.continuationPreflight) {
-        const pf = await preflightContinuationCase(c, surface, dist, repoIndexCache);
+        const pf = await preflightContinuationCase(c, surface, sDist, sCache, envOpts);
         assert(pf.ok, `Continuation preflight failed for ${c.id} on ${surface}: ${JSON.stringify(pf)}`);
       }
     }
   }
 
-  const adapters = {};
+  const adaptersBySurface = {};
   const sems = {};
-  for (const modelKey of opts.models) {
-    const spec = MODEL_SPECS[modelKey];
-    assert(spec, `Unknown model key: ${modelKey}`);
-    adapters[modelKey] = await resolveRealAdapterForModel(dist, spec, apiKey, homeDir);
-    sems[spec.route] ??= new Semaphore(spec.concurrency);
+  for (const surface of opts.surfaces) {
+    adaptersBySurface[surface] = {};
+    for (const modelKey of opts.models) {
+      const spec = MODEL_SPECS[modelKey];
+      assert(spec, `Unknown model key: ${modelKey}`);
+      adaptersBySurface[surface][modelKey] = await resolveRealAdapterForModel(distBySurface[surface], spec, apiKey, homeDir);
+      sems[spec.route] ??= new Semaphore(spec.concurrency);
+    }
   }
 
-  // Prebuild pinned case environments once per (case, surface), reusing shared RepositoryIndex per (repo, base, head)
+  // Prebuild pinned case environments once per (case, surface), reusing shared RepositoryIndex per (arm, repo, base, head)
   const envCache = new Map();
   for (const c of cases) {
     for (const surface of opts.surfaces) {
-      envCache.set(`${c.id}|${surface}`, await buildCaseEnvironment(c, surface, dist, repoIndexCache));
+      envCache.set(`${c.id}|${surface}`, await buildCaseEnvironment(c, surface, distBySurface[surface], repoIndexCacheBySurface[surface], envOpts));
     }
   }
 
@@ -930,10 +1012,10 @@ async function main() {
               surface,
               modelSpec: spec,
               draw: unit.draw,
-              adapter: adapters[modelKey],
+              adapter: adaptersBySurface[surface][modelKey],
               fetchForCall,
               wireRequests,
-              dist,
+              dist: distBySurface[surface],
               env
             });
           }
@@ -946,17 +1028,29 @@ async function main() {
   }));
 
   await meter.drain(false);
+  for (let retry = 0; retry < 3 && meter.summary().unknown > 0 && !meter.summary().fatal; retry += 1) {
+    await new Promise((r) => setTimeout(r, 15_000));
+    await meter.drain(false);
+  }
   const meterSummary = meter.summary();
   const summary = aggregateResults(trials);
+  const exposureByGroup = countReadChangeNoSelectorContextExposure(trials);
   const pairedComparisons = {};
   if (opts.surfaces.length >= 2) {
+    const pairs = [];
     const [baseSurface, ...candSurfaces] = opts.surfaces;
+    for (const candSurface of candSurfaces) {
+      pairs.push([baseSurface, candSurface]);
+    }
+    for (let i = 2; i < opts.surfaces.length; i += 1) {
+      pairs.push([opts.surfaces[i - 1], opts.surfaces[i]]);
+    }
     for (const modelKey of opts.models) {
       for (const family of [...new Set(cases.map((c) => c.family))]) {
-        for (const candSurface of candSurfaces) {
-          const a = trials.filter((t) => t.model === modelKey && t.family === family && t.surface === baseSurface);
-          const b = trials.filter((t) => t.model === modelKey && t.family === family && t.surface === candSurface);
-          pairedComparisons[`${modelKey}|${family}|${baseSurface}_vs_${candSurface}`] = comparePairedSuccessRounds(a, b);
+        for (const [armA, armB] of pairs) {
+          const a = trials.filter((t) => t.model === modelKey && t.family === family && t.surface === armA);
+          const b = trials.filter((t) => t.model === modelKey && t.family === family && t.surface === armB);
+          pairedComparisons[`${modelKey}|${family}|${armA}_vs_${armB}`] = comparePairedSuccessRounds(a, b);
         }
       }
     }
@@ -964,7 +1058,9 @@ async function main() {
 
   const output = {
     schemaVersion: 'plan-153-tool-eval-v1',
+    multiArm,
     distDigest,
+    ...(multiArm ? { armDistDigests } : {}),
     meterSha256,
     http1FetchSha256,
     answerFormatInstructionsSha256,
@@ -975,6 +1071,7 @@ async function main() {
     k: opts.k,
     meterSummary,
     summary,
+    exposureByGroup,
     pairedComparisons,
     replacedAttempts,
     trials

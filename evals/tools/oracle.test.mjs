@@ -32,6 +32,7 @@ import {
   buildCaseEnvironment,
   buildCasePrompt,
   classifyTrialFailure,
+  countReadChangeNoSelectorContextExposure,
   executeTrial,
   isInfrastructureFailure,
   LIVE_FETCHER,
@@ -1290,4 +1291,27 @@ test('shared repoIndexCache builds all 42x3 environments cleanly without web-tre
     const freshEnv = await buildCaseEnvironment(sampleCase, surface, dist);
     assert.equal(cachedEnv.surfaceDigest, freshEnv.surfaceDigest);
   }
+  // Multi-dist --arm mode uses compiled built surface without setting toolSurface or wrappers
+  const builtEnv = await buildCaseEnvironment(sampleCase, 'A', dist, repoIndexCache, { useBuiltSurfaceOnly: true });
+  const currentEnv = await buildCaseEnvironment(sampleCase, 'current', dist, repoIndexCache);
+  assert.deepEqual(builtEnv.tools.map((t) => t.name), currentEnv.tools.map((t) => t.name));
+
+  // Exposure counter (architect-2 4887 predicate)
+  const exp = countReadChangeNoSelectorContextExposure([
+    {
+      model: 'deepseek', family: 'clipped_diff', surface: 'A',
+      toolTranscript: [
+        { tool: 'read_change', args: { context: 'function' } },
+        { tool: 'read_change', args: { context: 'function', path: 'src/a.ts' } },
+        { tool: 'read_change', args: { context: 'function', hunkId: 'abc' } },
+        { tool: 'read_change', args: {} }
+      ]
+    },
+    {
+      model: 'opus', family: 'clipped_diff', surface: 'A',
+      toolTranscript: [{ tool: 'read_change', args: {} }]
+    }
+  ]);
+  assert.deepEqual(exp['deepseek|clipped_diff|A'], { matchingCalls: 1, matchingTrials: 1, totalTrials: 1 });
+  assert.deepEqual(exp['opus|clipped_diff|A'], { matchingCalls: 0, matchingTrials: 0, totalTrials: 1 });
 });
