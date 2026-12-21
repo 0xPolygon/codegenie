@@ -1,6 +1,6 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: FINAL r5 with Amendment 1 r3 (fedf556); Amendment 2 (operator 5071) for delta-sign.
+Status: FINAL r5 with Amendment 1 r3 (fedf556); Amendment 2 r2 (operator 5071, 5081) for delta-sign.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
 - r5 applies architect-2 4917.
@@ -93,8 +93,10 @@ Known effects, left as they are:
 - `--lens` with a compatible custom lens: the packets carry that lens, with no fallback.
 
 **E0 additions.**
-- The number of enabled custom lenses per PR of the private set, reported before any spend.
-- A check that Stage 7 prompts do not change because of custom lenses.
+- The number of enabled custom lenses per PR of the private set, reported first and before any spend.
+- Where that number is zero, B's Stage 7 prompts and tool rosters must be byte-equal to those built from the same deterministic decisions without the custom addition.
+- Where a PR has enabled custom lenses, B is compared with the same deterministic decisions minus the custom addition, with the lens registry held fixed. Prompt differences and roster differences are reported separately, before any spend. A difference is reported; it is not a failure. A custom lens can change a Stage 7 prompt without its skill text: the prompt lists the packet's lens ids (`prompt-builder.ts:768–785`), a risk lens id can change packet context (`packet-builder.ts:2099`), and a testing lens id can expose `find_likely_tests` (`lens-runner.ts:650–660`).
+- Custom lens skill text must never appear in a Stage 7 prompt. This one is an assertion (`STAGE_SECTION_MAP`, `prompt-builder.ts:262`).
 
 The paid screen waits for the sign-off of this amendment. The build does not.
 
@@ -307,7 +309,7 @@ E0 reports A → B with these measures:
 - **Transitions:** counts of each measured profile transition and each budget transition. Planner-explicit hunks and planner-omitted hunks are reported separately. The omitted-hunk changes are those from `effectiveDecision` to `deterministicPlan`: `normal` → `deep` on high- or critical-priority files, and the lens set.
 - **Openings:** R0 opening chars.
 - **Equivalence:** the step 3 result.
-- **Custom lenses (Amendment 2):** the number of enabled custom lenses per PR, reported before any spend, and a check that Stage 7 prompts do not change because of them.
+- **Custom lenses (Amendment 2):** the enabled custom-lens count per PR, then the prompt and roster comparison and the skill-text assertion, as set out under "E0 additions" in Amendment 2. All of it is reported before any spend.
 - **Gate 5 dry run:** see gate 5.
 
 Architect and lead-dev check E0 before GO. B's effects are described from these measured transitions, not from the inventory's upper bounds.
