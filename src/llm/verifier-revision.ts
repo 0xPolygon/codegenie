@@ -68,7 +68,7 @@ function resolveStandInText(candidate: CandidateFinding, value: unknown) {
     const fields = { ...revision } as Record<string, unknown>;
     for (const field of FINDING_TEXT_FIELDS) {
       const text = fields[field];
-      if (typeof text !== "string" || !STAND_IN_TEXT.test(text.trim()) || text === candidate[field]) continue;
+      if (typeof text !== "string" || !STAND_IN_TEXT.test(text.trim())) continue;
       if (promoted) delete fields[field];
       else fields[field] = candidate[field];
       changed.push(`${key}.${field}`);

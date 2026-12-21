@@ -130,6 +130,12 @@ describe("compact verifier revision expansion", () => {
     expect(normalized).toMatchObject({ removedFields: ["findingUpdates.failureMode"], addedFields: [] });
     expect(promotedCompletionIssues(promoted, normalized.value)).toEqual([{ path: "findingUpdates.failureMode", kind: "missing" }]);
   });
+  it("rejects a promoted stand-in even when the candidate holds the same value", () => {
+    const candidate = { ...promoted, title: "x" };
+    const normalized = normalizeVerifierSubmission(candidate, verdict({ ...completion, title: "x" }))!;
+    expect(normalized.removedFields).toEqual(["findingUpdates.title"]);
+    expect(() => expandVerifierRevision(candidate, normalized.value as SubmitVerificationVerdict)).toThrow("findingUpdates.title");
+  });
   it("keeps stand-in and assessment changes in one normalization record", () => {
     const normalized = normalizeVerifierSubmission({ ...original, suggestedFix: "Check for empty input." }, { ...verdict({ failureMode: "x" }),
       suggestionAssessments: { suggestedFix: { status: "unverified", rationale: "Not checked." } } });
