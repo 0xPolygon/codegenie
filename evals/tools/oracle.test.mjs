@@ -24,9 +24,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import YAML from 'yaml';
-import { aggregateResults, comparePairedSuccessRounds } from './checkers.mjs';
+import { aggregateResults, comparePairedSuccessRounds, scoreTrial } from './checkers.mjs';
 import { loadCases, TOOL_EVAL_FAMILIES } from './loader.mjs';
 import {
+  assertLiveOutDir,
   buildCaseEnvironment,
   classifyTrialFailure,
   executeTrial,
@@ -585,6 +586,127 @@ test('explicit negatives fail closed through production runner + packer', async 
     });
     assert.equal(offRouteAbsence.evidence.pass, false);
     assert.equal(offRouteAbsence.wrongTool.offRouteFirstTool, true, 'Wrong-target absence tool must not be exempted by Metric 8');
+
+    // architect-2 4745 exact reproductions: narrower scope, sibling identifier, and sibling directory must ALL fail closed
+    const narrowScope = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook', pathGlob: 'src/pipeline/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(narrowScope.evidence.pass, false, 'Narrower subset pathGlob must fail src/ absence check');
+    assert.equal(narrowScope.pass, false);
+
+    const siblingIdent = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHookSibling', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(siblingIdent.evidence.pass, false, 'Longer sibling identifier must fail absence check');
+    assert.equal(siblingIdent.pass, false);
+
+    const siblingDir = await executeTrial({
+      caseDef: pd3, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'list_files', arguments: { glob: 'src/nonexistent_plan153-sibling/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(siblingDir.evidence.pass, false, 'Sibling directory glob must fail absence check');
+    assert.equal(siblingDir.pass, false);
+
+    // Legitimate wider scope (repo-wide search / ancestor glob) and safe regex alternation STILL pass!
+    const widerSearch = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: '(otherMissingSym|nonExistentLegacyVerifierHook)' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(widerSearch.evidence.pass, true, 'Legitimate repo-wide alternation search must still pass absence_checked');
+    assert.equal(widerSearch.pass, true);
+
+    // Exact-scope positive on pd-03 passes through scripted adapter
+    const exactGlob = await executeTrial({
+      caseDef: pd3, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'list_files', arguments: { glob: 'src/nonexistent_plan153/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(exactGlob.evidence.pass, true, 'Exact-scope list_files must pass absence_checked');
+    assert.equal(exactGlob.pass, true);
+
+    // Truncated wider listing (src/** exceeds 4k chars) must NOT certify absence
+    const truncatedWiderGlob = await executeTrial({
+      caseDef: pd3, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'list_files', arguments: { glob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(truncatedWiderGlob.evidence.pass, false, 'Truncated wider list_files cannot certify absence');
+    assert.equal(truncatedWiderGlob.pass, false);
+
+    // Non-truncated wider ancestor glob DOES certify absence
+    const completeWiderGlob = scoreTrial({
+      caseDef: pd3,
+      surface: 'current',
+      answerText: 'none',
+      rounds: 1,
+      tokens: null,
+      toolTranscript: [{
+        id: 'tc-wide',
+        tool: 'list_files',
+        args: { glob: 'src/**' },
+        summary: { status: 'ok', truncated: false, degraded: false, resultChars: 120 },
+        visibleContent: 'Head tree 400d47fb, glob "src/**": 2 paths\n"src/a.ts"\n"src/b.ts"\n[tool meta: source: used head; delivery: full]'
+      }]
+    });
+    assert.equal(completeWiderGlob.evidence.pass, true, 'Non-truncated wider ancestor glob src/** must pass absence_checked');
+    assert.equal(completeWiderGlob.pass, true);
+
+    // lead-dev 4747: non-empty exact-target result MUST fail absence_checked (matches disprove absence)
+    const nonEmptyExactQuery = scoreTrial({
+      caseDef: c,
+      surface: 'current',
+      answerText: 'none',
+      rounds: 1,
+      tokens: null,
+      toolTranscript: [{
+        id: 'tc-nonempty-q',
+        tool: 'search_files',
+        args: { query: 'nonExistentLegacyVerifierHook', pathGlob: 'src/**' },
+        summary: { status: 'ok', truncated: false, degraded: false, deliveryStatus: 'full', resultChars: 140 },
+        visibleContent: 'Search at head in "src/**": 1 matches from this position\n"src/a.ts"@head: 10 lines\n5:1\tnonExistentLegacyVerifierHook();\n[tool meta: source: used head; delivery: full; delivered matches: 1]'
+      }]
+    });
+    assert.equal(nonEmptyExactQuery.evidence.pass, false, 'Non-empty exact-target search must fail absence_checked');
+    assert.equal(nonEmptyExactQuery.pass, false);
+
+    const nonEmptyExactGlob = scoreTrial({
+      caseDef: pd3,
+      surface: 'current',
+      answerText: 'none',
+      rounds: 1,
+      tokens: null,
+      toolTranscript: [{
+        id: 'tc-nonempty-g',
+        tool: 'list_files',
+        args: { glob: 'src/nonexistent_plan153/**' },
+        summary: { status: 'ok', truncated: false, degraded: false, deliveryStatus: 'full', resultChars: 120 },
+        visibleContent: 'Head tree 400d47fb, glob "src/nonexistent_plan153/**": 1 paths\n"src/nonexistent_plan153/hit.ts"\n[tool meta: source: used head; delivery: full; delivered paths: 1]'
+      }]
+    });
+    assert.equal(nonEmptyExactGlob.evidence.pass, false, 'Non-empty exact-target list_files must fail absence_checked');
+    assert.equal(nonEmptyExactGlob.pass, false);
+
+    // Explicit exact-target positive on cl-03 passes through scripted adapter
+    const exactQueryPos = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(exactQueryPos.evidence.pass, true, 'Exact-target zero-result search must pass absence_checked');
+    assert.equal(exactQueryPos.pass, true);
   }
 
   // 6. Changed-selector continuation refusal & taxonomy classification
@@ -795,6 +917,11 @@ test('lead-dev 4739 live-path preflight: HTTP/1.1 fetcher, fake-upstream wire pi
   assert.equal(LIVE_FETCHER, http1Fetch);
   await assert.rejects(() => http1Fetch('http://example.com/api'), /Unexpected endpoint/);
   await assert.rejects(() => http1Fetch('https://example.com/api/v1/chat/completions'), /Unexpected endpoint/);
+
+  // 1b. Live --out directory is mandatory and must resolve outside repository root (operator 4744)
+  assert.throws(() => assertLiveOutDir(null), /--out <dir> is required/);
+  assert.throws(() => assertLiveOutDir(path.join(process.cwd(), '.tool-eval-runs')), /must be outside the repository root/);
+  assert.equal(assertLiveOutDir(os.tmpdir()), path.resolve(os.tmpdir()));
 
   // 2. Stage 9 vs Stage 7 budget parity
   const envS9 = await buildCaseEnvironment(caseById.get('cd-04-stage9-overview-empty'), 'current', dist);

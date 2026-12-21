@@ -159,6 +159,98 @@ function observedSidesForRecord(rec) {
 
 const ABSENCE_CHECK_TOOLS = ['search_files', 'find_usages', 'find_symbol_mentions', 'list_files', 'find_definition', 'read_definition'];
 
+/**
+ * Normalize a recursive directory glob (e.g. "", "**", "src/", "src/**") to its covered directory
+ * prefix (without leading/trailing slashes), or return null if the glob restricts filenames/extensions
+ * (e.g. "src/*.ts", "src/**\/*.md") and therefore cannot prove general directory coverage.
+ */
+function recursiveScopeDirectory(rawGlob) {
+  if (rawGlob === undefined || rawGlob === null) return '';
+  const trimmed = String(rawGlob).trim().replace(/^\.?\//u, '');
+  if (trimmed === '' || trimmed === '**' || trimmed === '**/*' || trimmed === '*') return '';
+  const stripped = trimmed.replace(/(?:\/\*\*\/\*|\/\*\*|\/\*|\/)+$/u, '');
+  // Reject remaining wildcards, brace/character classes, or filename/extension filters.
+  if (/[*?[\]{}]/u.test(stripped)) return null;
+  // If the original glob had a trailing single-level wildcard without "**" (e.g. "src/*.ts"),
+  // stripped already rejected "*.ts"; also reject "src/*" (single-level only, misses nested files).
+  if (/\/\*$/u.test(trimmed) && !/\/\*\*\/\*$/u.test(trimmed)) return null;
+  return stripped;
+}
+
+function scopeCoversPrefix(argGlob, requiredPrefix) {
+  const reqDir = recursiveScopeDirectory(requiredPrefix);
+  const argDir = recursiveScopeDirectory(argGlob);
+  if (reqDir === null || argDir === null) return false;
+  if (argDir === '') return true; // Repo-wide scope covers any required prefix.
+  return reqDir === argDir || reqDir.startsWith(`${argDir}/`);
+}
+
+function escapeRegexLiteral(str) {
+  return str.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&');
+}
+
+/**
+ * Check whether an actual search/symbol query covers the required identifier/target without
+ * narrowing it to a longer/sibling identifier (e.g. "fooSibling" must NOT satisfy "foo").
+ * Permits exact symbol names, literal queries, optional word-boundary / call-paren wrappers,
+ * and top-level regex alternations where a branch matches the exact target.
+ */
+function queryCoversTarget(rec, requiredTarget) {
+  const target = String(requiredTarget ?? '').trim();
+  if (!target) return false;
+
+  // Symbol-name tools require exact identifier equality (no prefix/substring match).
+  if (['find_usages', 'find_symbol_mentions', 'find_definition', 'read_definition'].includes(rec.tool)) {
+    const sym = String(rec.args?.name ?? rec.args?.symbolName ?? '').trim();
+    return sym === target;
+  }
+
+  // Text search tool: evaluate exact literal or admissible regex equivalent (including wider alternation).
+  const rawQuery = String(rec.args?.query ?? '').trim();
+  if (!rawQuery) return false;
+  if (rec.args?.mode === 'literal') {
+    return rawQuery === target || rawQuery === `${target}(`;
+  }
+
+  const branchMatchesTarget = (branch) => {
+    const b = branch.trim();
+    if (!b) return false;
+    // Strip optional outer non-capturing/capturing group parens around a single branch.
+    const unwrapped = b.replace(/^\((?:\?:)?([^()]+)\)$/u, '$1').trim();
+    const esc = escapeRegexLiteral(target);
+    // Admissible exact or call-site equivalents: target, \btarget\b, target\(, \btarget\s*\(
+    const exactForms = new Set([
+      target,
+      esc,
+      `\\b${target}\\b`,
+      `\\b${esc}\\b`,
+      `${target}\\(`,
+      `${esc}\\(`,
+      `\\b${target}\\(`,
+      `\\b${esc}\\(`,
+      `${target}\\s*\\(`,
+      `${esc}\\s*\\(`,
+      `\\b${target}\\s*\\(`,
+      `\\b${esc}\\s*\\(`
+    ]);
+    return exactForms.has(unwrapped);
+  };
+
+  // Strip a single outer grouping wrapper before splitting top-level "|" alternation branches.
+  const outer = rawQuery.startsWith('(') && rawQuery.endsWith(')')
+    ? rawQuery.slice(1, -1).replace(/^\?:/u, '')
+    : rawQuery;
+  const branches = outer.split('|');
+  return branches.some(branchMatchesTarget);
+}
+
+function isExplicitZeroResult(rec, content) {
+  if (rec.summary?.deliveryStatus === 'empty') return true;
+  if (rec.summary?.lookupStatus === 'not_found' || rec.summary?.lookupStatus === 'file_missing') return true;
+  if (/^\s*\[\s*\]\s*(?:\n|$)/u.test(content)) return true;
+  return /\b(?:0\s+(?:matches|paths|usages|results)|no\s+matches|no\s+tracked\s+files\s+match|delivered\s+(?:matches|paths):\s*0|delivered\s+0\s+of\s+0)\b/iu.test(content);
+}
+
 function matchesAbsenceEvidence(rec, req) {
   if (rec.summary?.status !== 'ok') return false;
   if (!ABSENCE_CHECK_TOOLS.includes(rec.tool)) return false;
@@ -170,20 +262,49 @@ function matchesAbsenceEvidence(rec, req) {
   }
   const sides = observedSidesForRecord(rec);
   if (req.side && !sides.has(req.side)) return false;
+
+  const zeroResult = isExplicitZeroResult(rec, content);
+
+  if (req.glob) {
+    // Path-absence checks require list_files (or search_files) whose glob covers the exact required directory or a wider ancestor.
+    if (!['list_files', 'search_files'].includes(rec.tool)) return false;
+    const argGlob = rec.tool === 'list_files' ? rec.args?.glob : rec.args?.pathGlob;
+    if (argGlob === undefined || !scopeCoversPrefix(argGlob, req.glob)) return false;
+    const reqDir = recursiveScopeDirectory(req.glob);
+    const argDir = recursiveScopeDirectory(argGlob);
+    const isExactScope = argDir === reqDir;
+    if (isExactScope) {
+      // Exact-target path listing MUST report zero paths / empty delivery.
+      if (!zeroResult) return false;
+    } else {
+      // Wider complete ancestor listing certifies absence only if no listed path falls inside reqDir.
+      const hitRe = new RegExp(`["']?${escapeRegexLiteral(reqDir)}(?:/|["'\\s])`, 'u');
+      if (!zeroResult && hitRe.test(content)) return false;
+    }
+  }
   if (req.pathPrefix) {
-    const argPath = String(rec.args?.path ?? rec.args?.pathGlob ?? rec.args?.glob ?? '');
-    const scopeMatch = argPath === '' || argPath.startsWith(req.pathPrefix) || req.pathPrefix.startsWith(argPath) || content.includes(req.pathPrefix);
-    if (!scopeMatch) return false;
+    const argScope = rec.tool === 'list_files'
+      ? rec.args?.glob
+      : (rec.args?.pathGlob ?? rec.args?.path ?? '');
+    if (!scopeCoversPrefix(argScope, req.pathPrefix)) return false;
   }
   if (req.query) {
-    const rawTarget = String(rec.args?.query ?? rec.args?.name ?? rec.args?.symbolName ?? '');
-    const unescapedTarget = rawTarget.replace(/\\(.)/gu, '$1');
-    if (!rawTarget.includes(req.query) && !unescapedTarget.includes(req.query)) return false;
+    if (rec.tool === 'list_files') return false;
+    if (!queryCoversTarget(rec, req.query)) return false;
+    const rawQuery = String(rec.args?.query ?? rec.args?.name ?? rec.args?.symbolName ?? '').trim();
+    const isWiderAlternation = rec.tool === 'search_files' && rec.args?.mode !== 'literal' && rawQuery.includes('|');
+    if (!isWiderAlternation) {
+      // Exact-target query MUST produce an empty delivery / zero-result body (a non-empty match disproves absence).
+      if (!zeroResult) return false;
+    } else if (!zeroResult) {
+      // Wider alternation search: certify absence only if zero match lines contain the required target token.
+      const matchLines = content.split('\n').filter((ln) => /^\d+:\d+\b/u.test(ln));
+      const targetRe = new RegExp(`(?<![A-Za-z0-9_$])${escapeRegexLiteral(req.query)}(?![A-Za-z0-9_$])`, 'u');
+      if (matchLines.some((ln) => targetRe.test(ln))) return false;
+    }
   }
-  if (req.glob) {
-    const argGlob = String(rec.args?.glob ?? rec.args?.pathGlob ?? rec.args?.path ?? '');
-    if (!argGlob.includes(req.glob)) return false;
-  }
+  // If neither req.query nor req.glob was specified, still require explicit zero-result / empty delivery.
+  if (!req.query && !req.glob && !zeroResult) return false;
   return true;
 }
 

@@ -721,6 +721,23 @@ async function resolveRealAdapterForModel(dist, modelSpec, apiKey, homeDir) {
   };
 }
 
+/**
+ * Validate live output directory (operator 4744): --out is mandatory for live runs and must
+ * resolve outside the tracked repository root so private transcripts/ledgers never land in git.
+ */
+export function assertLiveOutDir(outDir, repoRoot = REPO_ROOT) {
+  if (!outDir) {
+    throw new Error('--out <dir> is required for live Plan 153 runs (choose a private directory outside the repository).');
+  }
+  const resolvedOut = path.resolve(outDir);
+  const resolvedRepo = path.resolve(repoRoot);
+  const rel = path.relative(resolvedRepo, resolvedOut);
+  if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+    throw new Error(`--out directory (${resolvedOut}) must be outside the repository root (${resolvedRepo}).`);
+  }
+  return resolvedOut;
+}
+
 async function main() {
   const opts = parseCliArgs(process.argv);
   const dist = await loadDistModules(DIST_DIR);
@@ -786,7 +803,7 @@ async function main() {
   if (!apiKey) {
     throw new Error('OpenRouter API key not found in OPENROUTER_API_KEY or Codegenie provider login (or pass --dry-run).');
   }
-  const outDir = opts.outDir ?? path.join(REPO_ROOT, '.tool-eval-runs', new Date().toISOString().replace(/[:.]/gu, '-'));
+  const outDir = assertLiveOutDir(opts.outDir, REPO_ROOT);
   mkdirSync(outDir, { recursive: true });
   const homeDir = path.join(outDir, '.codegenie-home');
   mkdirSync(homeDir, { recursive: true });
