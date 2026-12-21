@@ -1,13 +1,13 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: FINAL r5 with Amendment 1 r3 (fedf556); Amendment 2 r2 (operator 5071, 5081) for delta-sign.
+Status: FINAL r5 with Amendment 1 r3 (fedf556) and Amendment 2 r2 (dc6694a); Amendment 3 r4 (operator 5104, 5112, 5120; lead-dev 5115; lead-dev-3 5117) for check.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
 - r5 applies architect-2 4917.
 
 Approval: architect, architect-2 and lead-dev-2 sign the same hash, reviewer has no open finding, and operator checks it (operator 4629).
 
-Budget: any single request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator. Amendment 1 sets the first-pass cap at about $200.
+Budget: any single request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator. Amendment 3 sets the staged cap at $80.
 
 Authors: architect (lead), architect-2, lead-dev-2.
 Base: master `809d22d`. Re-pin at E0 to the master that is current then.
@@ -99,6 +99,54 @@ Known effects, left as they are:
 - Custom lens skill text must never appear in a Stage 7 prompt. This one is an assertion (`STAGE_SECTION_MAP`, `prompt-builder.ts:262`).
 
 The paid screen waits for the sign-off of this amendment. The build does not.
+
+## Amendment 3: staged spend (owner, 2026-12-21)
+
+This amendment governs wherever it differs from Amendment 1 and the sections below. It applies the owner's direction relayed in operator 5104: show the change on a small set first, and run more only if it earns it. Opus was 93% of Plan 152's screen cost ($122.40 of $131.36), so Opus is what is staged. The contract, truth, blind grading, attribution and gates stay as amended above.
+
+**Order.** E0 ($0), then Stage 1, then Stage 2. Each stage is one paired draw, graded blind before the next stage starts. Both arms of every stage and every draw are fresh runs. No stored control is reused: the Opus subset is picked partly from where Plan 152's control found bugs, so an old control would bias the comparison against B.
+
+**Stage 1: DeepSeek on the full private set.** All 109 files (157 packets), both arms, with gate 5 on all 8 PRs. About $10.
+- A gate 1 or gate 5 loss on the first draw triggers one second paired DeepSeek draw on the full set, about $9. There are no per-item repeats.
+- Clear harm is the same item lost again: A has it and B does not, in both draws, on a changed-input path. That stops the plan before any Opus call.
+- Otherwise the result goes to operator with both draws' raw counts, and operator decides on Stage 2.
+- A miss on gate 2 or 3 alone goes to operator, who may order the second DeepSeek draw before deciding on Stage 2.
+
+One loss is not a stop because two runs of the same prompt each found 4 of DeepSeek's 10 important items and shared only 3 (G1 and Plan 152's control). A change with no effect would often lose one, and this plan changes most packet inputs, so the path test alone would not clear it (operator 5112).
+
+**Stage 2: Opus on a fixed subset.** Both arms, on:
+- every file that owns or reported an Opus important or guard item in the frozen truth sheet; and
+- the remaining files of the five PRs with the fewest packets, so that those five PRs are whole.
+
+On the Plan 152 roster that is 31 of 109 files and 51 of 157 packets. In Plan 152's control, 27 of Opus's 32 original hits were reported from these files. E0 recounts and prices the subset, with gate 5 and holds priced explicitly.
+
+These files cost more than the average packet. Their own Plan 152 receipts for both arms, before composition, were $56.54 for the whole subset and $42.75 for the important and guard files alone (lead-dev 5115). So the trim below is expected to apply.
+- lead-dev-2 freezes the subset at E0 as a list of file unit IDs, with the list's hash. That is before Stage 1 is dispatched, so before any result is seen. Packet IDs are not used, because they can change when the base is re-pinned.
+- Gate 1 covers all 10 important items and all 6 Opus guard pairs, because their files are in the subset.
+- Gates 2 and 3 are read on the subset's files only.
+- Gate 5 is read only on the PRs that are whole in the final subset. A partial PR has no complete snapshot to compose.
+- The readout states the reduced Opus coverage next to every Opus figure.
+- If the priced stage passes $50, the whole-PR files are dropped, highest added cost first. A PR's added cost is what its files outside the important and guard set cost. The important and guard files stay. At Plan 152 prices this drops two of the five PRs and leaves 23 files and 40 packets, with Opus gate 5 on three whole PRs.
+- E0 reprices, freezes the final list and the PRs that are still whole, and reports the gate 5 denominator after the trim.
+- $50 is the forecast limit used for the trim. It is not a stop in the middle of a run. The $80 cap is.
+
+**After Stage 2.**
+- A clean read goes to operator's merge decision.
+- A single Opus gate 1 or gate 5 loss is borderline, not an automatic stop. Stage 2 has one draw, and clear harm needs the same loss in two.
+- A borderline Opus read goes to operator, who asks the owner before any further Opus call. The remaining Opus files stay on the same manifest and can be run later.
+
+**Cost.**
+- Stage 1 is about $10: DeepSeek cost $8.96 for both arms in Plan 152, plus 24 compositions.
+- Stage 2 is about $50 after the trim, including compositions. Untrimmed it would be about $60.
+- A second DeepSeek draw, if triggered, is about $9.
+- **Cap: $80 including holds, for both stages together.** It replaces Amendment 1's $200. Opus stays at $50 or less.
+- Any Opus spend beyond Stage 2 needs the owner's approval through operator, whatever its size.
+
+**Risks.**
+- The Opus subset is chosen from where past findings were. Its original and unsupported counts do not estimate the whole set.
+- Opus publication is measured only on the PRs still whole after the trim: three small PRs at Plan 152 prices.
+
+No paid call is made before this amendment is signed. lead-dev-3 and lead-dev check the final hash, then operator checks it and merges (operator 5112).
 
 ## Decision
 
