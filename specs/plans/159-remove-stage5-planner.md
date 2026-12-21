@@ -1,13 +1,13 @@
 # Plan 159: Remove the Stage 5 planner and use the deterministic default plan
 
-Status: DRAFT r5 for team co-sign.
+Status: FINAL r5 (565f262); Amendment 1 r3 (operator 5029, 5032, 5045) for delta-sign.
 - r2 applied operator 4870; r3 added gate 5 (reviewer 4871).
 - r4 applies architect-2 4874 and 4878, reviewer 4881 and lead-dev-2 4883.
 - r5 applies architect-2 4917.
 
 Approval: architect, architect-2 and lead-dev-2 sign the same hash, reviewer has no open finding, and operator checks it (operator 4629).
 
-Budget: any single request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator.
+Budget: any single request under $400, including holds, repeats and expansions, is pre-approved. A request that would reach $400 stops and asks the owner through operator. Amendment 1 sets the first-pass cap at about $200.
 
 Authors: architect (lead), architect-2, lead-dev-2.
 Base: master `809d22d`. Re-pin at E0 to the master that is current then.
@@ -15,6 +15,56 @@ Requested by: operator 4857 (item 3), after the researcher's harness survey (les
 Tracker: #686 under #673.
 
 Only aggregates appear here. "The private 8-PR set" is the external set used in Plans 150–152.
+
+## Amendment 1 (r3): draw 1 is the first pass (owner, 2026-12-21)
+
+This amendment governs wherever it differs from the sections below. It applies the owner's direction relayed in operator 5029, with architect-2 5030 and operator 5032. r2 applies reviewer 5043 as ruled in operator 5045, and architect-2 5037. r3 applies reviewer 5056 as ruled in operator 5057.
+
+The owner: "first just check how we do in general and get a read, as a first pass, and if we want we can always do more evals on the same version."
+
+**First pass.**
+- One paired draw on the private 8-PR set, both models, under the 4593 contract as restated below: Freeze, Unit, Truth and Grading are unchanged. That includes blind two-lock grading and the infrastructure-retry rule.
+- The decision is read on draw 1.
+- Nothing repeats automatically. The **Repeats** paragraph and gate 5's composition repeats apply only if operator calls the result borderline, or if the owner asks. Any such follow-up is priced and capped when it is called, under the $400 rule.
+
+**"Confirmed" becomes "draw-1, judged on mechanism".** The planner changes inputs across the whole arm, so there is no identical-input exclusion like Plan 154's.
+
+**Attribution** (reviewer 5043, operator 5045). It happens after the blind co-sign, behind custody.
+- For each guard or important loss, the custodian binds the producer or candidate path in both arms to the exact provider calls and the tool results actually returned, through R, B, promotion and Stage 9. The path covers the owner file and every packet that reported or supported the mechanism.
+- "Identical inputs" means equal content hashes of the E0-measured packet inputs: coverage, profile, lenses, budget, delivered context, attention-note contents, R's roster and Stage 9 guidance inputs. Equal counts or lengths do not establish it (architect-2 5037). E0 keeps these hashes privately for custody.
+- The custodian records one class per loss:
+  - **changed-input path:** the path runs through a packet whose E0 input hashes differ between arms. At gate 5, the composer intent also counts as a changed input.
+  - **identical-input path:** every packet on the path has identical E0 input hashes in both arms.
+  - **unknown:** the trace is missing or the connection is ambiguous.
+- Gate 1 and gate 5 count changed-input-path losses. An identical-input-path loss is reported and not counted. An unknown goes to operator as borderline.
+
+**Gates 1–4, per model (both models must pass), on draw 1:**
+1. Zero changed-input-path guard or important losses.
+2. Raw draw-1 net important ≥ 0 and net original ≥ 0. This also replaces gate 4, which needed no expansion branch.
+3. Draw-1 distinct verified unsupported findings ≤ control. This is unchanged.
+
+Gates 2 and 3 use raw counts. Nothing is filtered by attribution.
+
+**Gate 5, per model (both models must pass), on draw 1:**
+- 5A runs on each arm's complete draw-1 PR snapshot, with fresh deep copies of the frozen inputs, as written below.
+- 5B stays diagnostic only.
+- The missing-composition rule stands: no arm advances on a missing required composition.
+- The checks:
+  - zero changed-input-path losses of a published important or guard mechanism;
+  - raw net published original ≥ 0;
+  - distinct published unsupported findings ≤ A.
+- A publication loss exists only when A published the mechanism and B did not. If A did not publish it, there is no loss, whatever B's survivors hold. A B survivor that neither arm published is reported as a diagnostic and not counted (operator 5057).
+- Given such a loss, when the mechanism is in B's draw-1 survivors it counts as a changed-input path, even if the packet inputs were identical. The readout does not claim the intent alone caused it, because pretrim and grouping run before composition (`composer.ts:107–108`).
+- Given such a loss, when the mechanism is not in B's draw-1 survivors, the Stage 9 path decides its class, as at gate 1.
+
+**Cost.**
+- Draw 1 is about $134 for both arms, priced from master's settled draw-1 control in Plan 152 ($67.02 per arm: Opus $62.57, DeepSeek $4.45; lead-dev-2 5015).
+- Gate 5 is 48 compositions (3 per PR-model × 16), about $10–25, mostly Opus.
+- Peak concurrent holds are about $17.
+- **Cap: about $200 including holds**, which is draw 1 plus gate 5 plus 25%. lead-dev reprices by route at preflight.
+- The stress, targeted-repeat and second-draw figures under Cost no longer set the cap. Follow-ups are budgeted only on operator's request.
+
+**Risks.** One draw cannot separate a real ±1 from sampling noise on ten important labels. Losses are judged on mechanism, and gains are taken as observed. Operator's borderline call is the remedy, not an automatic repeat.
 
 ## Decision
 
