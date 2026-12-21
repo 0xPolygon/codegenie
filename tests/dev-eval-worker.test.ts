@@ -138,7 +138,7 @@ describe("development eval worker", () => {
       ledger.reservePhysical({ id: "health-1", logicalId: "health", kind: "health", provider: "openrouter", healthBoundary: "boundary-1" });
       ledger.settlePhysical({ id: "health-1", httpStatus: 200, providerCostMicros: 0, costConfirmed: true });
       ledger.recordHealth({ physicalId: "health-1", outcome: "clean", observedMs: 1, evidenceSHA256: health.hash }); ledger.close();
-      const expected = { stage: 5, kind: "initial", provider: "openrouter", modelId: "openai/gpt-6-luna", reasoningSelected: "high", templateVersion: "p5.10", api: "openai-completions", destination: "https://openrouter.ai/api/v1/chat/completions", wireEffort: "high" };
+      const expected = { stage: 7, stage7Phase: "review", kind: "initial", provider: "openrouter", modelId: "openai/gpt-6-luna", reasoningSelected: "high", templateVersion: "p7.37", api: "openai-completions", destination: "https://openrouter.ai/api/v1/chat/completions", wireEffort: "high" };
       const fetchImpl = vi.fn(async () => new Response("synthetic failure", { status: 400 }));
       const rejectedCase = path.join(dir, "rejected-case.json");
       writeFileSync(rejectedCase, JSON.stringify({ caseDir: suite, caseName: "fixture-core-lens", outputDir: path.join(dir, "rejected-output") }));
@@ -146,6 +146,8 @@ describe("development eval worker", () => {
         attemptPrefix: "missing/attempt-01", expectedCalls: [expected], boundaryId: "boundary-1", evidenceFiles }, { fetchImpl, workerConfigSHA256, workerToken })).rejects.toMatchObject({ context: { reason: "binding_mismatch" } });
       await expect(runWorker({ caseConfig: rejectedCase, caseConfigSHA256: createHash("sha256").update(readFileSync(rejectedCase)).digest("hex"), supervisorPath, ledgerPath: db, ledgerBinding: "synthetic", limitMicros: 15_000_000, reserveMicros: 300_000, errorHoldMicros: 25_000,
         attemptPrefix: "slot/attempt-01", expectedCalls: [expected], boundaryId: "boundary-1", evidenceFiles }, { fetchImpl, workerConfigSHA256, workerToken: "d".repeat(64) })).rejects.toMatchObject({ context: { reason: "binding_mismatch" } });
+      await expect(runWorker({ caseConfig: rejectedCase, ledgerPath: db, ledgerBinding: "synthetic", attemptPrefix: "slot/attempt-01", expectedCalls: [expected], plannerReplayBinding: {} },
+        { fetchImpl })).rejects.toMatchObject({ context: { reason: "binding_mismatch" } });
       expect(fetchImpl).not.toHaveBeenCalled();
       const rejected = await runWorker({ caseConfig: rejectedCase, caseConfigSHA256: createHash("sha256").update(readFileSync(rejectedCase)).digest("hex"), supervisorPath, ledgerPath: db, ledgerBinding: "synthetic", limitMicros: 15_000_000, reserveMicros: 300_000, errorHoldMicros: 25_000,
         attemptPrefix: "other-slot/attempt-01", expectedCalls: [expected], boundaryId: "unprobed-boundary", evidenceFiles }, { fetchImpl, workerConfigSHA256, workerToken });
@@ -155,12 +157,14 @@ describe("development eval worker", () => {
       expect(afterRejection.db.prepare("SELECT reason FROM local_refusal").get()).toEqual({ reason: "key_snapshot" }); afterRejection.close();
       const result = await runWorker({ caseConfig: caseFile, caseConfigSHA256: createHash("sha256").update(readFileSync(caseFile)).digest("hex"), supervisorPath, ledgerPath: db, ledgerBinding: "synthetic", limitMicros: 15_000_000, reserveMicros: 300_000, errorHoldMicros: 25_000,
         attemptPrefix: "slot/attempt-01", expectedCalls: [expected], boundaryId: "boundary-1", evidenceFiles }, { fetchImpl, workerConfigSHA256, workerToken });
-      expect(result).toMatchObject({ status: "error", operationalError: "binding_mismatch" }); expect(fetchImpl).toHaveBeenCalledTimes(1); expect(originalFetch).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: "error", operationalError: "binding_mismatch" });
+      // Stage 7 retries a failed packet once.
+      expect(fetchImpl).toHaveBeenCalledTimes(2); expect(originalFetch).not.toHaveBeenCalled();
       await expect(runWorker({ caseConfig: caseFile, caseConfigSHA256: createHash("sha256").update(readFileSync(caseFile)).digest("hex"), supervisorPath, ledgerPath: db, ledgerBinding: "synthetic", limitMicros: 15_000_000, reserveMicros: 300_000, errorHoldMicros: 25_000,
         attemptPrefix: "slot/attempt-01", expectedCalls: [expected], boundaryId: "boundary-1", evidenceFiles }, { fetchImpl, workerConfigSHA256, workerToken })).rejects.toMatchObject({ context: { reason: "binding_mismatch" } });
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
       const reopened = new CampaignLedger(db, { binding: "synthetic", limitMicros: 15_000_000, reserveMicros: 300_000, errorHoldMicros: 25_000 });
-      expect(reopened.totals()).toMatchObject({ starts: 2, unknown: 1, chargedMicros: 300_000 }); reopened.close();
+      expect(reopened.totals()).toMatchObject({ starts: 3, unknown: 2, chargedMicros: 600_000 }); reopened.close();
     } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
   }, 90_000);
 

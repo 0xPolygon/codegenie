@@ -141,8 +141,8 @@ export function createStatusCommentController(options: StatusCommentOptions): St
 
   // Trailing-edge coalescing: a throttled update is deferred, not dropped —
   // the latest state lands once the interval elapses. Without this, the fast
-  // deterministic stages (1-4) all fall inside the first throttle window and
-  // the checklist would sit stale through the long planning stage.
+  // deterministic stages (1-6) all fall inside the first throttle window and
+  // the checklist would sit stale through the long review stage.
   function scheduleFlush(): void {
     if (flushTimer !== undefined) {
       return;

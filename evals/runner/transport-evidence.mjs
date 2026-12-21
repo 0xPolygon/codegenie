@@ -4,9 +4,9 @@ export class RecoveredResetLimitError extends Error {
   constructor(recoveredResets) { super('too many recovered stream resets'); this.recoveredResets = recoveredResets; }
 }
 
-// Review and planner capture share the same transport checks. Only the
-// acceptance evidence for a recovered reset differs: planner requests do not
-// have a Stage 7 packet to submit.
+// Every stage shares the same transport checks. Only the acceptance evidence
+// for a recovered reset differs: some structured requests have no Stage 7
+// packet to submit.
 export function validateTransportEvidence({ models, physical, events, attemptPrefix, ledger, acceptedPackets = new Set(), acceptance = 'packet', priorRecoveredResets = 0 }) {
   if (!Array.isArray(models) || !Array.isArray(physical) || !Array.isArray(events) || typeof attemptPrefix !== 'string' || !attemptPrefix ||
       !ledger?.db || !(acceptedPackets instanceof Set) || !['packet', 'structured-request'].includes(acceptance) || !count(priorRecoveredResets)) throw new Error('invalid transport evidence binding');

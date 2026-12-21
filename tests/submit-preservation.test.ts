@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { validateToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { normalizePlannerBookkeeping, preservationViolations, submissionIssues } from "../src/llm/submit-preservation.js";
-import { SubmitPacketReviewSchema, SubmitPlanSchema, SubmitVerificationVerdictSchema } from "../src/llm/schemas.js";
+import { preservationViolations, submissionIssues } from "../src/llm/submit-preservation.js";
+import { SubmitPacketReviewSchema, SubmitVerificationVerdictSchema } from "../src/llm/schemas.js";
 
 // Sanitized run-79 shape: three hints, two uncertainties, two missing lens arrays.
 export function run79Draft() {
@@ -40,34 +40,6 @@ describe("lossless submit recovery", () => {
     expect(preservationViolations(SubmitPacketReviewSchema, draft, { ...fixed, followUpHints: [...fixed.followUpHints].reverse() })).toContain("followUpHints.0.question");
   });
 
-  it("normalizes only documented planner bookkeeping, preserving all ten deep decisions and explanatory prose", () => {
-    const draft = { diffUnderstanding: { declaredIntent: "Scale transfers", inferredBehavior: "Truncates first.", reviewedHunks: 10, totalHunks: 10, isPartial: false, reason: "Caller contract remains uncertain." },
-      coverage: Array.from({ length: 10 }, (_, index) => ({ hunkId: `h${index}`, path: "amount.go", coverage: "deep", lenses: ["core/code-review"], reason: "Check conversion", focusNotes: ["Check zero"], relatedSymbols: ["Transfer"], relatedFiles: ["caller.go"] })) };
-    const fixed = normalizePlannerBookkeeping(draft);
-    expect(fixed.coverage).toEqual(draft.coverage);
-    expect(fixed.diffUnderstanding).toEqual({ declaredIntent: "Scale transfers", inferredBehavior: "Truncates first.\nCaller contract remains uncertain." });
-    expect(preservationViolations(SubmitPlanSchema, draft, fixed)).toContain("diffUnderstanding.inferredBehavior");
-    expect(preservationViolations(SubmitPlanSchema, draft, { declaredIntent: "Scale transfers", inferredBehavior: "Truncates first." })).toContain("coverage");
-    const shallower = structuredClone(fixed) as typeof draft;
-    shallower.coverage[0]!.coverage = "normal";
-    expect(preservationViolations(SubmitPlanSchema, draft, shallower)).toContain("coverage.0.coverage");
-  });
-
-  it("preserves attention when repairing a wrapped legacy planner submission", () => {
-    const diffUnderstanding = { declaredIntent: "Review", inferredBehavior: "Review" };
-    const hunk = { hunkId: "h1", path: "app.ts", lenses: [], focusNotes: ["Look at callers."] };
-    const wrapper = { plan: JSON.stringify({
-      diffUnderstanding,
-      coverage: [{ ...hunk, coverage: "skip", reason: "Legacy skip" }],
-      partialReview: { isPartial: true, reason: "Legacy partial", reviewedHunks: 0, totalHunks: 1 }
-    }) };
-    const repaired = { diffUnderstanding, coverage: [{ ...hunk, coverage: "normal", reason: "planner_skip_overridden" }] };
-    expect(preservationViolations(SubmitPlanSchema, wrapper, repaired)).toEqual([]);
-    expect(preservationViolations(SubmitPlanSchema, wrapper, {
-      ...repaired, coverage: [{ ...repaired.coverage[0], focusNotes: [] }]
-    })).toContain("coverage.0.focusNotes");
-  });
-
   it("allows exact verifier relocation but rejects conflicting destinations and changed verdicts", () => {
     const original = { verdict: "revise", reason: "Preserve judgment", requiredEvidencePresent: true, falsePositiveRisk: "low", findingUpdates: { evidence: { changedCode: "return 0", verification: "Caller uncertain" } } };
     const fixed = { ...original, findingUpdates: { evidence: { changedCode: "return 0" }, verification: "Caller uncertain" } };
@@ -82,10 +54,10 @@ describe("lossless submit recovery", () => {
   });
 
   it("does not impose preservation obligations on discarded unknown root wrappers", () => {
-    const plan = { diffUnderstanding: { declaredIntent: "Intent", inferredBehavior: "Behavior" }, coverage: [] };
-    expect(preservationViolations(SubmitPlanSchema, { plan: JSON.stringify(plan) }, plan)).toEqual([]);
-    expect(preservationViolations(SubmitPlanSchema, { plan: JSON.stringify(plan).slice(0, -1) }, plan)).toEqual([]);
-    expect(preservationViolations(SubmitPlanSchema, { plan, extra: "Discardable unknown context" }, plan)).toEqual([]);
+    const review = { findings: [], followUpHints: [], uncertainties: [] };
+    expect(preservationViolations(SubmitPacketReviewSchema, { review: JSON.stringify(review) }, review)).toEqual([]);
+    expect(preservationViolations(SubmitPacketReviewSchema, { review: JSON.stringify(review).slice(0, -1) }, review)).toEqual([]);
+    expect(preservationViolations(SubmitPacketReviewSchema, { review, extra: "Discardable unknown context" }, review)).toEqual([]);
   });
 
   it("cleans complete object and array wrappers while protecting their known data", () => {

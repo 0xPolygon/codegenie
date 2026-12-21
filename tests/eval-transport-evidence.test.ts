@@ -5,19 +5,19 @@ import { validateTransportEvidence } from '../evals/runner/transport-evidence.mj
 const prefix = 'capture-case/attempt-01';
 const ledger = { reserve: 400_000, db: { prepare: () => ({ get: () => undefined }) } };
 const usage = { usagePresent: true, costPresent: true, inputTokens: 10, outputTokens: 5, totalTokens: 15 };
-const call = (callId: string, status: string, attempt: number) => ({ stage: 5, callId, structuredRequestId: 'request', kind: 'initial', workerId: 'planner', attempt,
+const call = (callId: string, status: string, attempt: number) => ({ stage: 10, callId, structuredRequestId: 'request', kind: 'initial', workerId: 'composer', attempt,
   cacheStatus: 'disabled', status, inputTokens: 10, outputTokens: 5, totalTokens: 15 });
 const priced = (callId: string) => ({ id: `${prefix}/${callId}/physical-1`, logical_id: `${prefix}/${callId}`, state: 'priced', charge: 10,
   http_status: 200, stream_terminal: 'done', evidence_json: JSON.stringify(usage) });
-const accepted = { stage: 5, message: 'structured_submission_accepted', data: { structuredRequestId: 'request' } };
+const accepted = { stage: 10, message: 'structured_submission_accepted', data: { structuredRequestId: 'request' } };
 const check = (models: object[], physical: object[], events: object[] = [], priorRecoveredResets = 0) =>
   validateTransportEvidence({ models, physical, events, ledger, attemptPrefix: prefix, acceptance: 'structured-request', priorRecoveredResets });
 
 describe('shared campaign transport evidence', () => {
-  it('accepts fully accounted schema-invalid planner calls followed by recovery or fallback', () => {
+  it('accepts fully accounted schema-invalid structured calls followed by recovery or fallback', () => {
     const invalid = call('invalid', 'schema_invalid', 1), recovered = call('recovered', 'ok', 2);
     expect(check([invalid, recovered], [priced('invalid'), priced('recovered')], [accepted])).toEqual({ recoveredResets: 0 });
-    expect(check([invalid], [priced('invalid')], [{ stage: 5, message: 'planner fallback used' }])).toEqual({ recoveredResets: 0 });
+    expect(check([invalid], [priced('invalid')], [{ stage: 10, message: 'composer fallback used' }])).toEqual({ recoveredResets: 0 });
     expect(() => check([invalid], [{ ...priced('invalid'), evidence_json: null }])).toThrow('physical usage missing');
   });
 
@@ -62,7 +62,7 @@ describe('shared campaign transport evidence', () => {
     const aborted = { ...call('aborted', 'aborted', 1), inputTokens: undefined, outputTokens: undefined, totalTokens: undefined,
       errorCode: 'llm_call_failed', retryReason: 'tool_argument_stream_limit', toolArgumentStreamLimit: limit };
     const held = { ...priced('aborted'), state: 'unknown', charge: 400_000, stream_terminal: 'local_cancel', evidence_json: null };
-    const event = { stage: 5, message: 'model_tool_argument_stream_limit', data: { callId: 'aborted', structuredRequestId: 'request', ...limit } };
+    const event = { stage: 10, message: 'model_tool_argument_stream_limit', data: { callId: 'aborted', structuredRequestId: 'request', ...limit } };
     expect(check([aborted], [held], [event])).toEqual({ recoveredResets: 0 });
     expect(() => check([aborted], [held])).toThrow('model usage missing');
   });

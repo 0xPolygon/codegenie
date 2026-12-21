@@ -5,12 +5,14 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { applyRepoConfigLayer, clearStageOverridesForRun, removeRetiredReviewOptions } from "../config/config-loader.js";
 import {
+  PLAN_STAGE_IGNORED,
   reasoningLevelSchema,
   reviewMaxTimeMinutesSchema,
   reviewToolSurfaceSchema,
   traceDependentsSchema,
   stageSelectionsSchema,
-  severitySchema
+  severitySchema,
+  withoutPlanStage
 } from "../config/schema.js";
 import { createGitClient } from "../git/git-client.js";
 import { runReview } from "../pipeline/review-runner.js";
@@ -54,7 +56,6 @@ export type EvalSuite = {
 export type EvalRunOptions = {
   /** Internal observer for an unmodified failure before eval scoring sanitizes it. */
   onFailure?: (error: unknown) => void;
-  plannerReplay?: import("../pipeline/planner-replay.js").PlannerReplay;
   judgeReplay?: boolean;
   fetchForCall?: import("../llm/llm-runner.js").CreateRunnerOptions["fetchForCall"];
   cacheOverride?: boolean;
@@ -495,7 +496,6 @@ async function runLiveCase(
       repoRoot: actualRepoRoot,
       ...(options.codegenieHome !== undefined ? { codegenieHome: options.codegenieHome } : {}),
       ...(options.fetchForCall !== undefined ? { fetchForCall: options.fetchForCall } : {}),
-      ...(options.plannerReplay !== undefined ? { plannerReplay: options.plannerReplay } : {}),
       runArtifactDir: path.join(allocated.dir, "telemetry"),
       format: "markdown",
       postGithubComments: false,
@@ -588,7 +588,6 @@ async function runRepeatedLiveCase(
           repoRoot: actualRepoRoot,
           ...(options.codegenieHome !== undefined ? { codegenieHome: options.codegenieHome } : {}),
           ...(options.fetchForCall !== undefined ? { fetchForCall: options.fetchForCall } : {}),
-          ...(options.plannerReplay !== undefined ? { plannerReplay: options.plannerReplay } : {}),
           runArtifactDir: telemetryDir,
           format: "markdown",
           postGithubComments: false,
@@ -931,7 +930,10 @@ function applyCaseReviewConfig(
     config.llm.reasoning = reasoning;
   }
   if (llm?.stages !== undefined) {
-    config.llm.stages = structuredClone(llm.stages);
+    if (llm.stages.plan !== undefined) warnings.push({ source: "eval-case", key: "llm.stages.plan", message: PLAN_STAGE_IGNORED });
+    const stages = withoutPlanStage(llm.stages);
+    if (stages !== undefined) config.llm.stages = structuredClone(stages);
+    else delete config.llm.stages;
   }
   if (llm?.maxConcurrentCalls !== undefined) {
     config.llm.maxConcurrentCalls = llm.maxConcurrentCalls;

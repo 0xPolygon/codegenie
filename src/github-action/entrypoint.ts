@@ -131,7 +131,7 @@ export async function executeGitHubActionCommand(
   // A configuration error still fails every real trigger (including every
   // push), but "LGTM" comments skip above instead of going red.
   const models: ModelConfig = resolveModelConfig(inputs.modelInput, parseModelAliases(inputs.modelsInput));
-  const stageModels = parseStageModels(inputs.stageModelsInput);
+  const stageModels = parseStageModels(inputs.stageModelsInput, (message) => write(`github-action: ${message}\n`));
   if (stageModels !== undefined && models.defaultModel === undefined) {
     throw new CodegenieError("invalid_args", "--stage-models requires --model to set the global default");
   }

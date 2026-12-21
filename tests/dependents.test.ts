@@ -141,9 +141,9 @@ describe("Stage 6 dependent leads", () => {
       const index = await buildRepositoryIndex(repo.resolved, repo.files, [], defaultConfig, telemetry);
       const options = { config: defaultConfig, enabledLenses: ["core/code-review"] };
       const [file] = repo.files;
-      const plan = { diffUnderstanding: { declaredIntent: "", inferredBehavior: "" },
+      const plan = { diffUnderstanding: { declaredIntent: "" },
         coverage: file!.hunks.map(hunk => ({ hunkId: hunk.id, path: file!.path, coverage: "normal" as const,
-          lenses: ["core/code-review"], surroundingContextHints: [], reason: "fixture" })) };
+          lenses: ["core/code-review"], reason: "fixture" })) };
       const [packet] = await buildReviewPackets(plan, repo.files, [], index, telemetry, options);
       expect(packet?.candidateDependents).toBeUndefined();
       expect(emit).toHaveBeenCalledWith(expect.objectContaining({ message: "dependents_traced",
@@ -302,9 +302,9 @@ describe("Stage 6 dependent leads", () => {
         classification: { pathRules: [{ pattern: "skip/**", processingMode: "skip", reason: "fixture scope" }] } };
       const index = await buildRepositoryIndex(repo.resolved, repo.files, [], config, telemetry);
       const options = { config, enabledLenses: ["core/code-review"] };
-      const plan = { diffUnderstanding: { declaredIntent: "", inferredBehavior: "" },
+      const plan = { diffUnderstanding: { declaredIntent: "" },
         coverage: repo.files.flatMap(file => file.hunks.map(hunk => ({ hunkId: hunk.id, path: file.path, coverage: "normal" as const,
-          lenses: ["core/code-review"], surroundingContextHints: [], reason: "fixture" }))) };
+          lenses: ["core/code-review"], reason: "fixture" }))) };
       const packets = await buildReviewPackets(plan, repo.files, [], index, telemetry, options);
       const stage = packets.find(packet => packet.path === "types.ts")!;
       const fn = packets.find(packet => packet.path === "mode.ts")!;

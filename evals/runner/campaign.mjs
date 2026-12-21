@@ -418,7 +418,7 @@ export async function openCampaign(configFile, expectedSHA256, { fetchImpl = glo
           if (!sourceSlot || !original || !originalSlot || !row || row.state !== 'selected' || row.attempt_no !== item.attempt || row.receipt_sha256 !== item.receiptSHA256 ||
               sourceSlot.caseId !== original.caseId || sourceSlot.blind?.arm !== original.arm || sourceSlot.blind?.draw !== original.draw ||
               JSON.stringify(sourceSlot.expectedPacketIds) !== JSON.stringify(originalSlot.expectedPacketIds) ||
-              ['packetTemplates', 'plannerReplayBinding', 'expectedCalls'].some((key) => JSON.stringify(sourceSlot.workerConfig[key]) !== JSON.stringify(originalSlot.workerConfig[key])) ||
+              ['packetTemplates', 'expectedCalls'].some((key) => JSON.stringify(sourceSlot.workerConfig[key]) !== JSON.stringify(originalSlot.workerConfig[key])) ||
               sourceSlot.workerConfig.integrity?.suiteSHA256 !== originalSlot.workerConfig.integrity?.suiteSHA256 ||
               JSON.stringify(sourceSlot.workerConfig.integrity?.build) !== JSON.stringify(originalSlot.workerConfig.integrity?.build)) throw new Error('score source outcome mismatch');
         }

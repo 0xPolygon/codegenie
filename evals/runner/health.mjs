@@ -84,7 +84,7 @@ export async function runHealthProbe({ ledger, boundaryId, purpose, retryFor, fa
           });
         } };
       } });
-    const result = await runner.runStructured({ stage: 5, prompt: 'Call the submit tool with ok set to true.',
+    const result = await runner.runStructured({ stage: 10, prompt: 'Call the submit tool with ok set to true.',
       schema: Type.Object({ ok: Type.Literal(true) }, { additionalProperties: false }), templateVersion: 'campaign-health.1', timeoutMs: 60_000 });
     terminal = true;
     const rows = physicalRows();

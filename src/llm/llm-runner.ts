@@ -7,7 +7,7 @@ import type { Logger } from "../types.js";
 import type { ModelCatalogUse } from "../telemetry/telemetry-recorder.js";
 import type { LocalModelEntry } from "../provider/local-models.js";
 
-export type LlmRole = "planner" | "packetReview" | "verifier" | "composer";
+export type LlmRole = "packetReview" | "verifier" | "composer";
 
 export type LlmCallUsage = {
   stage: ReviewStage;
@@ -269,7 +269,7 @@ export type LlmSchemaInvalidSubmitRecoveryInput = LlmSchemaRepairInput & {
 };
 
 // Rich recovery result: `kind: "recovery"` discriminates it from a plain
-// recovered-arguments record (the legacy return shape planner/composer use).
+// recovered-arguments record (the legacy return shape the composer uses).
 // The outcome callbacks let a stage own its recovery telemetry while the
 // runner keeps revalidation; the repair hints feed the model-repair queue
 // when deterministic recovery declines or fails revalidation.
@@ -463,8 +463,6 @@ export interface ModelCallCache {
 
 export function roleForStage(stage: ReviewStage): LlmRole {
   switch (stage) {
-    case 5:
-      return "planner";
     case 7:
       return "packetReview";
     case 9:

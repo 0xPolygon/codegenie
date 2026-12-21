@@ -3,7 +3,7 @@
 // only ever selects an alias the workflow author listed — it never becomes a
 // model spec, reasoning level, or flag.
 import { isMap, isScalar, LineCounter, parseDocument } from "yaml";
-import { stageSelectionsSchema } from "../config/schema.js";
+import { PLAN_STAGE_IGNORED, stageSelectionsSchema, withoutPlanStage } from "../config/schema.js";
 import { getPiApiKeyEnvVarName, getPiCredentialEnvVarNames } from "../provider/pi-ai-models.js";
 import { providerKnown } from "../provider/provider-services.js";
 import { splitReasoningSuffix } from "../provider/reasoning.js";
@@ -30,7 +30,7 @@ export type ModelConfig = {
 
 export type ActionStageModels = NonNullable<CodegenieConfig["llm"]["stages"]>;
 
-export function parseStageModels(text: string): ActionStageModels | undefined {
+export function parseStageModels(text: string, warn: (message: string) => void = () => {}): ActionStageModels | undefined {
   if (text.trim() === "") return undefined;
   const lineCounter = new LineCounter();
   const document = parseDocument(text, { lineCounter, schema: "failsafe" });
@@ -58,7 +58,8 @@ export function parseStageModels(text: string): ActionStageModels | undefined {
       : issue.message;
     throw new CodegenieError("invalid_args", `--stage-models ${key ? `${key}: ` : ""}${detail}`);
   }
-  const selections = Object.entries(parsed.data).filter(([, stage]) => stage?.model !== undefined || stage?.reasoning !== undefined);
+  if (Object.keys(parsed.data.plan ?? {}).length > 0) warn(`stage-models plan: ${PLAN_STAGE_IGNORED}`);
+  const selections = Object.entries(withoutPlanStage(parsed.data) ?? {}).filter(([, stage]) => stage?.model !== undefined || stage?.reasoning !== undefined);
   for (const [name, stage] of selections) {
     if (stage?.model === undefined) continue;
     const provider = stage.model.slice(0, stage.model.indexOf("/"));

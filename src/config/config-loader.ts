@@ -4,9 +4,11 @@ import { parse as parseToml } from "smol-toml";
 import {
   codegenieConfigSchema,
   defaultConfig,
+  PLAN_STAGE_IGNORED,
   rawConfigSchema,
   REASONING_LEVELS,
   reasoningLevelSchema,
+  withoutPlanStage,
   type RawCodegenieConfig
 } from "./schema.js";
 import { getCodegeniePaths } from "./paths.js";
@@ -108,6 +110,9 @@ export function loadConfig(opts: LoadConfigOptions): LoadedConfig {
     if (userConfig.review?.toolSurface !== undefined) {
       warnings.push({ source: "user-config", key: "review.toolSurface",
         message: "review.toolSurface is retired and ignored (Plan 154: single tool surface)" });
+    }
+    if (userConfig.llm?.stages?.plan !== undefined) {
+      warnings.push({ source: "user-config", key: "llm.stages.plan", message: PLAN_STAGE_IGNORED });
     }
     applyRawConfig(config, userConfig, "user-config", sources);
   }
@@ -370,8 +375,9 @@ function applyRawConfig(
     config.llm.reasoning = raw.llm.reasoning;
     sources["llm.reasoning"] = source;
   }
-  if (raw.llm?.stages !== undefined) {
-    config.llm.stages = structuredClone(raw.llm.stages) as NonNullable<CodegenieConfig["llm"]["stages"]>;
+  const stages = raw.llm?.stages && withoutPlanStage(raw.llm.stages);
+  if (stages !== undefined) {
+    config.llm.stages = structuredClone(stages);
     sources["llm.stages"] = source;
   }
   if (raw.llm?.maxConcurrentCalls !== undefined) {

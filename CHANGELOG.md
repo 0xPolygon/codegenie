@@ -2,9 +2,20 @@
 
 ## Unreleased
 
+### Changed
+
+- Removed the Stage 5 planner model call. The review plan is now deterministic: every kept hunk is planned, at deep coverage in files configured `critical` or `high` priority and at normal coverage elsewhere. The declared intent is the PR or commit title. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- Every enabled custom lens is now assigned to every file it fits. The planner used to choose among them. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- When no enabled lens fits a file, the fallback to the default lenses is recorded in telemetry and no longer appears in the report. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- `llm.stages.plan` and a `plan` entry in `--stage-models` or the Action's `stage-models` are accepted and ignored with one warning. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+
 ### Fixed
 
 - Verified findings no longer carry stand-ins such as `x` or `placeholder` as a title, failure mode, impact or verification. The original finding's text is used instead, or, for a finding promoted from an open question, the verifier is asked for real text. [#683](https://github.com/0xPolygon/codegenie/issues/683)
+
+### Removed
+
+- The `runStats.plannerCoverage` field in JSON output and the "Planner coverage" line in the Markdown report. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 
 ## 0.16.0
 

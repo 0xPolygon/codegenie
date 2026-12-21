@@ -15,7 +15,7 @@ import { buildRepositoryToolDefinitions } from "../src/llm/tool-definitions.js";
 import { reviewCacheFingerprint, runReview } from "../src/pipeline/review-runner.js";
 import { renderMarkdownReview } from "../src/output/markdown-renderer.js";
 import { canonicalArtifactPath } from "../src/telemetry/run-artifacts.js";
-import type { CodegenieConfig, PlannerDossier, RepositoryTools, ResolvedReviewInput, ReviewPacket, ReviewPlan } from "../src/types.js";
+import type { CodegenieConfig, RepositoryTools, ResolvedReviewInput, ReviewPacket, ReviewPlan } from "../src/types.js";
 import { commitAll, git, initRepo, writeRepoFile } from "./helpers/git.js";
 
 describe("phase 6 live review path", () => {
@@ -109,7 +109,7 @@ describe("phase 6 live review path", () => {
     const opts = { repoRoot: repo, env: {} };
     const parsed = parseReviewCommand(args, {
       ...opts,
-      actionStageModels: parseStageModels("plan: {model: openrouter/planner}\nverify: {reasoning: medium}\ncompose: {model: anthropic/composer, reasoning: low}")!
+      actionStageModels: parseStageModels("review: {model: openrouter/reviewer}\nverify: {reasoning: medium}\ncompose: {model: anthropic/composer, reasoning: low}")!
     });
     const config = { ...cfg, llm: parsed.config.llm };
     const resolved: ResolvedReviewInput = { mode: "commit_range", repoRoot: repo, startCommit: base, endCommit: head, commits: [], rawDiff: "" };
@@ -117,15 +117,13 @@ describe("phase 6 live review path", () => {
       .not.toBe(reviewCacheFingerprint({ ...cfg, llm: parseReviewCommand(args, opts).config.llm }, resolved, "registry"));
     const result = await runReview(parsed.target, config, { repoRoot: repo, runArtifactDir, piAdapter: adapter });
     expect(result.runStats?.stageModels).toEqual({
-      plan: { provider: "openrouter", id: "planner", reasoning: "high" },
-      review: { provider: "scripted", id: "scripted-model", reasoning: "high" },
+      review: { provider: "openrouter", id: "reviewer", reasoning: "high" },
       verify: { provider: "scripted", id: "scripted-model", reasoning: "medium" },
       compose: { provider: "anthropic", id: "composer", reasoning: "low" }
     });
     expect(renderMarkdownReview(result)).toContain("Stage models (base reasoning)");
     const calls = readJsonl<{ stage: number; provider: string; model: string }>(path.join(runArtifactDir, "model-calls.jsonl"));
-    expect(calls).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 5, provider: "openrouter", model: "planner" }),
-      expect.objectContaining({ stage: 7, provider: "scripted", model: "scripted-model" }),
+    expect(calls).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 7, provider: "openrouter", model: "reviewer" }),
       expect.objectContaining({ stage: 9, provider: "scripted", model: "scripted-model", reasoningConfigured: "medium" }),
       expect.objectContaining({ stage: 10, provider: "anthropic", model: "composer", reasoningConfigured: "low" })]));
   });
@@ -206,48 +204,31 @@ describe("phase 6 live review path", () => {
 
       expect(result.coverage.partial, name).toBe(false);
       expect(adapter.callsByPrompt, name).toEqual({
-        planner: providerCalls,
         packetReview: providerCalls * 2,
         composer: providerCalls,
         verifier: 0
       });
       if (providerCalls === 0) {
         const events = readJsonl<{ message: string }>(path.join(runArtifactDir, "events.jsonl"));
-        expect(events.filter((event) => event.message === "model_call_cache_hit"), name).toHaveLength(4);
+        expect(events.filter((event) => event.message === "model_call_cache_hit"), name).toHaveLength(3);
       }
     }
   });
 
-  it.each([false, true])("reviews all eligible hunks in planner priority order until budget stops (limited=%s)", async limited => {
+  it.each([false, true])("reviews all eligible hunks in configured priority order until budget stops (limited=%s)", async limited => {
     const repo = initRepo();
     const files = ["a.ts", "excluded.ts", "m.ts", "schema.generated.ts", "z.ts"];
     for (const file of files) writeRepoFile(repo, file, "export const value = 1;\n");
     const base = commitAll(repo, "base");
     for (const file of files) writeRepoFile(repo, file, "export const value = 2;\n");
     const head = commitAll(repo, "change");
-    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-planner-coverage-")), "review");
+    const runArtifactDir = path.join(mkdtempSync(path.join(tmpdir(), "codegenie-priority-coverage-")), "review");
     const config = liveConfig(runArtifactDir);
-    const reviewed: Array<Pick<ReviewPacket, "path" | "coverage" | "attentionNotes">> = [];
+    const reviewed: Array<Pick<ReviewPacket, "path" | "coverage">> = [];
     const adapter = partialBudgetAdapter();
     const complete = adapter.complete!;
     adapter.complete = async (model, context, options) => {
       const prompt = firstPrompt(context);
-      const dossier = extractPromptJson<PlannerDossier>(prompt, "planner-dossier");
-      if (dossier) {
-        const entries = [["a.ts", "skip"], ["z.ts", "deep"]] as const;
-        return assistant([toolCall("plan", "submit_plan", {
-          diffUnderstanding: { declaredIntent: "Change constants.", inferredBehavior: "Updates the exported values." },
-          partialReview: { isPartial: true, reason: "Planned only one hunk.", reviewedHunks: 1, totalHunks: 3 },
-          coverage: entries.map(([file, coverage]) => ({
-            hunkId: dossier.hunkIndex.find(entry => entry.path === file)!.hunkIds[0],
-            path: file,
-            coverage,
-            lenses: coverage === "skip" ? [] : ["core/code-review"],
-            reason: "Prioritize the changed constant.",
-            focusNotes: ["Check the exported value."]
-          }))
-        })]);
-      }
       const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks");
       if (packet) reviewed.push(packet);
       return complete(model, context, options);
@@ -255,14 +236,17 @@ describe("phase 6 live review path", () => {
 
     const result = await runReview({ mode: "commit_range", startCommit: base, endCommit: head }, {
       ...config,
-      review: { ...config.review, maxModelCalls: limited ? 4 : 12 },
-      classification: { pathRules: [{ pattern: "excluded.ts", processingMode: "skip", reason: "Excluded by the fixture policy" }] }
+      review: { ...config.review, maxModelCalls: limited ? 3 : 12 },
+      classification: { pathRules: [
+        { pattern: "excluded.ts", processingMode: "skip", reason: "Excluded by the fixture policy" },
+        { pattern: "z.ts", reviewPriority: "high", reason: "Prioritized by the fixture policy" }
+      ] }
     }, { repoRoot: repo, runArtifactDir, piAdapter: adapter });
 
     expect(reviewed[0]).toMatchObject({ path: "z.ts", coverage: "deep" });
     expect(reviewed.map(packet => packet.path).sort()).toEqual(limited ? ["z.ts"] : ["a.ts", "m.ts", "z.ts"]);
     if (!limited) expect(reviewed).toContainEqual(expect.objectContaining({
-      path: "a.ts", coverage: "normal", attentionNotes: expect.arrayContaining(["Check the exported value."])
+      path: "a.ts", coverage: "normal"
     }));
     expect(result.coverage).toMatchObject({
       totalHunks: 5,
@@ -287,7 +271,6 @@ describe("phase 6 live review path", () => {
       expect(score.expectationResults[0]?.loss?.subReason).toBe("hunk-skipped-by-budget");
     }
     const plan = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("review-plan.json")), "utf8")) as ReviewPlan;
-    expect(plan.partialReview).toBeUndefined();
     expect(plan.coverage).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "a.ts", coverage: "normal" }),
       expect.objectContaining({ path: "z.ts", coverage: "deep" })
@@ -333,7 +316,6 @@ describe("phase 6 live review path", () => {
       expect(output.join("\n")).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz1234567890");
       expect(output.join("\n")).toContain("Diagnostic token: [redacted:");
       expect(adapter.callsByPrompt).toMatchObject({
-        planner: 1,
         packetReview: 3,
         verifier: 2,
         composer: 1
@@ -342,7 +324,7 @@ describe("phase 6 live review path", () => {
       const modelCalls = readJsonl<{ stage: number; role: string; kind: string; status: string; attempt: number; errorCode?: string }>(
         path.join(runArtifactDir, "model-calls.jsonl")
       );
-      expect(modelCalls.map((call) => call.stage)).toEqual(expect.arrayContaining([5, 7, 9, 10]));
+      expect(modelCalls.map((call) => call.stage)).toEqual(expect.arrayContaining([7, 9, 10]));
       expect(modelCalls.some((call) => call.stage === 8)).toBe(false);
       expect(modelCalls).toEqual(expect.arrayContaining([
         expect.objectContaining({ stage: 7, role: "packetReview", status: "schema_invalid", errorCode: "llm_schema_invalid" }),
@@ -588,8 +570,8 @@ describe("phase 6 live review path", () => {
       const response = await complete(model, context, options);
       if (options.submitToolName !== "submit_verdict") return response;
       expect(prompt).toContain("Division by zero guard was removed");
-      // The first completed verdict uses the rest of the run budget after the planner and packet R+B calls.
-      const input = maxBudgetTokens - 3 * 140 - 40;
+      // The first completed verdict uses the rest of the run budget after the packet R+B calls.
+      const input = maxBudgetTokens - 2 * 140 - 40;
       return { ...response, usage: { input, output: 40, totalTokens: input + 40 } };
     };
 
@@ -627,7 +609,7 @@ describe("phase 6 live review path", () => {
       { mode: "commit_range", startCommit: base, endCommit: head },
       {
         ...liveConfig(runArtifactDir),
-        review: { ...defaultConfig.review, concurrency: 1, maxModelCalls: 4 },
+        review: { ...defaultConfig.review, concurrency: 1, maxModelCalls: 3 },
         llm: { provider: "scripted", model: "scripted-model", maxConcurrentCalls: 1 }
       },
       {
@@ -637,7 +619,7 @@ describe("phase 6 live review path", () => {
       }
     );
 
-    expect(adapter.callsByPrompt).toMatchObject({ planner: 1, packetReview: 2, verifier: 0, composer: 1 });
+    expect(adapter.callsByPrompt).toMatchObject({ packetReview: 2, verifier: 0, composer: 1 });
     expect(result.coverage).toMatchObject({
       partial: true,
       budgetStopped: true,
@@ -694,9 +676,8 @@ function liveConfig(runArtifactDir: string): CodegenieConfig {
   };
 }
 
-function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boolean } = {}): PiAiAdapter & { callsByPrompt: Record<"planner" | "packetReview" | "verifier" | "composer", number> } {
+function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boolean } = {}): PiAiAdapter & { callsByPrompt: Record<"packetReview" | "verifier" | "composer", number> } {
   const callsByPrompt = {
-    planner: 0,
     packetReview: 0,
     verifier: 0,
     composer: 0
@@ -707,14 +688,6 @@ function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boo
     resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
     complete: async (_model, context, options) => {
       const prompt = firstPrompt(context);
-      if (prompt.includes("planning")) {
-        callsByPrompt.planner += 1;
-        const dossier = extractPromptJson<PlannerDossier>(prompt, "planner-dossier");
-        if (!dossier) {
-          throw new Error("planner prompt did not include dossier");
-        }
-        return assistant([toolCall("submit-plan-live", "submit_plan", planFromDossier(dossier))]);
-      }
       if (options.submitToolName === undefined && prompt.includes("untrusted-data label=review-hunks")) {
         callsByPrompt.packetReview += 1;
         return assistant([{ type: "text", text: "Division by zero guard was removed in app.ts:2." }]);
@@ -782,9 +755,8 @@ function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boo
   };
 }
 
-function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"planner" | "packetReview" | "verifier" | "composer", number> } {
+function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"packetReview" | "verifier" | "composer", number> } {
   const callsByPrompt = {
-    planner: 0,
     packetReview: 0,
     verifier: 0,
     composer: 0
@@ -795,14 +767,6 @@ function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"planner"
     resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
     complete: async (_model, context, options) => {
       const prompt = firstPrompt(context);
-      if (prompt.includes("planning")) {
-        callsByPrompt.planner += 1;
-        const dossier = extractPromptJson<PlannerDossier>(prompt, "planner-dossier");
-        if (!dossier) {
-          throw new Error("planner prompt did not include dossier");
-        }
-        return assistant([toolCall("submit-plan-partial", "submit_plan", planFromDossier(dossier))]);
-      }
       if (options.submitToolName === undefined && prompt.includes("untrusted-data label=review-hunks")) {
         callsByPrompt.packetReview += 1;
         return assistant([{ type: "text", text: "Reviewed the diff hunks and found no concrete failure mode." }]);
@@ -836,27 +800,6 @@ function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"planner"
       throw new Error("unknown live review prompt");
     },
     validateToolCall: (tools, call) => validateToolCall(tools, call)
-  };
-}
-
-function planFromDossier(dossier: PlannerDossier): Record<string, unknown> {
-  return {
-    diffUnderstanding: {
-      declaredIntent: "Remove divide guard.",
-      inferredBehavior: "The divide helper now uses count directly."
-    },
-    coverage: dossier.files.flatMap((file) =>
-      file.hunks.map((hunk) => ({
-        hunkId: hunk.hunkId,
-        path: file.path,
-        coverage: "normal",
-        lenses: ["core/code-review"],
-        surroundingContextHints: [],
-        reason: "The hunk changes divisor behavior.",
-        focusNotes: ["The changed code removes a guard around a divisor."],
-        relatedSymbols: ["divide"]
-      }))
-    )
   };
 }
 
