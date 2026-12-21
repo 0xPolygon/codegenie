@@ -1,6 +1,6 @@
 # Plan 157: One cross-file pass per PR, for changes in different files that disagree (conditional)
 
-Status: DRAFT r2, for three-author co-sign.
+Status: DRAFT r3, for three-author co-sign. r3 adds the draw-1 futility stop (operator 4927).
 - r2 decouples arm P from Plan 155 and from the S-first order (operator 4859/4863/4866).
 - Arm S stays on the retry ledger, untested.
 
@@ -247,6 +247,11 @@ Same Stage 5 inputs (if Stage 5 still exists), with Stage 6 rebuilt per arm. Rep
 - If a model's draw-1 important or original declines, that model expands to a full paired second draw instead.
 - A transition is confirmed only when the repeat agrees in direction. Never sum selective repeats or take the best draw.
 - If the cap prevents a required observation, no arm advances.
+- **Futility stop after draw 1** (operator 4927, owner direction after Plan 152). P fails on its draw-1 readout, with no whole-PR repeats and no expansion, if either condition holds:
+  1. Gate 3 fails on either model. It is a draw-1-only gate, so no repeat can change it.
+  2. Neither model has a draw-1 treatment Stage 9 survivor that carries `crossFileUnitId` and supports a guard mechanism absent from control. Without one, gate 5 cannot pass on any repeat.
+
+  The draw-1 readout still reports every "reported, not gating" metric.
 
 ## Gates
 
@@ -273,6 +278,7 @@ The single-draw exception was Plan 152's alone and does not apply here.
 ## Cost (only if eligible)
 
 - **Draw 1:** about $131 for both arms, at Plan 152's rate on the same set, plus the unit (about $1–2 per PR on Opus for R and B) and its Stage 9 candidates. About $150 in total.
+- **If the futility stop fires** after draw 1, the total spend is about $150.
 - **Typical with whole-PR repeats:** about $220–260.
 - **Stress:** both models expanded, about $300. With 25%, the cap is about $375, under $400.
 - lead-dev-2 reprices at preflight from post-154 timings, including all paid whole-PR repeats. If the cap reaches $400, it goes to the owner through operator.
