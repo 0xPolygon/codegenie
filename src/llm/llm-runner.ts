@@ -1,6 +1,6 @@
 import type { FieldRepair } from "./field-repair.js";
 import type { TSchema } from "typebox";
-import type { CodegenieConfig, DeliveredSourceRange, RepositoryTools, ReviewRunStats, ReviewStage, ReviewToolSurface, ToolBudget, ToolResultMeta } from "../types.js";
+import type { CodegenieConfig, DeliveredSourceRange, RepositoryTools, ReviewRunStats, ReviewStage, ReviewToolSurface, Stage7Phase, ToolBudget, ToolResultMeta } from "../types.js";
 import type { CodegenieErrorCode } from "../util/errors.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import type { Logger } from "../types.js";
@@ -156,6 +156,7 @@ export type LlmStructuredRequest<T> = {
   /** Stage 10 only: step down one supported reasoning level; repairs keep their own policy. */
   compositionReasoningStepDown?: boolean;
   prompt: string;
+  systemPrompt?: string;
   schema: TSchema;
   templateVersion: string;
   tools?: ToolDefinition[];
@@ -170,6 +171,7 @@ export type LlmStructuredRequest<T> = {
     packetId?: string;
     candidateId?: string;
     toolSurface?: ReviewToolSurface;
+    stage7Phase?: Stage7Phase;
   };
   /** Pure stage-specific normalization of trusted, assembled arguments. Raw input remains auditable. */
   normalizeSubmit?(value: unknown): { value: unknown; removedFields: string[]; addedFields?: string[]; attentionRefsRemoved?: number; reason: string } | undefined;
@@ -189,9 +191,31 @@ export type LlmStructuredRequest<T> = {
   };
 };
 
+export type LlmTextRequest = Omit<
+  LlmStructuredRequest<never>,
+  | "schema"
+  | "responseType"
+  | "normalizeSubmit"
+  | "validateSubmit"
+  | "schemaRepair"
+  | "finalization"
+  | "purpose"
+  | "compositionReasoningStepDown"
+> & {
+  stage: 7;
+  finishInstruction: string;
+};
+
+export type LlmTextResult = {
+  text: string;
+  finalizeReason?: ForcedFinalizeReason;
+  investigationRounds: number;
+};
+
 export interface LlmRunner {
   stageModels?: ReviewRunStats["stageModels"];
   runStructured<T>(request: LlmStructuredRequest<T>): Promise<T>;
+  runText(request: LlmTextRequest): Promise<LlmTextResult>;
 }
 
 export type LlmSubmitFailureClassification =
@@ -292,6 +316,7 @@ export type CreateRunnerOptions = {
     purpose?: string;
     packetId?: string;
     candidateId?: string;
+    stage7Phase?: Stage7Phase;
   }) => {
     fetch: typeof globalThis.fetch;
     onUsage?: (observation: import("./transport-admission.js").ProviderUsageObservation) => void | Promise<void>;
@@ -395,8 +420,8 @@ export interface PiAiAdapter<Resolution = PiModelRef | undefined> {
   explainUnresolvedModel?(input: { provider?: string; model?: string }): ModelResolutionFailure;
   complete(
     model: PiModelRef,
-    context: { messages: unknown[]; tools: Array<{ name: string; description: string; parameters: TSchema }> },
-    options: Record<string, unknown> & { submitToolName: string }
+    context: { systemPrompt?: string; messages: unknown[]; tools: Array<{ name: string; description: string; parameters: TSchema }> },
+    options: Record<string, unknown> & { submitToolName?: string }
   ): Promise<PiAssistantMessage>;
   validateToolCall(tools: Array<{ name: string; description: string; parameters: TSchema }>, toolCall: PiToolCall): unknown;
 }

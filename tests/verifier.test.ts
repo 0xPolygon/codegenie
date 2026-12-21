@@ -93,9 +93,9 @@ describe("stage 9 evidence-aware verification", () => {
     const finding = candidate("test-contract", packet, { category: "testing", title });
     const result = await verifyFindings({ packetResults: [packetResult(packet.id, [finding])], packets: [packet] }, fakeTools(), config(), nullTelemetry(), {
       runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-        expect(request.prompt).toContain("A missing test for a new branch alone is not a finding");
-        expect(request.prompt).toContain("no existing production bug or executed mutation is required");
-        expect(request.prompt).toContain("accept valid remedies");
+        expect(request.prompt).toContain("A test-only finding needs a concrete test defect");
+        expect(request.prompt).toContain("Reject requests for more tests, untested branches, extra or negative cases, or stricter assertions when the code under test is correct");
+        expect(request.prompt).not.toContain("no existing production bug or executed mutation is required");
         return { verdict: actionable ? "keep" : "reject", reason: evidence, requiredEvidencePresent: actionable,
           falsePositiveRisk: actionable ? "low" : "high", proofAssessment: { status: actionable ? "established" : "refuted", evidence, assumptions: [] } } as T;
       } }, promptBuilder: createPromptBuilder(fakeLensRegistry()), lensRegistry: fakeLensRegistry(), diff: fixture.diff
@@ -178,8 +178,8 @@ describe("stage 9 evidence-aware verification", () => {
     expect(prompt).not.toContain("VERIFIER_PYTHON_MARKER");
   });
 
-  it.each(["rs", "RS"])("derives a packetless candidate's language from a .%s diff before Stage 9 projection", async (extension) => {
-    const fixture = reviewFixture([`src/lib.${extension}`]);
+  it("supplies no Stage 9 skill guidance when the originating packet is missing", async () => {
+    const fixture = reviewFixture(["src/lib.rs"]);
     const originPacket = fixture.packets[0]!;
     const finding = candidate("packetless-rust-projection", originPacket, {
       producedBy: {
@@ -187,30 +187,29 @@ describe("stage 9 evidence-aware verification", () => {
         stage: 7,
         packetId: "not-a-packet",
         lensId: "shared/review",
-        skillIds: ["projection/neutral", "projection/rust", "projection/python", "projection/solidity"]
+        skillIds: ["projection/neutral", "projection/rust"]
       }
     });
     const skills = [
       projectionSkill("neutral", [], "PACKETLESS_NEUTRAL_MARKER"),
-      projectionSkill("rust", ["rust"], "PACKETLESS_RUST_MARKER"),
-      projectionSkill("python", ["python"], "PACKETLESS_PYTHON_MARKER"),
-      projectionSkill("solidity", ["solidity"], "PACKETLESS_SOLIDITY_MARKER")
+      projectionSkill("rust", ["rust"], "PACKETLESS_RUST_MARKER")
     ];
     const registry = registryWithSkills(skills);
+    const telemetry = captureTelemetry();
     let prompt = "";
 
     await verifyFindings(
       { packetResults: [packetResult("not-a-packet", [finding])], packets: [originPacket] },
       fakeTools(),
       config(),
-      nullTelemetry(),
+      telemetry.recorder,
       {
         runner: {
           runStructured: async <T>(request: LlmStructuredRequest<T>) => {
             prompt = request.prompt;
             return {
               verdict: "keep",
-              reason: "The system finding is supported by the changed Rust file.",
+              reason: "The finding is evaluated without skill guidance when its packet is missing.",
               requiredEvidencePresent: true,
               falsePositiveRisk: "low"
             } as T;
@@ -222,63 +221,17 @@ describe("stage 9 evidence-aware verification", () => {
       }
     );
 
-    expect(prompt).toContain("PACKETLESS_NEUTRAL_MARKER");
-    expect(prompt).toContain("PACKETLESS_RUST_MARKER");
-    expect(prompt).not.toContain("PACKETLESS_PYTHON_MARKER");
-    expect(prompt).not.toContain("PACKETLESS_SOLIDITY_MARKER");
-  });
-
-  it("projects only neutral skills when a packetless candidate path is language-ambiguous", async () => {
-    const fixture = reviewFixture(["src/lib.rs", "src/lib.py"]);
-    const originPacket = fixture.packets.find((packet) => packet.path === "src/lib.rs")!;
-    const finding = candidate("packetless-ambiguous-projection", originPacket, {
-      producedBy: {
-        kind: "packet",
-        stage: 7,
-        packetId: "not-a-packet",
-        lensId: "shared/review",
-        skillIds: ["projection/neutral", "projection/rust", "projection/python"]
-      }
-    });
-    const pythonFile = fixture.diff.files.find((file) => file.path === "src/lib.py")!;
-    const ambiguousDiff: UnifiedDiff = {
-      ...fixture.diff,
-      files: fixture.diff.files.map((file) => file === pythonFile ? { ...file, oldPath: "src/lib.rs" } : file)
-    };
-    const skills = [
-      projectionSkill("neutral", [], "AMBIGUOUS_NEUTRAL_MARKER"),
-      projectionSkill("rust", ["rust"], "AMBIGUOUS_RUST_MARKER"),
-      projectionSkill("python", ["python"], "AMBIGUOUS_PYTHON_MARKER")
-    ];
-    const registry = registryWithSkills(skills);
-    let prompt = "";
-
-    await verifyFindings(
-      { packetResults: [packetResult("not-a-packet", [finding])], packets: [originPacket] },
-      fakeTools(),
-      config(),
-      nullTelemetry(),
-      {
-        runner: {
-          runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-            prompt = request.prompt;
-            return {
-              verdict: "keep",
-              reason: "The ambiguous system finding retains neutral guidance only.",
-              requiredEvidencePresent: true,
-              falsePositiveRisk: "low"
-            } as T;
-          }
-        },
-        promptBuilder: createPromptBuilder(registry),
-        lensRegistry: registry,
-        diff: ambiguousDiff
-      }
-    );
-
-    expect(prompt).toContain("AMBIGUOUS_NEUTRAL_MARKER");
-    expect(prompt).not.toContain("AMBIGUOUS_RUST_MARKER");
-    expect(prompt).not.toContain("AMBIGUOUS_PYTHON_MARKER");
+    expect(prompt).not.toContain("PACKETLESS_NEUTRAL_MARKER");
+    expect(prompt).not.toContain("PACKETLESS_RUST_MARKER");
+    expect(prompt).not.toContain("Skill false-positive guidance:");
+    expect(telemetry.events).toContainEqual(expect.objectContaining({
+      stage: 9,
+      message: "verifier_skill_provenance",
+      data: expect.objectContaining({
+        requestedLensIds: [],
+        resolvedSkillIds: []
+      })
+    }));
   });
 
   it("keeps Go and TypeScript Stage 9 prompts isolated from new language skills", async () => {
@@ -350,14 +303,113 @@ describe("stage 9 evidence-aware verification", () => {
     }
   });
 
-  it("treats empty provenance as authoritative and omits the empty guidance block", async () => {
+  it("resolves Stage 9 skills from an explicitly restricted packet.lenses subset and ignores producedBy.skillIds", async () => {
+    const fixture = reviewFixture(["src/service.ts"]);
+    const packet = { ...fixture.packets[0]!, language: "typescript", lenses: ["lens/only-selected"] };
+    const finding = candidate("restricted-lenses", packet, {
+      producedBy: { kind: "packet", stage: 7, packetId: packet.id, lensId: "lens/only-selected", skillIds: [] }
+    });
+    const selected = { ...projectionSkill("selected", ["typescript"], "RESTRICTED_SELECTED_MARKER"), lenses: ["lens/only-selected"] };
+    const unselected = { ...projectionSkill("other", ["typescript"], "RESTRICTED_OTHER_MARKER"), lenses: ["lens/other"] };
+    const wrongLang = { ...projectionSkill("python", ["python"], "RESTRICTED_PYTHON_MARKER"), lenses: ["lens/only-selected"] };
+    const registry = registryWithSkills([selected, unselected, wrongLang]);
+    const telemetry = captureTelemetry();
+    let prompt = "";
+
+    await verifyFindings(
+      { packetResults: [packetResult(packet.id, [finding])], packets: [packet] },
+      fakeTools(),
+      config(),
+      telemetry.recorder,
+      {
+        runner: {
+          runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+            prompt = request.prompt;
+            return { verdict: "reject", reason: "not supported", requiredEvidencePresent: false, falsePositiveRisk: "high" } as T;
+          }
+        },
+        promptBuilder: createPromptBuilder(registry),
+        lensRegistry: registry,
+        diff: fixture.diff
+      }
+    );
+
+    expect(prompt).toContain("RESTRICTED_SELECTED_MARKER");
+    expect(prompt).not.toContain("RESTRICTED_OTHER_MARKER");
+    expect(prompt).not.toContain("RESTRICTED_PYTHON_MARKER");
+    expect(telemetry.events).toContainEqual(expect.objectContaining({
+      stage: 9,
+      message: "verifier_skill_provenance",
+      data: expect.objectContaining({
+        requestedLensIds: ["lens/only-selected"],
+        requestedSkillIds: [],
+        resolvedSkillIds: ["projection/selected"],
+        languageIncompatibleSkillIds: ["projection/python"]
+      })
+    }));
+  });
+
+  it("gives direct and promoted candidates identical Stage 9 skill guidance from packet.lenses and language", async () => {
     const fixture = reviewFixture(["src/service.ts"]);
     const packet = { ...fixture.packets[0]!, language: "typescript", lenses: ["shared/review"] };
-    const finding = candidate("empty-provenance", packet, {
+    const direct = candidate("direct-skill-parity", packet, {
       producedBy: { kind: "packet", stage: 7, packetId: packet.id, lensId: "shared/review", skillIds: [] }
     });
-    const addedLater = projectionSkill("added-later", ["typescript"], "MUST_NOT_APPEAR");
-    const registry = registryWithSkills([addedLater]);
+    const promoted = candidate("promoted-skill-parity", packet, {
+      producedBy: { kind: "packet", stage: 9, packetId: packet.id, lensId: "shared/review", skillIds: [] },
+      provenance: {
+        source: "uncertainty_promotion",
+        sourceKind: "uncertainty",
+        sourcePacketId: packet.id,
+        question: "Does caller validate the bound?",
+        files: [packet.path],
+        symbols: ["changed"],
+        reason: "Promoted for verification."
+      }
+    });
+    const neutral = projectionSkill("neutral", [], "PARITY_NEUTRAL_MARKER");
+    const ts = projectionSkill("typescript", ["typescript"], "PARITY_TS_MARKER");
+    const py = projectionSkill("python", ["python"], "PARITY_PY_MARKER");
+    const registry = registryWithSkills([neutral, ts, py]);
+    const prompts = new Map<string, string>();
+
+    await verifyFindings(
+      { packetResults: [packetResult(packet.id, [direct, promoted])], packets: [packet] },
+      fakeTools(),
+      config(),
+      nullTelemetry(),
+      {
+        runner: {
+          runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+            prompts.set(request.telemetryContext?.candidateId ?? "", request.prompt);
+            return { verdict: "reject", reason: "not supported", requiredEvidencePresent: false, falsePositiveRisk: "high" } as T;
+          }
+        },
+        promptBuilder: createPromptBuilder(registry),
+        lensRegistry: registry,
+        diff: fixture.diff
+      }
+    );
+
+    for (const id of ["direct-skill-parity", "promoted-skill-parity"]) {
+      const text = prompts.get(id) ?? "";
+      expect(text).toContain("PARITY_NEUTRAL_MARKER");
+      expect(text).toContain("PARITY_TS_MARKER");
+      expect(text).not.toContain("PARITY_PY_MARKER");
+    }
+  });
+
+  it.each([
+    { label: "empty lenses", lenses: [] as string[] },
+    { label: "unknown lenses", lenses: ["lens/does-not-exist"] }
+  ])("omits Stage 9 skill guidance when packet has $label", async ({ lenses }) => {
+    const fixture = reviewFixture(["src/service.ts"]);
+    const packet = { ...fixture.packets[0]!, language: "typescript", lenses };
+    const finding = candidate("no-guidance-packet", packet, {
+      producedBy: { kind: "packet", stage: 7, packetId: packet.id, lensId: "shared/review", skillIds: ["projection/neutral"] }
+    });
+    const neutral = projectionSkill("neutral", [], "MUST_NOT_APPEAR");
+    const registry = registryWithSkills([neutral]);
     let prompt = "";
 
     await verifyFindings(
@@ -381,90 +433,6 @@ describe("stage 9 evidence-aware verification", () => {
     expect(prompt).not.toContain("MUST_NOT_APPEAR");
     expect(prompt).not.toContain("## Skill:");
     expect(prompt).not.toContain("Skill false-positive guidance:");
-  });
-
-  it("drops unknown and language-incompatible recorded ids without lens fallback", async () => {
-    const fixture = reviewFixture(["src/service.ts"]);
-    const packet = { ...fixture.packets[0]!, language: "typescript", lenses: ["shared/review"] };
-    const finding = candidate("strict-provenance", packet, {
-      producedBy: {
-        kind: "packet",
-        stage: 7,
-        packetId: packet.id,
-        lensId: "shared/review",
-        skillIds: ["projection/neutral", "projection/python", "projection/stale"]
-      }
-    });
-    const neutral = projectionSkill("neutral", [], "STRICT_NEUTRAL");
-    const python = projectionSkill("python", ["python"], "STRICT_PYTHON");
-    const addedLater = projectionSkill("added-later", ["typescript"], "STRICT_ADDED_LATER");
-    const registry = registryWithSkills([neutral, python, addedLater]);
-    const telemetry = captureTelemetry();
-    let prompt = "";
-
-    await verifyFindings(
-      { packetResults: [packetResult(packet.id, [finding])], packets: [packet] },
-      fakeTools(),
-      config(),
-      telemetry.recorder,
-      {
-        runner: {
-          runStructured: async <T>(request: LlmStructuredRequest<T>) => {
-            prompt = request.prompt;
-            return { verdict: "reject", reason: "not supported", requiredEvidencePresent: false, falsePositiveRisk: "high" } as T;
-          }
-        },
-        promptBuilder: createPromptBuilder(registry),
-        lensRegistry: registry,
-        diff: fixture.diff
-      }
-    );
-
-    expect(prompt).toContain("STRICT_NEUTRAL");
-    expect(prompt).not.toContain("STRICT_PYTHON");
-    expect(prompt).not.toContain("STRICT_ADDED_LATER");
-    expect(telemetry.events).toContainEqual(expect.objectContaining({
-      stage: 9,
-      message: "verifier_skill_provenance",
-      data: expect.objectContaining({
-        requestedSkillIds: ["projection/neutral", "projection/python", "projection/stale"],
-        resolvedSkillIds: ["projection/neutral"],
-        droppedSkillIds: ["projection/python", "projection/stale"],
-        unknownSkillIds: ["projection/stale"],
-        languageIncompatibleSkillIds: ["projection/python"]
-      })
-    }));
-  });
-
-  it("rejects runtime-missing skill provenance instead of inferring it", async () => {
-    const fixture = reviewFixture(["src/service.ts"]);
-    const packet = fixture.packets[0]!;
-    const malformed = candidate("missing-provenance", packet) as CandidateFinding & {
-      producedBy: Omit<CandidateFinding["producedBy"], "skillIds"> & { skillIds?: string[] };
-    };
-    delete (malformed.producedBy as { skillIds?: string[] }).skillIds;
-
-    const result = await verifyFindings(
-      { packetResults: [packetResult(packet.id, [malformed as CandidateFinding])], packets: [packet] },
-      fakeTools(),
-      config(),
-      nullTelemetry(),
-      {
-        runner: verifierRunner(() => ({ verdict: "reject", reason: "unused", requiredEvidencePresent: false, falsePositiveRisk: "high" })),
-        promptBuilder: createPromptBuilder(fakeLensRegistry()),
-        lensRegistry: fakeLensRegistry(),
-        diff: fixture.diff
-      }
-    );
-    expect(result).toMatchObject({
-      verified: [],
-      incompleteCount: 1,
-      verdicts: [{
-        candidateId: "missing-provenance",
-        verdict: "incomplete",
-        reason: expect.stringContaining("malformed skill provenance")
-      }]
-    });
   });
 
   it("schedules evidence-backed low-confidence correctness candidates for verification", async () => {
@@ -1010,7 +978,7 @@ describe("stage 9 eval diagnostics and prompts", () => {
     const finding = candidate("candidate-1", packet);
     const promptBuilder = createPromptBuilder(fakeLensRegistry());
 
-    const packetPrompt = promptBuilder.buildPacketReviewPrompt({ packet, skills: [] }).prompt;
+    const packetPrompt = promptBuilder.buildPacketReviewTextPrompt({ packet }).prompt;
     const verifierPrompt = promptBuilder.buildVerifierPrompt({
       candidate: finding,
       originContext: "",
@@ -1035,11 +1003,9 @@ describe("stage 9 eval diagnostics and prompts", () => {
       skills: []
     }).prompt;
 
-    expect(packetPrompt).toContain("Use high confidence for proven failures, medium for one unchecked fact and low for unclear intent or reachability.");
-    expect(packetPrompt).toContain("contradiction with inspected head code (or another statement in this change) is itself the wrong outcome—no further harm is needed");
-    expect(packetPrompt).toContain("including an unchanged doc comment on a symbol whose behavior the change altered");
-    expect(packetPrompt).toContain("Default severity low; raise only for false security or safety guarantees.");
-    expect(packetPrompt).not.toContain("For docs, show how following the changed text gives a wrong or unsafe result.");
+    expect(packetPrompt).toContain("Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.");
+    expect(packetPrompt).not.toContain("submit_review");
+    expect(packetPrompt).not.toContain("## Review checklist");
     expect(verifierPrompt).toContain("As a final verification decision, assess each final suggestion");
     expect(verifierPrompt).toContain("Select one concrete supported remedy");
     expect(verifierPrompt).toContain("findingUpdates.suggestedFix containing only the supported branch");
@@ -1075,7 +1041,6 @@ describe("stage 9 eval diagnostics and prompts", () => {
     expect(verifierPrompt).not.toContain("verify the concrete predicate preserved in provenance");
     expect(verifierPrompt).toContain("Commit titles, PR text, and intent signals are context, not proof");
     // Issue 73: caller-visible guarantee / deliverability nudges
-    expect(packetPrompt).toContain("identify the trigger and reachable wrong outcome from code you read");
     expect(verifierPrompt).not.toContain("promoted lossy-transform");
     expect(verifierPrompt).not.toContain("Calibrate confidence from proof, not tool pressure on secondary checks");
     expect(verifierPrompt).not.toContain("explicitly supply final title, failureMode, whyThisMatters, verification, category, severity and confidence");
@@ -1210,7 +1175,7 @@ function candidate(id: string, packet: ReviewPacket, overrides: Partial<Candidat
   };
 }
 
-function verifierRunner(result: () => Record<string, unknown>): LlmRunner {
+function verifierRunner(result: () => Record<string, unknown>): Pick<LlmRunner, "runStructured"> {
   return {
     runStructured: async <T>() => result() as T
   };
@@ -1250,7 +1215,7 @@ function registryWithSkills(skills: Skill[]) {
   const byId = new Map(skills.map((skill) => [skill.id, skill]));
   return {
     ...fakeLensRegistry(),
-    skillsForLens: () => skills,
+    skillsForLens: (lensId: string) => skills.filter((skill) => skill.lenses.includes(lensId)),
     skillsById: (ids: string[]) => ids.flatMap((id) => {
       const skill = byId.get(id);
       return skill === undefined ? [] : [skill];
@@ -2044,7 +2009,7 @@ describe("plan 107 related promotion signal handoff", () => {
     let request: LlmStructuredRequest<unknown> | undefined;
 
     await verifyFindings(
-      { packetResults: [packetResult(packet.id, [finding])], packets: fixture.packets },
+      { packetResults: [packetResult(packet.id, [finding])], packets: [{ ...packet, lenses: ["shared/review"] }] },
       fakeTools(),
       config(),
       captureTelemetry().recorder,

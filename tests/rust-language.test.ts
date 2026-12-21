@@ -139,14 +139,9 @@ describe("Plan 98 Rust vertical slice", () => {
     );
     expect(compatibleSkills.map((skill) => skill.id)).toContain("lang/rust");
     const promptBuilder = createPromptBuilder(lenses);
-    const stage7 = promptBuilder.buildPacketReviewPrompt({ packet, skills: compatibleSkills });
-    expect(stage7.prompt).toContain("Reachable panic paths");
-    expect(stage7.prompt).not.toContain("Floating promises");
-    expect(stage7.prompt).not.toContain("Goroutine leaks");
-    expect(stage7.projection?.perSkill.find((entry) => entry.skillId === "lang/rust")).toMatchObject({
-      omitted: false,
-      truncatedChars: 0
-    });
+    const stage7 = promptBuilder.buildPacketReviewTextPrompt({ packet });
+    expect(stage7.prompt).not.toContain("Skill guidance:");
+    expect(stage7.projection).toBeUndefined();
 
     const candidate = fixtureCandidate(packet.id);
     const stage9 = promptBuilder.buildVerifierPrompt({

@@ -189,13 +189,9 @@ describe("Plan 98 JavaScript vertical slice", () => {
     expect(compatibleSkills.map((skill) => skill.id)).toContain("lang/javascript");
     expect(compatibleSkills.map((skill) => skill.id)).not.toContain("lang/typescript");
     const promptBuilder = createPromptBuilder(lenses);
-    const stage7 = promptBuilder.buildPacketReviewPrompt({ packet, skills: compatibleSkills });
-    expect(stage7.prompt).toContain("Floating promises");
-    expect(stage7.prompt).toContain("Module interop mismatch");
-    expect(stage7.prompt).not.toContain("Non-null assertions");
-    expect(stage7.prompt).not.toContain("discriminated unions");
-    expect(stage7.projection?.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0)).toBe(true);
-    expect(stage7.projection?.totalChars).toBeLessThanOrEqual(12_000);
+    const stage7 = promptBuilder.buildPacketReviewTextPrompt({ packet });
+    expect(stage7.prompt).not.toContain("Skill guidance:");
+    expect(stage7.projection).toBeUndefined();
 
     const stage9 = promptBuilder.buildVerifierPrompt({
       candidate: fixtureCandidate(packet.id),

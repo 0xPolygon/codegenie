@@ -431,7 +431,7 @@ describe("prompt batch 1 conditional omissions", () => {
       }
 
       let captured: LlmStructuredRequest<unknown> | undefined;
-      const runner: LlmRunner = {
+      const runner: Pick<LlmRunner, "runStructured"> = {
         runStructured: async <T>(request: LlmStructuredRequest<T>) => {
           captured = request as LlmStructuredRequest<unknown>;
           return (promoted
@@ -571,7 +571,7 @@ describe("prompt batch 1 conditional omissions", () => {
       ];
 
       let captured: LlmStructuredRequest<unknown> | undefined;
-      const runner: LlmRunner = {
+      const runner: Pick<LlmRunner, "runStructured"> = {
         runStructured: async <T>(request: LlmStructuredRequest<T>) => {
           captured = request as LlmStructuredRequest<unknown>;
           const requiredFields = (request.schema as { required?: string[] }).required ?? [];

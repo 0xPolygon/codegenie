@@ -146,13 +146,9 @@ describe("Plan 98 Python vertical slice", () => {
     );
     expect(compatibleSkills.map((skill) => skill.id)).toContain("lang/python");
     const promptBuilder = createPromptBuilder(lenses);
-    const stage7 = promptBuilder.buildPacketReviewPrompt({ packet, skills: compatibleSkills });
-    expect(stage7.prompt).toContain("Mutable defaults");
-    expect(stage7.prompt).not.toContain("Fixed argv with `shell=False`");
-    expect(stage7.prompt).not.toContain("Reachable panic paths");
-    expect(stage7.prompt).not.toContain("Floating promises");
-    expect(stage7.prompt).not.toContain("Goroutine leaks");
-    expect(stage7.projection?.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0)).toBe(true);
+    const stage7 = promptBuilder.buildPacketReviewTextPrompt({ packet });
+    expect(stage7.prompt).not.toContain("Skill guidance:");
+    expect(stage7.projection).toBeUndefined();
 
     const candidate = fixtureCandidate(packet.id);
     const stage9 = promptBuilder.buildVerifierPrompt({

@@ -244,6 +244,72 @@ function anthropicSse(events: Array<{ event: string; data: unknown }>): Response
   return new Response(text, { headers: { "content-type": "text/event-stream" } });
 }
 
+function anthropicTextTurn(input: {
+  id: string;
+  model?: string;
+  thinking: string;
+  signature: string;
+  text: string;
+  stopReason?: "end_turn" | "max_tokens";
+}): Response {
+  const events: Array<{ event: string; data: unknown }> = [
+    {
+      event: "message_start",
+      data: {
+        type: "message_start",
+        message: {
+          id: input.id,
+          type: "message",
+          role: "assistant",
+          model: input.model ?? "anthropic/claude-opus-5.5",
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 100, output_tokens: 1 }
+        }
+      }
+    },
+    { event: "content_block_start", data: { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } } },
+    { event: "content_block_delta", data: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: input.thinking } } },
+    { event: "content_block_delta", data: { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: input.signature } } },
+    { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } }
+  ];
+  if (input.text.length > 0) {
+    events.push(
+      { event: "content_block_start", data: { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } } },
+      { event: "content_block_delta", data: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: input.text } } },
+      { event: "content_block_stop", data: { type: "content_block_stop", index: 1 } }
+    );
+  }
+  events.push(
+    { event: "message_delta", data: { type: "message_delta", delta: { stop_reason: input.stopReason ?? "end_turn" }, usage: { output_tokens: 20 } } },
+    { event: "message_stop", data: { type: "message_stop" } }
+  );
+  return anthropicSse(events);
+}
+
+function openaiTextTurn(input: {
+  id: string;
+  model: string;
+  reasoning: string;
+  text: string;
+  finishReason?: "stop" | "length";
+}): Response {
+  const common = { id: input.id, object: "chat.completion.chunk", created: 1, model: input.model };
+  const chunks = [
+    { ...common, choices: [{ index: 0, delta: { role: "assistant", reasoning_content: input.reasoning }, finish_reason: null }] },
+    ...(input.text.length > 0
+      ? [{ ...common, choices: [{ index: 0, delta: { content: input.text }, finish_reason: null }] }]
+      : []),
+    {
+      ...common,
+      choices: [{ index: 0, delta: {}, finish_reason: input.finishReason ?? "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 }
+    }
+  ];
+  const body = chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n";
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
 function anthropicToolTurn(input: {
   id: string;
   model?: string;
@@ -1011,5 +1077,409 @@ describe("Append-only conversation wire invariant (#666)", () => {
     };
     const badReplaceResult = inspectAppendOnlySession([validNext, badReplace], "anthropic-messages", "submit_review");
     expect(badReplaceResult.violations).toEqual([expect.objectContaining({ kind: "conversation_replaced_with_replayed_thinking" })]);
+  });
+
+  it.each([
+    {
+      name: "OpenRouter Opus (anthropic-messages)",
+      protocol: "anthropic-messages" as const,
+      modelId: opusModelId,
+      toolTurn: (i: number, path: string) => anthropicToolTurn({
+        id: `msg_r_${i}`,
+        thinking: `Inspect ${path}.`,
+        signature: `sig-r-${i}`,
+        toolId: `toolu_r_${i}`,
+        toolName: "read_range",
+        toolArgs: { path }
+      }),
+      textTurn: (id: string, text: string, stopReason: "end_turn" | "max_tokens" = "end_turn") => anthropicTextTurn({
+        id,
+        thinking: "Summarize findings.",
+        signature: `sig-${id}`,
+        text,
+        stopReason
+      })
+    },
+    {
+      name: "OpenRouter DeepSeek (openai-completions)",
+      protocol: "openai-completions" as const,
+      modelId: deepseekModelId,
+      toolTurn: (i: number, path: string) => openaiToolTurn({
+        id: `cmpl_r_${i}`,
+        model: deepseekModelId,
+        reasoning: `Inspect ${path}.`,
+        toolId: `call_r_${i}`,
+        toolName: "read_range",
+        toolArgs: { path }
+      }),
+      textTurn: (id: string, text: string, stopReason: "end_turn" | "max_tokens" = "end_turn") => openaiTextTurn({
+        id,
+        model: deepseekModelId,
+        reasoning: "Summarize findings.",
+        text,
+        finishReason: stopReason === "max_tokens" ? "length" : "stop"
+      })
+    }
+  ])("keeps Stage 7 runText strictly append-only with fixed non-submit tools on $name", async ({ protocol, modelId, toolTurn, textTurn }) => {
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
+    const adapter = createRealPiAiAdapter({ models: getCodegeniePiModels() });
+    const captures: WireRequest[] = [];
+    const responses = [
+      // Turn 0 (initial): ordinary read_range call
+      toolTurn(1, "src/a.ts"),
+      // Turn 1 (tool-continuation): second read_range call exhausts tool budget -> finalize notice appended
+      toolTurn(2, "src/b.ts"),
+      // Turn 2 (finalize): model still tries read_range -> refused with is_error result, 1 retry
+      toolTurn(3, "src/c.ts"),
+      // Turn 3 (finalize retry): plain-text review returned
+      textTurn("final_ok", "Bug in src/a.ts:1: unguarded division.")
+    ];
+    let executedReads = 0;
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      captures.push(JSON.parse(String(init?.body ?? "{}")) as WireRequest);
+      const next = responses.shift();
+      if (!next) throw new Error("unexpected extra request");
+      return next;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const readRangeTool: ToolDefinition = {
+        name: "read_range",
+        description: "Read a file range",
+        parameters: Type.Object({ path: Type.String() }),
+        execute: async () => {
+          executedReads += 1;
+          return { text: `1\tconst read = ${executedReads};` };
+        }
+      };
+      const model = (await adapter.resolveModel({ provider: "openrouter", model: modelId }))!;
+      const finalizeReasons: string[] = [];
+      const runner = createPiRunner({
+        llmConfig: { provider: "openrouter", model: modelId, reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: nullTelemetry(),
+        logger: { debug: noop, info: noop, warn: noop, error: noop },
+        runSignal: new AbortController().signal,
+        adapter: { ...adapter, resolveModel: () => model },
+        hooks: { checkpoint: () => "ok", onUsage: noop }
+      });
+
+      const result = await runner.runText({
+        stage: 7,
+        systemPrompt: "You are an expert code reviewer",
+        prompt: "Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.",
+        finishInstruction: "Stop calling tools and give your final review in plain text.",
+        templateVersion: "p7.37",
+        timeoutMs: 10_000,
+        tools: [readRangeTool],
+        toolBudget: { maxInvestigationRounds: 1, maxResultChars: 10_000 },
+        telemetryContext: { stage7Phase: "review" },
+        onFinalize: (reason) => finalizeReasons.push(reason)
+      });
+
+      expect(result.text).toBe("Bug in src/a.ts:1: unguarded division.");
+      expect(result.finalizeReason).toBe("tool_budget_exhausted");
+      expect(finalizeReasons).toEqual(["tool_budget_exhausted"]);
+      expect(executedReads).toBe(2);
+      expect(captures).toHaveLength(4);
+
+      // Strictly append-only with ZERO exceptions across all 4 turns.
+      assertAppendOnlySession(captures, protocol, "submit_review", []);
+
+      // Wire tools stay byte-identical on every turn (including finalize) and never include submit_review.
+      for (const req of captures) {
+        const names = (req.tools ?? []).map((tool) => toolNameOf(tool, protocol));
+        expect(names).toEqual(["read_range"]);
+        expect(names).not.toContain("submit_review");
+        expect(JSON.stringify(req.tools)).toBe(JSON.stringify(captures[0]!.tools));
+      }
+
+      // Refused finalize tool call gets an is_error tool result and never mentions "submit".
+      const finalTurnJson = JSON.stringify(captures[3]!.messages);
+      expect(finalTurnJson).toContain("Stop calling tools and give your final review in plain text.");
+      expect(finalTurnJson).not.toContain("submit_review");
+      if (protocol === "anthropic-messages") {
+        expect(captures[3]!.system).toBeDefined();
+        expect(JSON.stringify(captures[3]!.system)).toContain("You are an expert code reviewer");
+        const toolResults = (captures[3]!.messages ?? [])
+          .flatMap((m) => Array.isArray((m as { content?: unknown }).content) ? (m as { content: unknown[] }).content : [])
+          .filter((b) => (b as { type?: unknown }).type === "tool_result");
+        expect(toolResults.some((b) => (b as { is_error?: unknown }).is_error === true)).toBe(true);
+      } else {
+        const messages = captures[3]!.messages as Array<{ role?: string; content?: string }>;
+        expect(messages[0]?.role).toBe("system");
+        expect(messages[0]?.content).toContain("You are an expert code reviewer");
+        expect(messages.some((m) => m.role === "tool" && String(m.content).includes("finalization is active; repository tools are closed"))).toBe(true);
+        expect(messages.some((m) => m.role === "tool" && String(m.content).includes("Give your final review in plain text now."))).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("handles runText immediate return, empty/deadline/budget finalization, second-empty '' return, and length-stop error", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
+    const adapter = createRealPiAiAdapter({ models: getCodegeniePiModels() });
+    const runCase = async (
+      responses: Response[],
+      opts?: { checkpoint?: () => "ok" | "exhausted"; timeoutMs?: number; readDelayMs?: number }
+    ) => {
+      const captures: WireRequest[] = [];
+      const queue = [...responses];
+      vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+        captures.push(JSON.parse(String(init?.body ?? "{}")) as WireRequest);
+        const next = queue.shift();
+        if (!next) throw new Error("unexpected extra request");
+        return next;
+      }));
+      const readRangeTool: ToolDefinition = {
+        name: "read_range",
+        description: "Read a file range",
+        parameters: Type.Object({ path: Type.String() }),
+        execute: async () => {
+          if (opts?.readDelayMs) await new Promise((r) => setTimeout(r, opts.readDelayMs));
+          return { text: "1\tok" };
+        }
+      };
+      const model = (await adapter.resolveModel({ provider: "openrouter", model: deepseekModelId }))!;
+      const runner = createPiRunner({
+        llmConfig: { provider: "openrouter", model: deepseekModelId, reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: nullTelemetry(),
+        logger: { debug: noop, info: noop, warn: noop, error: noop },
+        runSignal: new AbortController().signal,
+        adapter: { ...adapter, resolveModel: () => model },
+        hooks: { checkpoint: opts?.checkpoint ?? (() => "ok"), onUsage: noop }
+      });
+      const result = await runner.runText({
+        stage: 7,
+        systemPrompt: "You are an expert code reviewer",
+        prompt: "Review this change.",
+        finishInstruction: "Stop calling tools and give your final review in plain text.",
+        templateVersion: "p7.37",
+        timeoutMs: opts?.timeoutMs ?? 10_000,
+        tools: [readRangeTool],
+        toolBudget: { maxInvestigationRounds: 4, maxResultChars: 10_000 },
+        telemetryContext: { stage7Phase: "review" }
+      });
+      return { result, captures };
+    };
+
+    try {
+      // 1. Immediate text return on tool-free complete stop (1 call, no finalize).
+      const immediate = await runCase([
+        openaiTextTurn({ id: "imm", model: deepseekModelId, reasoning: "No tools needed.", text: "No bugs found." })
+      ]);
+      expect(immediate.result).toMatchObject({ text: "No bugs found.", investigationRounds: 0 });
+      expect(immediate.result.finalizeReason).toBeUndefined();
+      expect(immediate.captures).toHaveLength(1);
+
+      // 2. Empty response triggers finalize once, then returns text.
+      const emptyRecovered = await runCase([
+        openaiTextTurn({ id: "e1", model: deepseekModelId, reasoning: "Thinking only.", text: "   " }),
+        openaiTextTurn({ id: "e2", model: deepseekModelId, reasoning: "Now writing.", text: "Found 1 bug." })
+      ]);
+      expect(emptyRecovered.result).toMatchObject({ text: "Found 1 bug.", finalizeReason: "plain_text_or_empty_response" });
+      expect(emptyRecovered.captures).toHaveLength(2);
+      assertAppendOnlySession(emptyRecovered.captures, "openai-completions", "submit_review", []);
+
+      // 3. Second empty response after finalize returns "" cleanly (never throws).
+      const doubleEmpty = await runCase([
+        openaiTextTurn({ id: "de1", model: deepseekModelId, reasoning: "Empty 1.", text: "" }),
+        openaiTextTurn({ id: "de2", model: deepseekModelId, reasoning: "Empty 2.", text: "   " })
+      ]);
+      expect(doubleEmpty.result).toMatchObject({ text: "", finalizeReason: "plain_text_or_empty_response" });
+      expect(doubleEmpty.captures).toHaveLength(2);
+
+      // 4. Budget exhausted triggers finalize once and returns text.
+      let checks = 0;
+      const budgetFinalized = await runCase([
+        openaiToolTurn({ id: "b1", model: deepseekModelId, reasoning: "Read.", toolId: "c1", toolName: "read_range", toolArgs: { path: "a.ts" } }),
+        openaiTextTurn({ id: "b2", model: deepseekModelId, reasoning: "Done.", text: "Budget review." })
+      ], { checkpoint: () => (++checks <= 1 ? "ok" : "exhausted") });
+      expect(budgetFinalized.result).toMatchObject({ text: "Budget review.", finalizeReason: "budget_exhausted" });
+      expect(budgetFinalized.captures).toHaveLength(2);
+
+      // 5. Soft deadline triggers finalize once and returns text.
+      const deadlineFinalized = await runCase([
+        openaiToolTurn({ id: "d1", model: deepseekModelId, reasoning: "Read.", toolId: "c1", toolName: "read_range", toolArgs: { path: "a.ts" } }),
+        openaiTextTurn({ id: "d2", model: deepseekModelId, reasoning: "Done.", text: "Deadline review." })
+      ], { timeoutMs: 80, readDelayMs: 110 });
+      expect(deadlineFinalized.result).toMatchObject({ text: "Deadline review.", finalizeReason: "soft_deadline" });
+      expect(deadlineFinalized.captures).toHaveLength(2);
+
+      // 6. Length-truncated stop raises an error and never returns partial text.
+      await expect(runCase([
+        openaiTextTurn({ id: "len", model: deepseekModelId, reasoning: "Cut off.", text: "Partial bug report...", finishReason: "length" })
+      ])).rejects.toMatchObject({ code: "llm_call_failed" });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    {
+      name: "OpenRouter Opus (anthropic-messages)",
+      protocol: "anthropic-messages" as const,
+      modelId: opusModelId,
+      toolTurn: (i: number, path: string) => anthropicToolTurn({
+        id: `msg_sd_${i}`,
+        thinking: `Inspect ${path}.`,
+        signature: `sig-sd-${i}`,
+        toolId: `toolu_sd_${i}`,
+        toolName: "read_range",
+        toolArgs: { path }
+      }),
+      textTurn: (id: string, text: string) => anthropicTextTurn({
+        id,
+        thinking: "Write final review after refusal.",
+        signature: `sig-${id}`,
+        text
+      })
+    },
+    {
+      name: "OpenRouter DeepSeek (openai-completions)",
+      protocol: "openai-completions" as const,
+      modelId: deepseekModelId,
+      toolTurn: (i: number, path: string) => openaiToolTurn({
+        id: `cmpl_sd_${i}`,
+        model: deepseekModelId,
+        reasoning: `Inspect ${path}.`,
+        toolId: `call_sd_${i}`,
+        toolName: "read_range",
+        toolArgs: { path }
+      }),
+      textTurn: (id: string, text: string) => openaiTextTurn({
+        id,
+        model: deepseekModelId,
+        reasoning: "Write final review after refusal.",
+        text
+      })
+    }
+  ])("allows one refused-tool retry with is_error result after soft-deadline handoff on $name", async ({ protocol, modelId, toolTurn, textTurn }) => {
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
+    const adapter = createRealPiAiAdapter({ models: getCodegeniePiModels() });
+    const captures: WireRequest[] = [];
+    const responses = [
+      toolTurn(1, "src/a.ts"),
+      toolTurn(2, "src/b.ts"),
+      textTurn("sd_final", "src/a.ts:2 divides by zero after soft deadline.")
+    ];
+    let executedReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      captures.push(JSON.parse(String(init?.body ?? "{}")) as WireRequest);
+      const next = responses.shift();
+      if (!next) throw new Error("unexpected extra request");
+      return next;
+    }));
+
+    try {
+      const model = (await adapter.resolveModel({ provider: "openrouter", model: modelId }))!;
+      const readRangeTool: ToolDefinition = {
+        name: "read_range",
+        description: "Read a file range",
+        parameters: Type.Object({ path: Type.String() }),
+        execute: async () => {
+          executedReads += 1;
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          return { text: "1\tconst x = 1;" };
+        }
+      };
+      const runner = createPiRunner({
+        llmConfig: { provider: "openrouter", model: modelId, reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: nullTelemetry(),
+        logger: { debug: noop, info: noop, warn: noop, error: noop },
+        runSignal: new AbortController().signal,
+        adapter: { ...adapter, resolveModel: () => model },
+        hooks: { checkpoint: () => "ok", onUsage: noop }
+      });
+
+      const result = await runner.runText({
+        stage: 7,
+        systemPrompt: "You are an expert code reviewer",
+        prompt: "Review this change.",
+        finishInstruction: "Stop calling tools and give your final review in plain text.",
+        templateVersion: "p7.37",
+        timeoutMs: 80,
+        tools: [readRangeTool],
+        toolBudget: { maxInvestigationRounds: 4, maxResultChars: 10_000 },
+        telemetryContext: { stage7Phase: "review" }
+      });
+
+      expect(result).toMatchObject({
+        text: "src/a.ts:2 divides by zero after soft deadline.",
+        finalizeReason: "soft_deadline",
+        investigationRounds: 1
+      });
+      expect(executedReads).toBe(1);
+      expect(captures).toHaveLength(3);
+      assertAppendOnlySession(captures, protocol, "submit_review", []);
+
+      if (protocol === "anthropic-messages") {
+        const toolResults = (captures[2]!.messages ?? [])
+          .flatMap((m) => Array.isArray((m as { content?: unknown }).content) ? (m as { content: unknown[] }).content : [])
+          .filter((b) => (b as { type?: unknown }).type === "tool_result");
+        expect(toolResults.some((b) => (b as { is_error?: unknown }).is_error === true)).toBe(true);
+      } else {
+        const messages = captures[2]!.messages as Array<{ role?: string; content?: string }>;
+        expect(messages.some((m) => m.role === "tool" && String(m.content).includes("finalization is active; repository tools are closed"))).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    {
+      name: "OpenRouter Opus (anthropic-messages)",
+      modelId: opusModelId,
+      response: () => anthropicTextTurn({ id: "notool_opus", thinking: "Review.", signature: "sig-nt", text: "No bugs found." })
+    },
+    {
+      name: "OpenRouter DeepSeek (openai-completions)",
+      modelId: deepseekModelId,
+      response: () => openaiTextTurn({ id: "notool_ds", model: deepseekModelId, reasoning: "Review.", text: "No bugs found." })
+    }
+  ])("omits both tools and tool_choice on wire for no-tool Stage 7 runText on $name", async ({ modelId, response }) => {
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
+    const adapter = createRealPiAiAdapter({ models: getCodegeniePiModels() });
+    const captures: WireRequest[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      captures.push(JSON.parse(String(init?.body ?? "{}")) as WireRequest);
+      return response();
+    }));
+
+    try {
+      const model = (await adapter.resolveModel({ provider: "openrouter", model: modelId }))!;
+      const runner = createPiRunner({
+        llmConfig: { provider: "openrouter", model: modelId, reasoning: "high", maxConcurrentCalls: 1 },
+        telemetry: nullTelemetry(),
+        logger: { debug: noop, info: noop, warn: noop, error: noop },
+        runSignal: new AbortController().signal,
+        adapter: { ...adapter, resolveModel: () => model },
+        hooks: { checkpoint: () => "ok", onUsage: noop }
+      });
+
+      const result = await runner.runText({
+        stage: 7,
+        systemPrompt: "You are an expert code reviewer",
+        prompt: "Review this change. Answer in plain text.",
+        finishInstruction: "Give your final review in plain text.",
+        templateVersion: "p7.37",
+        timeoutMs: 10_000,
+        tools: [],
+        telemetryContext: { stage7Phase: "review" }
+      });
+
+      expect(result.text).toBe("No bugs found.");
+      expect(captures).toHaveLength(1);
+      expect("tools" in captures[0]!).toBe(false);
+      expect("tool_choice" in captures[0]!).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 });

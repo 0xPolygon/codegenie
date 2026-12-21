@@ -6,8 +6,8 @@ import { SCHEMA_REPAIR_TIMEOUT_MS } from "../util/budget.js";
 import { buildRepositoryToolDefinitions } from "../llm/tool-definitions.js";
 import type { ForcedFinalizeReason, LlmRunner, LlmToolResultSummary } from "../llm/llm-runner.js";
 import { SubmitPacketReviewSchema, type SubmitPacketReview } from "../llm/schemas.js";
-import { skillsCompatibleWithLanguage, type LensRegistry } from "../skills/lens-registry.js";
-import { projectedSkillIds, type PromptBuilder } from "../skills/prompt-builder.js";
+import type { LensRegistry } from "../skills/lens-registry.js";
+import { STAGE7_TEXT_FINISH, type PromptBuilder } from "../skills/prompt-builder.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import type {
   AnchorSource,
@@ -33,7 +33,7 @@ import { cleanStrings } from "../util/text-similarity.js";
 type LensRunnerOptions = {
   runner: LlmRunner;
   promptBuilder: PromptBuilder;
-  lensRegistry: LensRegistry;
+  lensRegistry?: LensRegistry;
   signal?: AbortSignal;
   checkpoint?: (stage: ReviewStage) => "ok" | "exhausted";
   diff?: UnifiedDiff;
@@ -208,10 +208,6 @@ async function runPacket(
   signal: AbortSignal,
   collect?: (results: LlmToolResultSummary[]) => LlmToolResultSummary[]
 ): Promise<PacketReviewResult> {
-  const skills = skillsCompatibleWithLanguage(
-    packet.lenses.flatMap((lensId) => opts.lensRegistry.skillsForLens(lensId)),
-    packet.language
-  );
   const toolSurface = config.review.toolSurface ?? "current";
   const hasTools = packetHasRepositoryTools(packet);
   const currentHunks = packet.hunks.map(hunk => hunk.hunkId);
@@ -221,9 +217,9 @@ async function runPacket(
   ]);
   const unreadAssignedRanges = unreadSourceRanges(omittedAssigned, packet.contextDeliveredRanges ?? []);
   const changeDirectory = tools.readChangePromptDirectory?.(currentHunks, hasTools);
-  const prompt = opts.promptBuilder.buildPacketReviewPrompt({ packet, skills, ...(changeDirectory ? { changeDirectory } : {}) });
-  const projectedIds = projectedSkillIds(prompt.projection);
-  const passSkillIds = projectedIds;
+  const reviewPrompt = opts.promptBuilder.buildPacketReviewTextPrompt({ packet, ...(changeDirectory ? { changeDirectory } : {}) });
+  const passSkillIds: string[] = [];
+  const projectedIds: string[] = [];
   const repositoryTools = !hasTools
     ? []
     : buildRepositoryToolDefinitions(tools, { stage: 7, toolSurface, includeLikelyTests: shouldExposeLikelyTestsForPacket(packet),
@@ -232,7 +228,7 @@ async function runPacket(
       ...(currentHunks ? { currentHunks } : {}) });
   let toolResults: LlmToolResultSummary[] = [];
   let finalizeReason: ForcedFinalizeReason | undefined;
-  const submitted = await opts.runner.runStructured<SubmitPacketReview>({
+  const review = await opts.runner.runText({
     onToolResults: results => {
       toolResults = collect?.(results) ?? results;
     },
@@ -240,26 +236,110 @@ async function runPacket(
       finalizeReason = reason;
     },
     stage: 7,
-    prompt: prompt.prompt,
-    schema: SubmitPacketReviewSchema,
+    systemPrompt: reviewPrompt.systemPrompt,
+    prompt: reviewPrompt.prompt,
+    finishInstruction: STAGE7_TEXT_FINISH,
     signal,
-    templateVersion: prompt.templateVersion,
+    templateVersion: reviewPrompt.templateVersion,
     tools: repositoryTools,
     toolBudget: packet.toolBudget,
     ...(unreadAssignedRanges.length ? { unreadAssignedRanges } : {}),
     timeoutMs: config.review.perPassTimeoutMs,
-    telemetryContext: { workerId, packetId: packet.id, toolSurface },
-    normalizeSubmit: normalizeStage7Submit,
-    // Plan 95: stage 7's deterministic submit cleanup rides the shared
-    // recoverInvalidSubmit seam like every other stage; the engine and its
-    // telemetry live in stage7-submit-repair.ts.
-    schemaRepair: {
-      recoverInvalidSubmit: (input) => stage7RecoverInvalidSubmit(input, telemetry, { workerId, packetId: packet.id }, SubmitPacketReviewSchema)
-    },
-    finalization: {
-      noResultInstruction: STAGE7_NO_FINDINGS_SUBMIT_INSTRUCTION
+    telemetryContext: { workerId, packetId: packet.id, toolSurface, stage7Phase: "review" }
+  });
+  const effectiveFinalizeReason = finalizeReason ?? review.finalizeReason;
+  const reviewText = review.text.trim();
+  telemetry.event({
+    stage: 7,
+    level: "info",
+    message: "stage7_review_text",
+    packetId: packet.id,
+    workerId,
+    data: {
+      packetId: packet.id,
+      workerId,
+      chars: reviewText.length,
+      empty: reviewText.length === 0,
+      ...(effectiveFinalizeReason !== undefined ? { finalizeReason: effectiveFinalizeReason } : {}),
+      investigationRounds: review.investigationRounds
     }
   });
+  const incompletePacketResult = (reason: string): PacketReviewResult => {
+    telemetry.event({
+      stage: 7,
+      level: "warn",
+      message: "packet_review_incomplete",
+      packetId: packet.id,
+      workerId,
+      data: {
+        reason,
+        reasonSource: "derived",
+        ...(effectiveFinalizeReason !== undefined ? { finalizeReason: effectiveFinalizeReason } : {}),
+        findingsCount: 0,
+        followUpHintsCount: 0,
+        uncertaintiesCount: 0,
+        toolBudget: packet.toolBudget,
+        coverage: packet.coverage,
+        reviewProfile: packet.reviewProfile
+      }
+    });
+    const diagnostic = unresolvedToolDiagnostic(7, toolResults, packet.id, false, true);
+    const result: PacketReviewResult = {
+      repositoryEvidence: toolResults.flatMap(result => result.repositoryEvidence ?? []),
+      ...(diagnostic ? { diagnostics: [diagnostic] } : {}),
+      packetId: packet.id,
+      lenses: packet.lenses,
+      findings: [],
+      reviewStatus: "incomplete",
+      incompleteReason: reason,
+      followUpHints: [],
+      uncertainties: [],
+      status: "incomplete"
+    };
+    stage7Generation.set(result, {
+      directCandidates: 0,
+      submittedFollowUpHints: 0,
+      keptFollowUpHints: 0,
+      droppedFollowUpHints: 0,
+      submittedUncertainties: 0,
+      keptUncertainties: 0,
+      droppedUncertainties: 0
+    });
+    return result;
+  };
+  if (reviewText.length === 0) {
+    return incompletePacketResult("Stage 7 review ended without review text.");
+  }
+  const convertPrompt = opts.promptBuilder.buildPacketConvertPrompt({ packet, reviewText });
+  let submitted: SubmitPacketReview;
+  try {
+    submitted = await opts.runner.runStructured<SubmitPacketReview>({
+      stage: 7,
+      systemPrompt: convertPrompt.systemPrompt,
+      prompt: convertPrompt.prompt,
+      schema: SubmitPacketReviewSchema,
+      signal,
+      templateVersion: convertPrompt.templateVersion,
+      tools: [],
+      timeoutMs: config.review.perPassTimeoutMs,
+      telemetryContext: { workerId, packetId: packet.id, toolSurface, stage7Phase: "convert" },
+      normalizeSubmit: normalizeStage7Submit,
+      // Plan 95: stage 7's deterministic submit cleanup rides the shared
+      // recoverInvalidSubmit seam like every other stage; the engine and its
+      // telemetry live in stage7-submit-repair.ts.
+      schemaRepair: {
+        recoverInvalidSubmit: (input) => stage7RecoverInvalidSubmit(input, telemetry, { workerId, packetId: packet.id }, SubmitPacketReviewSchema)
+      },
+      finalization: {
+        noResultInstruction: STAGE7_NO_FINDINGS_SUBMIT_INSTRUCTION
+      }
+    });
+  } catch (error) {
+    if (isBudgetExhaustedError(error)) {
+      return incompletePacketResult("Run LLM budget exhausted before packet review completed.");
+    }
+    throw error;
+  }
   const findings = submitted.findings.map((finding, index) => stampFinding(packet, finding, index, passSkillIds, workerId, telemetry, opts.diff));
   const stillUnread = unreadSourceRanges(unreadAssignedRanges, toolResults.flatMap(result => result.deliveredRanges ?? []));
   const blockedRow = toolResults.flatMap(result => result.oversizedRanges ?? []).find(row => stillUnread.some(gap =>
@@ -285,7 +365,7 @@ async function runPacket(
   } else if (reviewStatus === "incomplete") {
     const resolvedIncomplete = blockedRow
       ? { reason: `Oversized assigned source remains unread at ${blockedRow.path}@${blockedRow.side}:${blockedRow.lineRange[0]}.`, reasonSource: "derived" }
-      : resolvePacketIncompleteReason(submitted.noFindingReason, finalizeReason, hasTools);
+      : resolvePacketIncompleteReason(submitted.noFindingReason, effectiveFinalizeReason, hasTools);
     incompleteReason = resolvedIncomplete.reason;
     telemetry.event({
       stage: 7,
@@ -296,7 +376,7 @@ async function runPacket(
       data: {
         reason: resolvedIncomplete.reason,
         reasonSource: resolvedIncomplete.reasonSource,
-        ...(finalizeReason !== undefined ? { finalizeReason } : {}),
+        ...(effectiveFinalizeReason !== undefined ? { finalizeReason: effectiveFinalizeReason } : {}),
         findingsCount: findings.length,
         followUpHintsCount: followUpHints.kept.length,
         uncertaintiesCount: uncertainties.kept.length,

@@ -489,11 +489,13 @@ describe("local review snapshots", () => {
   it("rejects programmatic local posting before using GitHub or model tools", async () => {
     const github = vi.spyOn(githubClient, "createGitHubClient");
     const runStructured = vi.fn();
+    const runText = vi.fn();
     await expect(runReview({ mode: "uncommitted" }, defaultConfig, {
-      repoRoot: fixture(), postGithubComments: true, runner: { runStructured }
+      repoRoot: fixture(), postGithubComments: true, runner: { runStructured, runText }
     })).rejects.toMatchObject({ code: "invalid_args" });
     expect(github).not.toHaveBeenCalled();
     expect(runStructured).not.toHaveBeenCalled();
+    expect(runText).not.toHaveBeenCalled();
   });
 });
 

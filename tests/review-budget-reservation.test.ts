@@ -12,6 +12,13 @@ import { commitAll, initRepo, writeRepoFile } from "./helpers/git.js";
 const budgetAdapter: PiAiAdapter = {
   resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
   async complete(_model, _context, { submitToolName }) {
+    if (submitToolName === undefined) {
+      return {
+        role: "assistant", provider: "scripted", model: "scripted-model", stopReason: "stop",
+        usage: { input: 1, output: 1, totalTokens: 2 },
+        content: [{ type: "text", text: "No concrete bugs found." }]
+      };
+    }
     const submissions: Record<string, Record<string, unknown>> = {
       submit_plan: { diffUnderstanding: { declaredIntent: "fixture", inferredBehavior: "fixture" }, coverage: [] },
       submit_review: { reviewStatus: "no_findings", noFindingReason: "Reviewed the change.", findings: [], followUpHints: [], uncertainties: [] },
@@ -86,7 +93,7 @@ describe("Stage 7 token reservations", () => {
 
     await run("calibration");
     const packetCalls = readEvents(path.join(home, "calibration"))
-      .filter(event => event.stage === 7 && event.message === "model_call_started");
+      .filter(event => event.stage === 7 && event.message === "model_call_started" && event.data?.stage7Phase === "review");
     expect(packetCalls).toHaveLength(2);
     const maxPromptChars = Math.max(...packetCalls.map(event => Number(event.data?.promptChars)));
     largestPacketTokens = Math.ceil(maxPromptChars / 4);

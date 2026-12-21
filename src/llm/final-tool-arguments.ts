@@ -51,7 +51,7 @@ export type RejectedArgumentDiagnostic = {
  */
 export async function consumeFinalToolArguments(
   stream: PublicAssistantEventStream,
-  submitToolName: string,
+  submitToolName: string | undefined,
   hooks: FinalToolArgumentHooks = {}
 ): Promise<PiAssistantMessage> {
   const captures = new Map<number, Capture>();
@@ -114,10 +114,13 @@ function emptyCapture(started: boolean): Capture {
 
 function finalizeMessage(
   message: PiAssistantMessage,
-  submitToolName: string,
+  submitToolName: string | undefined,
   captures: ReadonlyMap<number, Capture>,
   hooks: FinalToolArgumentHooks
 ): PiAssistantMessage {
+  if (submitToolName === undefined) {
+    return message;
+  }
   const content = message.content.map((block, contentIndex) => {
     if (!isPiToolCall(block) || block.name !== submitToolName) {
       return block;

@@ -19,7 +19,7 @@ type Location = Static<typeof LocationSchema>;
 /** Optional placement work runs after packet outcomes are retained, never restarting investigation. */
 export async function clarifyFindingLocations(
   candidates: CandidateFinding[], config: CodegenieConfig, telemetry: TelemetryRecorder,
-  opts: { runner: LlmRunner; signal?: AbortSignal; diff?: UnifiedDiff; packets?: ReviewPacket[]; checkpoint?: (stage: ReviewStage) => "ok" | "exhausted" }
+  opts: { runner: Pick<LlmRunner, "runStructured">; signal?: AbortSignal; diff?: UnifiedDiff; packets?: ReviewPacket[]; checkpoint?: (stage: ReviewStage) => "ok" | "exhausted" }
 ): Promise<void> {
   const limit = pLimit(Math.max(1, config.review.concurrency));
   await Promise.all(candidates.filter((candidate) => !candidate.anchor && candidate.locationResolution?.status === "unresolved").map((candidate) => limit(async () => {

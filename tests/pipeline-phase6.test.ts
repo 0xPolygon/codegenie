@@ -209,13 +209,13 @@ describe("phase 6 live review path", () => {
       expect(result.coverage.partial, name).toBe(false);
       expect(adapter.callsByPrompt, name).toEqual({
         planner: providerCalls,
-        packetReview: providerCalls,
+        packetReview: providerCalls * 2,
         composer: providerCalls,
         verifier: 0
       });
       if (providerCalls === 0) {
         const events = readJsonl<{ message: string }>(path.join(runArtifactDir, "events.jsonl"));
-        expect(events.filter((event) => event.message === "model_call_cache_hit"), name).toHaveLength(3);
+        expect(events.filter((event) => event.message === "model_call_cache_hit"), name).toHaveLength(4);
       }
     }
   });
@@ -257,7 +257,7 @@ describe("phase 6 live review path", () => {
 
     const result = await runReview({ mode: "commit_range", startCommit: base, endCommit: head }, {
       ...config,
-      review: { ...config.review, maxModelCalls: limited ? 3 : 12 },
+      review: { ...config.review, maxModelCalls: limited ? 4 : 12 },
       classification: { pathRules: [{ pattern: "excluded.ts", processingMode: "skip", reason: "Excluded by the fixture policy" }] }
     }, { repoRoot: repo, runArtifactDir, piAdapter: adapter });
 
@@ -336,7 +336,7 @@ describe("phase 6 live review path", () => {
       expect(output.join("\n")).toContain("Diagnostic token: [redacted:");
       expect(adapter.callsByPrompt).toMatchObject({
         planner: 1,
-        packetReview: 2,
+        packetReview: 3,
         verifier: 2,
         composer: 1
       });
@@ -423,8 +423,8 @@ describe("phase 6 live review path", () => {
     const fallback = adapter.complete;
     adapter.complete = async (model, context, options) => {
       const prompt = firstPrompt(context);
-      if (prompt.includes("untrusted-data label=review-hunks")) {
-        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks")!;
+      if (options.submitToolName === "submit_review") {
+        const packet = extractPromptJson<PacketHeaderStub>(prompt, "packet-header")!;
         const review = packetReviewFromPacket(packet);
         const [finding] = review.findings as Record<string, unknown>[];
         return assistant([toolCall("submit-review", "submit_review", { ...review, followUpHints: [], findings: [finding, {
@@ -495,7 +495,7 @@ describe("phase 6 live review path", () => {
     adapter.complete = async (model, context, options) => {
       const prompt = firstPrompt(context);
       if (options.submitToolName === "submit_review") {
-        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks")!;
+        const packet = extractPromptJson<PacketHeaderStub>(prompt, "packet-header")!;
         const review = packetReviewFromPacket(packet);
         const [finding] = review.findings as Record<string, unknown>[];
         return assistant([toolCall("submit-review", "submit_review", { ...review, followUpHints: [], findings: [finding, {
@@ -579,7 +579,7 @@ describe("phase 6 live review path", () => {
     adapter.complete = async (model, context, options) => {
       const prompt = firstPrompt(context);
       if (options.submitToolName === "submit_review") {
-        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks")!;
+        const packet = extractPromptJson<PacketHeaderStub>(prompt, "packet-header")!;
         const review = packetReviewFromPacket(packet);
         const [finding] = review.findings as Record<string, unknown>[];
         return assistant([toolCall("submit-review", "submit_review", { ...review, followUpHints: [], findings: [finding, {
@@ -590,8 +590,8 @@ describe("phase 6 live review path", () => {
       const response = await complete(model, context, options);
       if (options.submitToolName !== "submit_verdict") return response;
       expect(prompt).toContain("Division by zero guard was removed");
-      // The first completed verdict uses the rest of the run budget after the planner and packet calls.
-      const input = maxBudgetTokens - 2 * 140 - 40;
+      // The first completed verdict uses the rest of the run budget after the planner and packet R+B calls.
+      const input = maxBudgetTokens - 3 * 140 - 40;
       return { ...response, usage: { input, output: 40, totalTokens: input + 40 } };
     };
 
@@ -629,7 +629,7 @@ describe("phase 6 live review path", () => {
       { mode: "commit_range", startCommit: base, endCommit: head },
       {
         ...liveConfig(runArtifactDir),
-        review: { ...defaultConfig.review, concurrency: 1, maxModelCalls: 3 },
+        review: { ...defaultConfig.review, concurrency: 1, maxModelCalls: 4 },
         llm: { provider: "scripted", model: "scripted-model", maxConcurrentCalls: 1 }
       },
       {
@@ -639,7 +639,7 @@ describe("phase 6 live review path", () => {
       }
     );
 
-    expect(adapter.callsByPrompt).toMatchObject({ planner: 1, packetReview: 1, verifier: 0, composer: 1 });
+    expect(adapter.callsByPrompt).toMatchObject({ planner: 1, packetReview: 2, verifier: 0, composer: 1 });
     expect(result.coverage).toMatchObject({
       partial: true,
       budgetStopped: true,
@@ -707,7 +707,7 @@ function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boo
   return {
     callsByPrompt,
     resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
-    complete: async (_model, context) => {
+    complete: async (_model, context, options) => {
       const prompt = firstPrompt(context);
       if (prompt.includes("planning")) {
         callsByPrompt.planner += 1;
@@ -717,14 +717,18 @@ function liveReviewAdapter({ exerciseRecovery = true }: { exerciseRecovery?: boo
         }
         return assistant([toolCall("submit-plan-live", "submit_plan", planFromDossier(dossier))]);
       }
-      if (prompt.includes("untrusted-data label=review-hunks")) {
+      if (options.submitToolName === undefined && prompt.includes("untrusted-data label=review-hunks")) {
         callsByPrompt.packetReview += 1;
-        if (exerciseRecovery && callsByPrompt.packetReview === 1) {
+        return assistant([{ type: "text", text: "Division by zero guard was removed in app.ts:2." }]);
+      }
+      if (options.submitToolName === "submit_review" || prompt.includes("untrusted-data label=packet-header")) {
+        callsByPrompt.packetReview += 1;
+        if (exerciseRecovery && callsByPrompt.packetReview === 2) {
           return assistant([toolCall("submit-review-invalid", "submit_review", {})]);
         }
-        const packet = extractPromptJson<ReviewPacket>(prompt, "review-hunks");
+        const packet = extractPromptJson<PacketHeaderStub>(prompt, "packet-header");
         if (!packet) {
-          throw new Error("packet review prompt did not include packet");
+          throw new Error("packet convert prompt did not include packet-header");
         }
         return assistant([toolCall("submit-review-live", "submit_review", packetReviewFromPacket(packet))]);
       }
@@ -791,7 +795,7 @@ function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"planner"
   return {
     callsByPrompt,
     resolveModel: () => ({ provider: "scripted", id: "scripted-model", raw: { id: "scripted-model", api: "faux" } }),
-    complete: async (_model, context) => {
+    complete: async (_model, context, options) => {
       const prompt = firstPrompt(context);
       if (prompt.includes("planning")) {
         callsByPrompt.planner += 1;
@@ -801,7 +805,11 @@ function partialBudgetAdapter(): PiAiAdapter & { callsByPrompt: Record<"planner"
         }
         return assistant([toolCall("submit-plan-partial", "submit_plan", planFromDossier(dossier))]);
       }
-      if (prompt.includes("untrusted-data label=review-hunks")) {
+      if (options.submitToolName === undefined && prompt.includes("untrusted-data label=review-hunks")) {
+        callsByPrompt.packetReview += 1;
+        return assistant([{ type: "text", text: "Reviewed the diff hunks and found no concrete failure mode." }]);
+      }
+      if (options.submitToolName === "submit_review" || prompt.includes("untrusted-data label=packet-header")) {
         callsByPrompt.packetReview += 1;
         return assistant([toolCall("submit-review-empty", "submit_review", {
           reviewStatus: "no_findings",
@@ -854,12 +862,17 @@ function planFromDossier(dossier: PlannerDossier): Record<string, unknown> {
   };
 }
 
-function packetReviewFromPacket(packet: ReviewPacket): Record<string, unknown> {
+type PacketHeaderStub = {
+  path: string;
+  hunks: Array<{ id: string; head: { start: number; lines: number } }>;
+};
+
+function packetReviewFromPacket(packet: PacketHeaderStub): Record<string, unknown> {
   const hunk = packet.hunks[0];
   if (!hunk) {
     throw new Error("expected packet hunk");
   }
-  const line = hunk.changedNewLineNumbers[0] ?? hunk.newStart;
+  const line = hunk.head.start + (hunk.head.lines > 1 ? 1 : 0);
   return {
     findings: [
       {
@@ -867,7 +880,7 @@ function packetReviewFromPacket(packet: ReviewPacket): Record<string, unknown> {
         severity: "high",
         confidence: "high",
         path: packet.path,
-        anchor: { path: packet.path, line, side: "RIGHT", hunkId: hunk.hunkId },
+        anchor: { path: packet.path, line, side: "RIGHT", hunkId: hunk.id },
         category: "correctness",
         evidence: { changedCode: "return total / count;" },
         failureMode: "Calling divide with count equal to zero now returns Infinity instead of using the previous fallback denominator.",
@@ -899,7 +912,10 @@ function firstPrompt(context: { messages: unknown[] }): string {
   return "";
 }
 
-function assistant(content: PiAssistantMessage["content"]): PiAssistantMessage {
+function assistant(
+  content: PiAssistantMessage["content"],
+  stopReason: PiAssistantMessage["stopReason"] = content.some((part) => part.type === "toolCall") ? "toolUse" : "stop"
+): PiAssistantMessage {
   return {
     role: "assistant",
     provider: "scripted",
@@ -911,7 +927,7 @@ function assistant(content: PiAssistantMessage["content"]): PiAssistantMessage {
       totalTokens: 140,
       cost: { total: 0.02 }
     },
-    stopReason: "toolUse",
+    stopReason,
     timestamp: 0
   };
 }

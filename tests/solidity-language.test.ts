@@ -205,13 +205,9 @@ describe("Plan 98 Solidity vertical slice", () => {
     );
     expect(compatibleSkills.map((skill) => skill.id)).toContain("lang/solidity");
     const promptBuilder = createPromptBuilder(lenses);
-    const stage7 = promptBuilder.buildPacketReviewPrompt({ packet, skills: compatibleSkills });
-    expect(stage7.prompt).toContain("Repeated full `msg.value`");
-    expect(stage7.prompt).not.toContain("Typed reverting calls");
-    expect(stage7.prompt).not.toContain("Mutable defaults");
-    expect(stage7.prompt).not.toContain("Reachable panic paths");
-    expect(stage7.projection?.perSkill.every((entry) => !entry.omitted && entry.truncatedChars === 0)).toBe(true);
-    expect(stage7.projection?.totalChars).toBeLessThanOrEqual(12_000);
+    const stage7 = promptBuilder.buildPacketReviewTextPrompt({ packet });
+    expect(stage7.prompt).not.toContain("Skill guidance:");
+    expect(stage7.projection).toBeUndefined();
 
     const stage9 = promptBuilder.buildVerifierPrompt({
       candidate: fixtureCandidate(packet.id),

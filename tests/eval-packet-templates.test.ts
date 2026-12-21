@@ -4,89 +4,155 @@ import { derivePacketTemplates, derivePacketTemplatesForConfig, expectedPacketTe
 
 const packet = (id: string, truncated: boolean) => ({ id, hunks: [{ hunkId: id, lines: [], truncated }], prSummary: '', path: 'a', language: 'javascript', lenses: [], labels: [], contextText: '', relevantTests: [], toolBudget: 3 });
 const kinds = ['initial', 'tool-continuation', 'repair', 'finalize'];
+const phases = ['review', 'convert'] as const;
 
-it('derives the full and shortened template families with dependent tracing off', () => {
-  const bindings = derivePacketTemplatesForConfig([packet('ordinary', false), packet('shortened', true)], { review: { traceDependents: 'off' } });
-  expect(expectedPacketTemplate(bindings, 'ordinary', 'initial')).toBe('p7.34');
-  expect(expectedPacketTemplate(bindings, 'shortened', 'initial')).toBe('p7.35');
-  expect(() => validatePacketTemplates(bindings, ['ordinary', 'shortened'])).not.toThrow();
-  const bad = structuredClone(bindings); bad[0].templates.repair = 'p7.35';
-  expect(() => validatePacketTemplates(bad, ['ordinary', 'shortened'])).toThrow('binding mismatch');
-  for (const retiredVersion of ['p7.16', 'p7.17', 'p7.20-cc.1', 'p7.30', 'p7.31']) {
-    const retired = structuredClone(bindings);
-    for (const kind of kinds) retired[0].templates[kind] = retiredVersion;
-    expect(() => validatePacketTemplates(retired, ['ordinary', 'shortened'])).toThrow('binding mismatch');
-  }
-});
-
-it('uses dependent trace template bindings only for packets with attached leads', () => {
+it('derives review (p7.37) and convert (p7c.1) phased bindings across configs and keeps p7.36 manifests admitted', () => {
   const candidateDependents = [{ path: 'consumer.ts', lineRange: [1, 3], contract: 'Status', text: 'unchanged consumer' }];
   const packets = [
     packet('ordinary', false),
     { ...packet('shortened', true), candidateDependents: [] },
-    { ...packet('ordinary-with-lead', false), candidateDependents },
-    { ...packet('shortened-with-lead', true), candidateDependents }
+    { ...packet('ordinary-with-lead', false), candidateDependents }
   ];
-  const bindings = derivePacketTemplatesForConfig(packets, { review: {} });
-  expect(bindings).toEqual(derivePacketTemplatesForConfig(packets, { review: { traceDependents: 'leads' } }));
-  expect(expectedPacketTemplate(bindings, 'ordinary', 'initial')).toBe('p7.34');
-  expect(expectedPacketTemplate(bindings, 'shortened', 'initial')).toBe('p7.35');
-  expect(expectedPacketTemplate(bindings, 'ordinary-with-lead', 'initial')).toBe('p7.34-dep.1');
-  expect(expectedPacketTemplate(bindings, 'shortened-with-lead', 'initial')).toBe('p7.35-dep.1');
-  const ids = packets.map(({ id }) => id);
-  expect(() => validatePacketTemplates(bindings, ids, { traceDependents: 'leads' })).not.toThrow();
-  expect(() => validatePacketTemplates(bindings, ids, { traceDependents: 'off' })).toThrow('binding mismatch');
+  for (const review of [
+    { traceDependents: 'off' },
+    { traceDependents: 'leads' },
+    { toolSurface: 'six', traceDependents: 'off' }
+  ]) {
+    const bindings = derivePacketTemplatesForConfig(packets, { review });
+    for (const id of packets.map((item) => item.id)) {
+      expect(expectedPacketTemplate(bindings, id, 'initial', 'review')).toBe('p7.37');
+      expect(expectedPacketTemplate(bindings, id, 'initial', 'convert')).toBe('p7c.1');
+      expect(expectedPacketTemplate(bindings, id, 'initial')).toBeUndefined();
+    }
+    expect(() => validatePacketTemplates(bindings, packets.map((item) => item.id), review)).not.toThrow();
+  }
+  const bindings = derivePacketTemplates([packet('ordinary', false), packet('shortened', true)]);
+  const oldPhased = structuredClone(bindings);
+  for (const entry of oldPhased) {
+    for (const kind of kinds) entry.templates.review[kind] = 'p7.36';
+  }
+  expect(() => validatePacketTemplates(oldPhased, ['ordinary', 'shortened'])).not.toThrow();
+  const mixedPhased = structuredClone(bindings);
+  for (const kind of kinds) mixedPhased[0].templates.review[kind] = 'p7.36';
+  expect(() => validatePacketTemplates(mixedPhased, ['ordinary', 'shortened'])).toThrow('binding mismatch');
+  const badRepair = structuredClone(bindings);
+  badRepair[0].templates.review.repair = 'p7c.1';
+  expect(() => validatePacketTemplates(badRepair, ['ordinary', 'shortened'])).toThrow('binding mismatch');
+  const swappedPhases = structuredClone(bindings);
+  for (const kind of kinds) {
+    swappedPhases[0].templates.review[kind] = 'p7c.1';
+    swappedPhases[0].templates.convert[kind] = 'p7.37';
+  }
+  expect(() => validatePacketTemplates(swappedPhases, ['ordinary', 'shortened'])).toThrow('binding mismatch');
 });
 
-it('derives packet and kind bindings from the actual prompt builder', () => {
+it('resolves expected calls by packetId, kind, and stage7Phase and fails closed on missing phase', () => {
   const bindings = derivePacketTemplates([packet('ordinary', false), packet('shortened', true)]);
   validatePacketTemplates(bindings, ['ordinary', 'shortened']);
   for (const kind of kinds) {
-    expect(expectedPacketTemplate(bindings, 'ordinary', kind)).toBe(`p7.34`);
-    expect(expectedPacketTemplate(bindings, 'shortened', kind)).toBe(`p7.35`);
     const expectedCalls = [{ stage: 7, kind, templateVersion: 'generic' }];
-    expect(resolveExpectedCall(expectedCalls, { stage: 7, kind, packetId: 'shortened' }, bindings).templateVersion).toBe(`p7.35`);
-    expect(resolveExpectedCall(expectedCalls, { stage: 7, kind, packetId: 'ordinary' }, bindings).templateVersion).toBe(`p7.34`);
-    expect(resolveExpectedCall(expectedCalls, { stage: 7, kind, packetId: 'foreign' }, bindings)).toEqual({});
+    expect(resolveExpectedCall(expectedCalls, { stage: 7, kind, packetId: 'ordinary', stage7Phase: 'review' }, bindings).templateVersion).toBe('p7.37');
+    expect(resolveExpectedCall(expectedCalls, { stage: 7, kind, packetId: 'ordinary', stage7Phase: 'convert' }, bindings).templateVersion).toBe('p7c.1');
+    expect(resolveExpectedCall(expectedCalls, { stage: 7, kind, packetId: 'ordinary' }, bindings)).toEqual({});
+    expect(resolveExpectedCall(expectedCalls, { stage: 7, kind, packetId: 'foreign', stage7Phase: 'review' }, bindings)).toEqual({});
   }
-  expect(expectedPacketTemplate(bindings, 'unknown', 'initial')).toBeUndefined();
+  expect(expectedPacketTemplate(bindings, 'unknown', 'initial', 'review')).toBeUndefined();
 });
 
-it('verifies per-call packet assignments, rejecting swaps, omissions and duplicate IDs', () => {
+it('verifies phased packet calls, failing closed on swapped review/convert initial versions and keeping location_clarification', () => {
   const bindings = derivePacketTemplates([packet('ordinary', false), packet('shortened', true)]);
-  const calls = kinds.flatMap((kind, i) => ['ordinary', 'shortened'].map((packetId, j) => ({ callId: `mc-${i}-${j}`, packetId, kind, templateVersion: expectedPacketTemplate(bindings, packetId, kind) })));
-  const modelCalls: { callId: string; packetId?: string; kind: string; stage: number; candidateId?: string; workerId?: string }[] = calls.map(({ callId, packetId, kind }) => ({ callId, packetId, kind, stage: 7 }));
-  const debug = new Map(calls.map((call) => [call.callId, { request: { promptTemplateVersion: call.templateVersion } }]));
-  const verify = (observed = calls, models = modelCalls) => verifyPacketCalls({ bindings, packetIds: ['ordinary', 'shortened'], calls: observed, modelCalls: models, readDebug: (id: string) => debug.get(id) });
+  const calls = phases.flatMap((stage7Phase) => ['ordinary', 'shortened'].map((packetId) => ({
+    callId: `mc-${stage7Phase}-${packetId}`,
+    packetId,
+    kind: 'initial',
+    stage7Phase,
+    templateVersion: expectedPacketTemplate(bindings, packetId, 'initial', stage7Phase)
+  })));
+  const modelCalls: { callId: string; packetId?: string; kind: string; stage: number; stage7Phase?: string; candidateId?: string; workerId?: string }[] =
+    calls.map(({ callId, packetId, kind, stage7Phase }) => ({ callId, packetId, kind, stage: 7, stage7Phase }));
+  const debug = new Map(calls.map((call) => [call.callId, { stage7Phase: call.stage7Phase, request: { promptTemplateVersion: call.templateVersion } }]));
+  const verify = (observed = calls, models = modelCalls) => verifyPacketCalls({
+    bindings,
+    packetIds: ['ordinary', 'shortened'],
+    calls: observed,
+    modelCalls: models,
+    readDebug: (id: string) => debug.get(id)
+  });
   expect(() => verify()).not.toThrow();
-  const swapped = calls.map((item) => ({ ...item, templateVersion: item.templateVersion === 'p7.34' ? 'p7.35' : 'p7.34' }));
-  expect(() => verify(swapped)).toThrow('packet call evidence');
+
+  // New p7.37 review slots must fail closed if an observed call reports p7.36.
+  const staleReviewCalls = calls.map((item) => item.stage7Phase === 'review' ? { ...item, templateVersion: 'p7.36' } : item);
+  expect(() => verify(staleReviewCalls)).toThrow('packet call evidence');
+
+  // Old pinned p7.36 phased manifests remain verifiable and fail closed against p7.37 calls.
+  const oldBindings = structuredClone(bindings);
+  for (const entry of oldBindings) {
+    for (const kind of kinds) entry.templates.review[kind] = 'p7.36';
+  }
+  const oldDebug = new Map(staleReviewCalls.map((call) => [call.callId, { stage7Phase: call.stage7Phase, request: { promptTemplateVersion: call.templateVersion } }]));
+  expect(() => verifyPacketCalls({
+    bindings: oldBindings,
+    packetIds: ['ordinary', 'shortened'],
+    calls: staleReviewCalls,
+    modelCalls,
+    readDebug: (id: string) => oldDebug.get(id)
+  })).not.toThrow();
+  expect(() => verifyPacketCalls({
+    bindings: oldBindings,
+    packetIds: ['ordinary', 'shortened'],
+    calls,
+    modelCalls,
+    readDebug: (id: string) => debug.get(id)
+  })).toThrow('packet call evidence');
+
+  // Swapping review and convert initial template versions must fail closed.
+  const swappedVersions = calls.map((item) => ({
+    ...item,
+    templateVersion: item.templateVersion === 'p7.37' ? 'p7c.1' : 'p7.37'
+  }));
+  expect(() => verify(swappedVersions)).toThrow('packet call evidence');
+
+  // Swapping stage7Phase on modelCalls or omitting stage7Phase must fail closed.
+  const swappedModelPhase = modelCalls.map((row, index) => index === 0 ? { ...row, stage7Phase: 'convert' } : row);
+  expect(() => verify(calls, swappedModelPhase)).toThrow('packet call evidence');
+  const missingPhase = calls.map(({ stage7Phase: _omitted, ...rest }) => rest);
+  expect(() => verify(missingPhase as typeof calls)).toThrow('packet call evidence');
+
+  // Other integrity checks: wrong packet, omission, duplicate ID, extra call.
   const wrongPacket = modelCalls.map((row, index) => index === 0 ? { ...row, packetId: 'shortened' } : row);
   expect(() => verify(calls, wrongPacket)).toThrow('packet call evidence');
   expect(() => verify(calls.slice(1))).toThrow('packet call evidence');
   expect(() => verify([...calls, calls[0]!])).toThrow('packet call evidence');
   expect(() => verify(calls, modelCalls.slice(1))).toThrow('packet call evidence');
-  debug.set('mc-extra', { request: { promptTemplateVersion: 'p7.34' } });
+  debug.set('mc-extra', { stage7Phase: 'review', request: { promptTemplateVersion: 'p7.37' } });
   expect(() => verify(calls, [...modelCalls, { callId: 'mc-extra', kind: 'initial', stage: 7 } as typeof modelCalls[number]])).toThrow('packet call evidence');
-  const unknown = { callId: 'mc-unknown', packetId: 'ordinary', kind: 'unexpected', templateVersion: undefined };
-  debug.set('mc-unknown', { request: { promptTemplateVersion: undefined } });
-  expect(() => verify([...calls, unknown], [...modelCalls, { callId: unknown.callId, packetId: unknown.packetId, kind: unknown.kind, stage: 7 }])).toThrow('packet call evidence');
-  debug.set('mc-location', { request: { promptTemplateVersion: 'location-clarification-v1' } });
+
+  // Location clarification exception remains intact.
+  debug.set('mc-location', { stage7Phase: undefined as unknown as 'review', request: { promptTemplateVersion: 'location-clarification-v1' } });
   expect(() => verify(calls, [...modelCalls, { callId: 'mc-location', kind: 'initial', stage: 7, candidateId: 'candidate', workerId: 'location-candidate' } as typeof modelCalls[number]])).not.toThrow();
 });
 
-it('joins repeated initial calls on the same packet by call ID', () => {
+it('joins repeated initial calls on the same packet by call ID and phase', () => {
   const bindings = derivePacketTemplates([packet('shortened', true)]);
-  const calls = ['mc-1', 'mc-2'].map((callId) => ({ callId, packetId: 'shortened', kind: 'initial', templateVersion: 'p7.35' }));
-  const modelCalls = calls.map(({ callId, packetId, kind }) => ({ callId, packetId, kind, stage: 7 }));
-  const verify = (observed = calls) => verifyPacketCalls({ bindings, packetIds: ['shortened'], calls: observed, modelCalls,
-    readDebug: () => ({ request: { promptTemplateVersion: 'p7.35' } }) });
+  const calls = [
+    { callId: 'mc-1', packetId: 'shortened', kind: 'initial', stage7Phase: 'review', templateVersion: 'p7.37' },
+    { callId: 'mc-2', packetId: 'shortened', kind: 'initial', stage7Phase: 'convert', templateVersion: 'p7c.1' }
+  ];
+  const modelCalls = calls.map(({ callId, packetId, kind, stage7Phase }) => ({ callId, packetId, kind, stage: 7, stage7Phase }));
+  const debug = new Map(calls.map((call) => [call.callId, { stage7Phase: call.stage7Phase, request: { promptTemplateVersion: call.templateVersion } }]));
+  const verify = (observed = calls) => verifyPacketCalls({
+    bindings,
+    packetIds: ['shortened'],
+    calls: observed,
+    modelCalls,
+    readDebug: (id: string) => debug.get(id)
+  });
   expect(() => verify()).not.toThrow();
   expect(() => verify([calls[0]!, { ...calls[1]!, callId: calls[0]!.callId }])).toThrow('packet call evidence mismatch');
   expect(() => verify([calls[0]!])).toThrow('packet call evidence mismatch');
 });
 
-it('admits explicit older and current templates and rejects swaps between slots', () => {
+it('preserves the legacy pinned-manifest reader and rejects swaps between legacy slots', () => {
   const ids = ['ordinary', 'shortened'];
   const binding = (packetId: string, version: string) => ({
     packetId,
@@ -116,16 +182,10 @@ it('admits explicit older and current templates and rejects swaps between slots'
       expect(resolveExpectedCall(slotCalls, { ...call, stage: 7 }, bindings).templateVersion).toBe(call.templateVersion);
     }
   }
-});
-
-it('preserves six-surface versions and rejects current-only discovery templates on six', () => {
-  const ids = ['ordinary', 'shortened'];
-  const config = { review: { toolSurface: 'six', traceDependents: 'off' } };
-  const bindings = derivePacketTemplatesForConfig([packet('ordinary', false), packet('shortened', true)], config);
-  expect(expectedPacketTemplate(bindings, 'ordinary', 'initial')).toBe('p7.34-six.1');
-  expect(expectedPacketTemplate(bindings, 'shortened', 'initial')).toBe('p7.35-six.1');
-  expect(() => validatePacketTemplates(bindings, ids, config.review)).not.toThrow();
-  const wrong = structuredClone(bindings);
-  for (const kind of kinds) wrong[0].templates[kind] = 'p7.32-six.1';
-  expect(() => validatePacketTemplates(wrong, ids, config.review)).toThrow('binding mismatch');
+  const retired = [binding('ordinary', 'p7.16'), binding('shortened', 'p7.17')];
+  expect(() => validatePacketTemplates(retired, ids)).toThrow('binding mismatch');
+  const sixLegacy = [binding('ordinary', 'p7.34-six.1'), binding('shortened', 'p7.35-six.1')];
+  expect(() => validatePacketTemplates(sixLegacy, ids, { toolSurface: 'six', traceDependents: 'off' })).not.toThrow();
+  const sixWrong = [binding('ordinary', 'p7.32-six.1'), binding('shortened', 'p7.35-six.1')];
+  expect(() => validatePacketTemplates(sixWrong, ids, { toolSurface: 'six', traceDependents: 'off' })).toThrow('binding mismatch');
 });

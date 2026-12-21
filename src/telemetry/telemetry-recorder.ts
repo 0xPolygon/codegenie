@@ -1,7 +1,7 @@
 import type { LocalModelEntry } from "../provider/local-models.js";
 import type { StreamProgress } from "../llm/stream-progress.js";
 import type { ToolArgumentStreamLimit } from "../llm/tool-argument-stream-limit.js";
-import type { ContextPressureSummary, ReviewStage, ReviewToolSurface, TelemetryEvent, ToolCallRecord } from "../types.js";
+import type { ContextPressureSummary, ReviewStage, ReviewToolSurface, Stage7Phase, TelemetryEvent, ToolCallRecord } from "../types.js";
 import type { CodegenieErrorCode } from "../util/errors.js";
 
 export type LlmRole = "planner" | "packetReview" | "verifier" | "composer";
@@ -27,6 +27,7 @@ export type LlmCallRecord = {
   packetId?: string;
   candidateId?: string;
   toolSurface?: ReviewToolSurface;
+  stage7Phase?: Stage7Phase;
   structuredRequestId?: string;
   kind: "initial" | "tool-continuation" | "repair" | "finalize";
   finalizeMode?: "compact" | "full" | undefined;

@@ -122,7 +122,7 @@ describe("finding presentation order (#104)", () => {
     // Stage 10 composer prompt retains compareFindings order (high confidence
     // z.ts before medium confidence a.ts), byte-identical to master.
     const capturedPrompts: string[] = [];
-    const capturingRunner = (findings: CandidateFinding[]): LlmRunner => ({
+    const capturingRunner = (findings: CandidateFinding[]): Pick<LlmRunner, "runStructured"> => ({
       runStructured: async <T>(req: { prompt: string }) => {
         capturedPrompts.push(req.prompt);
         return {
@@ -609,7 +609,7 @@ function finalFinding(overrides: {
   };
 }
 
-function passthroughComposerRunner(findings: CandidateFinding[]): LlmRunner {
+function passthroughComposerRunner(findings: CandidateFinding[]): Pick<LlmRunner, "runStructured"> {
   return {
     runStructured: async <T>() => ({
       summary: `Found ${findings.length} verified issues.`,

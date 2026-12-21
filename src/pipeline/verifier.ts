@@ -52,7 +52,7 @@ const EVIDENCE_RESOLUTION_LANE_MAX = 4;
 
 type VerifyOptions = {
   onToolResults?: import("../llm/llm-runner.js").LlmStructuredRequest<unknown>["onToolResults"];
-  runner: LlmRunner;
+  runner: Pick<LlmRunner, "runStructured">;
   promptBuilder: PromptBuilder;
   lensRegistry: LensRegistry;
   signal?: AbortSignal;
@@ -595,31 +595,41 @@ async function verifyCandidate(
   runtimeStats: VerificationRuntimeStats,
   packetResults: PacketReviewResult[]
 ): Promise<VerificationVerdict> {
-  const requestedSkillIds = candidate.producedBy.skillIds;
-  if (!Array.isArray(requestedSkillIds) || requestedSkillIds.some((id) => typeof id !== "string")) {
-    throw new CodegenieError("invalid_args", `candidate ${candidate.id} has malformed skill provenance`, {
-      context: { candidateId: candidate.id }
+  // Plan 150 (owner-approved option (a) + no-packet tweak): Stage 9 resolves
+  // its own falsePositives/safePatterns skills from the originating packet's
+  // lenses and language. When the packet is missing, no guidance is supplied.
+  // candidate.producedBy.skillIds remains provenance only.
+  const requestedSkillIds = Array.isArray(candidate.producedBy.skillIds) ? candidate.producedBy.skillIds : [];
+  const requestedLensIds = packet ? [...packet.lenses] : [];
+  const seenSkillIds = new Set<string>();
+  const originSkills = packet === undefined
+    ? []
+    : packet.lenses.flatMap((lensId) => opts.lensRegistry.skillsForLens(lensId)).filter((skill) => {
+      if (seenSkillIds.has(skill.id)) return false;
+      seenSkillIds.add(skill.id);
+      return true;
     });
-  }
-  const originSkills = opts.lensRegistry.skillsById(requestedSkillIds);
-  const language = packet?.language ?? candidateLanguageFromDiff(candidate, opts.diff);
-  const skills = skillsCompatibleWithLanguage(originSkills, language);
-  const knownIds = new Set(originSkills.map((skill) => skill.id));
+  const language = packet?.language;
+  const skills = packet === undefined ? [] : skillsCompatibleWithLanguage(originSkills, language);
   const applicableIds = new Set(skills.map((skill) => skill.id));
-  const droppedSkillIds = requestedSkillIds.filter((id) => !applicableIds.has(id));
+  const languageIncompatibleSkillIds = originSkills
+    .map((skill) => skill.id)
+    .filter((id) => !applicableIds.has(id));
+  const unknownLensIds = requestedLensIds.filter((lensId) => opts.lensRegistry.skillsForLens(lensId).length === 0);
   telemetry.event({
     stage: 9,
-    level: droppedSkillIds.length > 0 ? "warn" : "debug",
+    level: languageIncompatibleSkillIds.length > 0 || unknownLensIds.length > 0 ? "warn" : "debug",
     message: "verifier_skill_provenance",
     packetId: candidate.producedBy.packetId,
     workerId,
     data: {
       candidateId: candidate.id,
+      requestedLensIds,
       requestedSkillIds: [...requestedSkillIds],
       resolvedSkillIds: skills.map((skill) => skill.id),
-      droppedSkillIds,
-      unknownSkillIds: requestedSkillIds.filter((id) => !knownIds.has(id)),
-      languageIncompatibleSkillIds: requestedSkillIds.filter((id) => knownIds.has(id) && !applicableIds.has(id)),
+      droppedSkillIds: languageIncompatibleSkillIds,
+      unknownLensIds,
+      languageIncompatibleSkillIds,
       ...(language !== undefined ? { language } : {})
     }
   });
@@ -712,17 +722,6 @@ function buildSeverityRevision(
     applied,
     deltaLevels: SEVERITY_RANK[submitted] - SEVERITY_RANK[original]
   };
-}
-
-function candidateLanguageFromDiff(candidate: CandidateFinding, diff: UnifiedDiff | undefined): string | undefined {
-  if (diff === undefined) {
-    return undefined;
-  }
-  const candidatePaths = new Set([candidate.path, candidate.anchor?.path].filter((path): path is string => path !== undefined));
-  const languages = new Set(diff.files
-    .filter((file) => candidatePaths.has(file.path) || (file.oldPath !== undefined && candidatePaths.has(file.oldPath)))
-    .map((file) => file.language));
-  return languages.size === 1 ? [...languages][0] : undefined;
 }
 
 function verificationOriginContext(packet: ReviewPacket | undefined): string {
