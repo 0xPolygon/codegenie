@@ -109,12 +109,21 @@ describe("compact verifier revision expansion", () => {
   });
   it.each(["finalFinding", "findingUpdates"] as const)("uses the candidate's text for stand-ins in %s", key => {
     const input = { ...verdict(undefined), [key]: { ...VERIFIER_SUBMIT_EXAMPLE.finalFinding, title: "Reworded title",
-      failureMode: "x", whyThisMatters: "PLACEHOLDER", verification: " n/a " } };
+      failureMode: "x", whyThisMatters: "PLACEHOLDER", verification: " y " } };
     const normalized = normalizeVerifierSubmission(original, input)!;
     expect(normalized).toMatchObject({ removedFields: [], addedFields: [`${key}.failureMode`, `${key}.whyThisMatters`, `${key}.verification`],
       value: { [key]: { title: "Reworded title", failureMode: original.failureMode, whyThisMatters: original.whyThisMatters, verification: original.verification } } });
     expect(normalizeVerifierSubmission(original, normalized.value)).toBeUndefined();
     expect(input[key]).toMatchObject({ failureMode: "x" });
+  });
+  it.each(["Deadlock", "helper()", "TODO", "n/a"])("keeps the concise text %j", failureMode => {
+    const input = verdict({ failureMode });
+    expect(normalizeVerifierSubmission(original, input)).toBeUndefined();
+    expect(expandVerifierRevision(original, input).finalFinding?.failureMode).toBe(failureMode);
+  });
+  it.each(["x", " z ", "placeholder", "PLACEHOLDER", "IGNORE"])("treats %j as a stand-in", failureMode => {
+    const normalized = normalizeVerifierSubmission(original, verdict({ failureMode }))!;
+    expect(expandVerifierRevision(original, normalized.value as SubmitVerificationVerdict).finalFinding?.failureMode).toBe(original.failureMode);
   });
   it("asks a promoted investigation for its own text instead of accepting a stand-in", () => {
     const normalized = normalizeVerifierSubmission(promoted, verdict({ ...completion, failureMode: "x" }))!;

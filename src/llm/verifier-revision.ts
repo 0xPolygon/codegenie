@@ -50,11 +50,13 @@ export function canonicalizeVerifierRejection(value: unknown) {
 }
 
 const FINDING_TEXT_FIELDS = ["title", "failureMode", "whyThisMatters", "verification"] as const;
+// One character, or a stand-in word seen in recorded submissions. Anything else is
+// kept, because concise real text such as "Deadlock" must survive.
+const STAND_IN_TEXT = /^(?:.|placeholder|ignore)$/iu;
 
-// A one-word value such as "x" or "placeholder" is a stand-in, not finding text.
-// Resolve it before the draft is retained, or a repair that omits the field
-// would restore the stand-in. An ordinary finding keeps the candidate's text. A
-// promoted investigation loses the field, because it must state its own decision.
+// Resolve stand-ins before the draft is retained, or a repair that omits the field
+// would restore them. An ordinary finding keeps the candidate's text. A promoted
+// investigation loses the field, because it must state its own decision.
 function resolveStandInText(candidate: CandidateFinding, value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const effective = { ...value } as Record<string, unknown>;
@@ -66,7 +68,7 @@ function resolveStandInText(candidate: CandidateFinding, value: unknown) {
     const fields = { ...revision } as Record<string, unknown>;
     for (const field of FINDING_TEXT_FIELDS) {
       const text = fields[field];
-      if (typeof text !== "string" || !/^\S{1,12}$/u.test(text.trim()) || text === candidate[field]) continue;
+      if (typeof text !== "string" || !STAND_IN_TEXT.test(text.trim()) || text === candidate[field]) continue;
       if (promoted) delete fields[field];
       else fields[field] = candidate[field];
       changed.push(`${key}.${field}`);

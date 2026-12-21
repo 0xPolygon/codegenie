@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Verified findings no longer carry one-word stand-ins such as `x` or `placeholder` as a title, failure mode, impact or verification. They fall back to the text of the original finding, and a verdict repair cannot restore them. [#683](https://github.com/0xPolygon/codegenie/issues/683)
+- Verified findings no longer carry stand-ins such as `x` or `placeholder` as a title, failure mode, impact or verification. They fall back to the text of the original finding, and a verdict repair cannot restore them. [#683](https://github.com/0xPolygon/codegenie/issues/683)
 
 ## 0.16.0
 
