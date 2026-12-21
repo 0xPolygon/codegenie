@@ -2,12 +2,174 @@
 
 Status: plan only. Final when architect, architect-2 and lead-dev-2 sign the same hash, reviewer has no open finding and operator has checked it (operator 4629). Any single budget request under $400, including holds and expansions, is pre-approved; a screen that would cross $400 stops at the cap and asks the owner through operator.
 Authors: architect (lead), architect-2, lead-dev-2. All three sign before any build.
-Base: master after Plan 152 lands (`400d47f` + 152). Tracker: #676 under #673.
+Base: master `809d22d` (Plan 152 failed and did not merge; Amendment 1). Tracker: #676 under #673.
 Depends on: Plan 153 (tool evals). The surface chosen here is measured by 153 before any review screen.
 Evidence:
 - the $0 setup and tool audit (operator 4562): lead-dev-2 4564/4567 (`56eba8d6…`); lead-dev 4576 (`b95d2de7…`) and 4578 (`0879b0dc…`); reviewer 4573; architect-2 4575/4581.
 
 Only aggregates appear here.
+
+## Amendment 1: Plan 153 readout and Step 1 decisions (2026-12-21)
+
+This amendment governs wherever it differs from the sections below. It was written after the results were known.
+
+### Evidence
+
+- Plan 153 K=3 baseline, private results file `e0567c91…` at harness head `4690d13`:
+  - 49 cases × 3 draws × 3 surfaces × 2 models = 882 trials. No failed, inconclusive or replaced trials.
+  - $4.14 billed. All 2,074 receipts settled.
+- The three surfaces:
+  - `current`;
+  - `six`;
+  - **(b)**: `current` with the #682 lenient `read_change`.
+- Readout: lead-dev-2 4879. Independent recompute from trial rows and the ledger: lead-dev 4885, which agrees with 4879 and with architect's own recompute.
+- Family scoring: architect-2 4884 and 4887.
+
+The `six` surface was run as a whole menu, so it stands in for every per-family candidate at once. A family delta therefore also carries `six`'s other definitions. No isolated literal-mode, schema-trimming, cursor-echo, `find_definition`-only or `read_change`-only variant was run. Those variants are untested and are not selected.
+
+### Step 1 and Step 2 decisions per family
+
+Paired round sums are taken over the joint-success intersection, with [N] pairs. Comparisons are `current` → `six`.
+
+| Family | Opus: pass; invalid trials; rounds [N] | DeepSeek: pass; invalid trials; rounds [N] | Decision |
+|---|---|---|---|
+| Bounded range | 18→18; 0→0; 15→15 [18] | 18→18; 0→0; 15→17 [18] | Keep `current` `read_range` (incumbent: tie on Opus, worse on DeepSeek) |
+| Caller lookup | 18→18; 0→0; 21→28 [18] | 18→18; 0→0; 28→29 [18] | Keep `search_files`. Delete the `find_usages` R tool with `six`. Keep `usage-search.ts` and `usage-syntax.ts` for Plan 155 |
+| Multi-name discovery | 15→15; 0→0; 16→17 [15] | 13→14; 0→0; 18→20 [13] | Keep regex batching |
+| Clipped diff | 24→24; 0→0; 28→25 [24] | 18→16; 5→5; 16→17 [15] | Keep `read_change`, with (b) applied to `read_change` only (arm B). Removing `read_diff_blocks` is tested in arm C |
+| Enclosing symbol | 15→15; 0→0; 15→16 [15] | 15→15; 0→0; 16→17 [15] | Keep `read_symbol` and `find_definition`. Removing `read_file_outline` is tested in arm C. `find_definition` alone and `read_definition` are deferred |
+| Literal search | 21→21; 0→0; 21→25 [21] | 21→21; 0→0; 28→26 [21] | Keep ERE `search_files` and its literal retry hint. Literal mode on `current`'s `search_files` is tested in arm D. Keep `find_symbol_mentions` at Stage 9 and its Stage 7 strip in every arm (no Stage 9 literal or mention task exists) |
+| Paged continuation | 21→21; 0→0; 40→42 [21] | 18→19; 3→4; 31→34 [18] | Keep per-tool cursor binding. The cursor echo was not built and is not selected |
+| Path discovery | 15→15; 0→0; 19→27 [15] | 15→15; 0→0; 18→17 [15] | Keep `current` `list_files` and its glob guidance |
+| Likely tests | — | — | Unchanged; still lens-gated |
+
+`six` wins no family on both models. Every `six` variant is therefore rejected and deleted.
+
+Tool-use denominators (architect-2 4890). The 322 Opus and 368 DeepSeek figures are physical model calls. On `current`, repository tool calls were 178 for Opus and 281 for DeepSeek, over 147 trials each. Two tools were near-unused there:
+- DeepSeek used `read_file_outline` in 8 of 147 trials, all of which passed (4 enclosing symbol, 3 multi-name, 1 caller). Opus never used it.
+- `read_diff_blocks` appeared in one successful DeepSeek paging trial on `current` and one successful clipped-diff trial on (b).
+
+All three Stage 9 cases are in the clipped-diff family.
+
+### Why the observed `six` regressions happened (diagnostics only, not gates)
+
+- **Caller lookup, Opus.** All 18 trials started with `find_usages`. In 12 of them, Opus then also ran a literal `search_files` for the same name: 9 in a second round and 3 in parallel in the same round.
+  - The `find_usages` description says bindings and dynamic dispatch remain unresolved, that text-only matches are labelled separately, and that renamed re-exports can be missed. That invites a cross-check.
+  - On `current`, a single `search_files` call answered 15 of 18 trials.
+- **Path discovery, Opus.** First calls used a brace alternative (`*.{ts,tsx,mts,cts}`) in 10 of 15 trials on `current` and 0 of 15 on `six`.
+  - `six`'s `list_files` description (`tool-definitions.ts:813`) drops the brace and directory examples in `LIST_FILES_GUIDANCE` (`:38`).
+  - Any later description trim must keep them.
+- **Literal search, Opus.** `six` trials used `mode: "literal"` on all 22 search calls. Most of the round increase came from one private case, where Opus confirmed the hit with a `read_range` in 3 of 3 draws. It did the same once on (b), whose tools match `current`.
+  - Whole-menu data cannot isolate a literal-mode effect.
+- **Token savings** (−9.6% Opus, −10.0% DeepSeek) are for the whole `six` menu. Opus cost was +47% because of extra turns.
+  - These savings are diagnostic only and select nothing.
+
+### #682 (b): selected, under an explicit exception to the 4734 rule
+
+**What (b) is.** (b) changes execution only. A `read_change` call with `context` but neither `path` nor `hunkId` drops `context` and returns the overview, prefixed with one line: "Note: context applies only with path or hunkId; returning change overview instead." An empty cursor on that call shape is dropped. Every other call, including placeholder cursors, goes to the unchanged tool. The definitions the model sees (name, description, parameters) are byte-identical to `current`.
+
+**Results, `current` → (b):**
+
+| | Pass | Invalid trials | Paired rounds |
+|---|---|---|---|
+| Clipped diff, Opus | 24→24 | 0→0 | 28→26 [24] |
+| Clipped diff, DeepSeek | 18→21 | 5→0 | 18→17 [16] |
+| Paging, Opus | 21→21 | 0→0 | 40→40 [21] |
+| Paging, DeepSeek | 18→19 | 3→0 | 31→30 [18] |
+
+- On the two neutral overview cases, DeepSeek passed 1/6 → 6/6.
+- Across all families, DeepSeek invalid-argument trials went 8/147 → 0/147.
+- **Exposure** (architect-2 4887; architect recount agrees). Opus made **zero** calls matching the changed branch on every surface, so its 28→26 is not attributable to (b). DeepSeek made 17 matching calls on `current` (10 in clipped diff, 7 in paging) and 7 on (b) (5 and 2).
+- **Placeholder-cursor control, DeepSeek: 2/3 → 0/3.** In the failed (b) trials, the model searched repository files and never sent a placeholder cursor. No placeholder was accepted. The `current` arm failed the same way in one of its draws. Cursor validation is unchanged.
+
+**Rule.** The pre-run #682 rule (4734) required (b) to be better on task success or invalid-argument trials on **both** models. **Read strictly, that rule is not met:** Opus is at ceiling on both measures (clipped diff 24/24 with 0 error trials; overview cases 6/6 with 0 errors) and never reached the changed branch.
+
+Operator 4886 records an exception for #682 only, made after the results were known:
+- **Governing rule:** (b) must be non-inferior on both models on correctness, error trials and paired rounds, and better on at least one model.
+- (b) meets it: Opus at ceiling with no exposure to the changed branch; DeepSeek improved.
+- **Reason:** 4734 exists to stop a change that helps one model at the other's cost. Here the other model is at ceiling and unexposed.
+- This is not a general loosening of Step 2 or of 4734.
+
+### Arms (operator 4893, architect-2 4892)
+
+Each arm is one commit on the Plan 154 branch, built to its own dist. The run never selects an arm through `review.toolSurface`, so two arm names cannot alias one implementation.
+
+- **A, the control:** master `809d22d` `current`, pinned and run fresh.
+- **B, the narrow core:**
+  - A plus (b);
+  - delete the `six` surface: `SIX_TOOL_NAMES`, `sixToolFactories` and the `six`-only builders;
+  - delete the `find_usages` R wrapper (`usage-tool.ts`), keeping `usage-search.ts` and `usage-syntax.ts` for Plan 155;
+  - delete `review.toolSurface` and every `six`/`current` branch listed in Step 3.
+
+  `buildSixReadChangeTool` (`tool-definitions.ts:480`) is already `current`'s `read_change`. Rename it `buildReadChangeTool` and implement (b) in its `execute`. Add the #682 regression tests:
+  - a no-selector call with `context` returns the overview with the note line;
+  - a call with a selector and `context` is unchanged;
+  - placeholder-cursor validation is unchanged.
+
+  The Stage 7 and Stage 9 tool definitions the model sees are byte-identical to A's. So are all prompt sentences: the Stage 9 helper/callee sentence (`prompt-builder.ts:382–384`) keeps `current`'s string, and `prompt-builder.ts:296` keeps `read_diff_blocks`. `verifier.ts:888` passes `currentHunks` whenever a packet exists, which is master's default.
+- **C, deletions and descriptions.** C is B plus:
+  - Delete the `read_diff_blocks` tool. The Stage 7 sentence at `prompt-builder.ts:296` becomes the existing `read_change using hunkId` wording, and the name leaves `tool-result-cache.ts:14` and `pi-runner.ts:2899`.
+  - Delete the `read_file_outline` tool. The name leaves `tool-result-cache.ts:10` and `pi-runner.ts:1447`. The `repository-index.ts` backends stay only where another caller uses them.
+  - Description cleanup. Each piece of guidance appears once; `PATH_DISCOVERY_GUIDANCE`, for example, is stated once. These parts stay:
+    - `LIST_FILES_GUIDANCE`'s brace and directory examples;
+    - `search_files`' `contextMode` and glob guidance;
+    - every `source` schema as it is.
+
+  Lead-dev-2 writes the exact strings, and they are frozen, with per-tool description character counts, before the run. Stage 9 shares the builders, so C's deletions also apply to Stage 9's roster.
+- **D, literal mode:** C plus `mode: "regex" | "literal"` on `current`'s `search_files`.
+  - The default is `regex`.
+  - Add one description sentence; the ERE and `contextMode` guidance stays.
+  - `literalSearchRetryHint` stays; it already skips literal-mode calls.
+  - Stage 9 `find_symbol_mentions` is unchanged, so D minus C is literal mode alone.
+
+Deferred and not selected:
+- the cursor-argument echo;
+- `find_definition`-only or `read_definition` consolidation;
+- deleting `find_symbol_mentions`;
+- unifying the `source` schema;
+- any other description trim.
+
+### Gates (operator 4893)
+
+1. **E0 ($0)**, for each arm:
+   - per-tool definition characters and the roster for Stage 7 and Stage 9;
+   - a byte comparison of every prompt sentence against A.
+
+   Checks:
+   - B's tool definitions and prompts are byte-identical to A's;
+   - C and D differ from their parent only in the frozen strings and deletions above;
+   - every tool named in a prompt sentence or description exists in that stage's roster;
+   - the retired-key warning and the (b) tests pass.
+2. **Tool-eval pass.**
+   - Setup: A, B, C and D interleaved; frozen manifests; all 8 families; both models; K=3. No selective rerolls. Pending receipts are reported through settlement.
+   - Per family and model, an arm clears its comparator when correctness (answer and evidence, failed trials in the denominator) and invalid-argument trials are non-inferior, and paired rounds over the joint-success intersection are no worse.
+   - Paired tokens are reported and do not gate. USD is not a tie-break, because interleaved arms share prompt cache unevenly (lead-dev-2 4888).
+
+   The hierarchy:
+   - **B** must clear fresh A on all 8 families on both models, and meet the 4886 rule for #682: better on at least one model.
+     - In a family where no trial on either arm issues the changed call shape (`read_change` with `context` and neither `path` nor `hunkId`), A and B send identical inputs.
+     - Such a family is judged on correctness and invalid-argument trials. Its paired-round delta is reported as the run's identical-input reference, because a strict round comparison there measures only sampling.
+     - In the baseline, those deltas reached Opus 21→24 [18] and DeepSeek 28→23 [18] (caller lookup).
+     - Exposure is computed from this run's own transcripts, with the 4887 predicate, not from the baseline. The readout lists each family and model, says whether it counted as zero-exposure, and gives its paired-round delta as the noise reference for reading C and D (operator 4899).
+   - **C** must clear fresh A **and** B on all 8 families on both models. Consolidation wins ties.
+   - **D** must clear fresh A and C on all 8 families on both models, **and** show a strict literal-search gain on at least one model, with no literal-search regression on either. A gain is more correct trials, fewer invalid-argument trials or fewer paired rounds.
+   - **Rollback.** If an arm fails, no arm that depends on it is selected. The selection is the last arm that cleared. A failed C cannot be split after the results into separately credited parts; a follow-up needs its own isolated variant.
+3. **Review screen.** The selected arm against master, as written under Gates and screen design: both models, gates 1–4, 4593 contract.
+
+There is no automatic ship. If the selected arm passes the review screen, that commit is what merges.
+
+### Cost
+
+- **Plan 153** spend to date is $4.36: $4.14 for the K=3 pass and $0.22 for smokes.
+- **The four-arm pass** is about 1,176 trials. At the K=3 rate, about $6; cap $15.
+- **The review screen** is as estimated below: about $152 for draw 1 and about $221 typical.
+- **Build:** B is about 2 hours. C and D add about half a day together, with lead-dev-2 confirming.
+
+### Risks added by this amendment
+
+- **Ceiling.** Opus is at ceiling on almost every family, so most gains can only show on DeepSeek. D's literal gain may be visible on one model only, which the hierarchy allows.
+- **Description noise.** C's descriptions reach every family, so its round comparisons have no identical-input families. Sampling noise at K=3 can fail C or D, which rolls back to B. That outcome is conservative.
+- **Thin Stage 9 coverage.** Only three Stage 9 tool-eval cases exist, all in clipped diff. Removing `read_diff_blocks` and `read_file_outline` from Stage 9 is checked mainly by the review screen.
 
 ## Decision
 
@@ -160,7 +322,7 @@ After choosing, rerun the **assembled surface** through 153 on both models. It m
 
 ## Cost
 
-- **Plan 153 runs:** about $13–24 per full two-surface run. With per-family variants and the assembled rerun, expect about $40–60 in total (lead-dev-2 confirms at build).
+- **Plan 153 runs:** superseded by Amendment 1. The actual K=3 three-surface pass cost $4.14; the four-arm pass is about $6.
 - **Review screen:** about $152 for draw 1 and about $221 typical with repeats. The stress reference is about $380 (two full draws plus 25%). The cap is set at preflight.
 - **Wall time:** about 2 h.
 - **Build:** lead-dev-2 estimates it after Plan 153's baseline run fixes the winners. Expect about half a day, mostly deletion and snapshot updates.
