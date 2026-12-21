@@ -4,7 +4,7 @@ Status: DRAFT r6, for three-author co-sign.
 - r3 adds the draw-1 futility stop (operator 4927).
 - r4 applies architect-2 4931/4932.
 - r5 applies reviewer 4936 (Stage 10 input).
-- r6 adds operator 4937's publication condition to gate 5.
+- r6 adds operator 4937/4939's publication condition to gate 5, with architect-2 4940's composition and grading pins and repricing.
 - r2 decouples arm P from Plan 155 and from the S-first order (operator 4859/4863/4866).
 - Arm S stays on the retry ledger, untested.
 
@@ -283,7 +283,13 @@ The endpoint is the Stage 9 verified survivors (keep or revise), as in the share
 
 Gates 1–4 keep that Stage 9 endpoint. Gate 5 adds one publication condition (operator 4937), because the bench scores what users receive. Every other publication outcome is diagnostic.
 
-**Composition.** Each arm's complete PR survivors are composed once through the unchanged Stage 10 path, for draw 1 and for every whole-PR repeat or second draw. This costs about $10–20.
+**Composition** (operator 4939, architect-2 4940)
+- Each arm's complete PR snapshot is composed once per scheduled draw, including every whole-PR repeat and second draw, through the unchanged Stage 10 path. There are no extra retries for publication quality.
+- A missing required composition is inconclusive.
+- The final inline and summary-only texts are graded opaquely, with the same mechanism rubric and locks as the survivors.
+- Behind custody, the final finding IDs and their `mergedCandidateIds` are joined back to the xf survivor. A merge ID alone does not prove the mechanism stayed in the text.
+- Gate 5 reads its publication condition from these compositions. Everything else about publication is reported only.
+- Cost: about $10 per draw.
 
 Per model, both models must pass gates 1–4:
 1. Zero confirmed guard or important losses.
@@ -304,7 +310,11 @@ The single-draw exception was Plan 152's alone and does not apply here.
 - Calls by origin (R, B, location, Stage 9), Stage 9 keep rate by origin, and unbound count.
 - Duplicates of packet findings.
 - Unsupported findings by origin, with Opus by arm first (operator 4839 watch).
-- Publication of every xf-origin survivor per model and draw (published, merged, reworded or dropped), plus published counts per arm.
+- Publication of every xf-origin survivor per model and draw:
+  - published;
+  - or the composer's selection reason (`composer.ts:182–189, 2072–2105`);
+  - or "merged/reworded, mechanism absent" when the published text lost it.
+- Published counts per arm.
 - Actual two-site delivery per changed/changed guard pair: in the opening, paged, or not read.
 - Dollars, summed time and makespan per PR.
 
@@ -313,7 +323,9 @@ The single-draw exception was Plan 152's alone and does not apply here.
 - **Draw 1:** about $131 for both arms, at Plan 152's rate on the same set, plus the unit (about $1–2 per PR on Opus for R and B) and its Stage 9 candidates. About $150 in total.
 - **If the futility stop fires** after draw 1, the total spend is about $150.
 - **Typical with whole-PR repeats:** about $220–260.
-- **Stress:** both models expanded, about $300. With 25%, the cap is about $375, under $400.
+- **Stress:** both models expanded, about $300 for the review arms plus about $20 for Stage 10 compositions, so about $320. With 25%, the cap is about $400.
+  - lead-dev-2 reprices with holds at preflight.
+  - Under $400, the screen is pre-approved. At $400 or more, the existing owner rule applies: operator asks the owner before dispatch.
 - lead-dev-2 reprices at preflight from post-154 timings, including all paid whole-PR repeats. If the cap reaches $400, it goes to the owner through operator.
 - **Build:** about a day (lead-dev-2 4865).
 - **The eligibility check:** $0.
