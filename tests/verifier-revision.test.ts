@@ -107,6 +107,26 @@ describe("compact verifier revision expansion", () => {
     expect(() => expandVerifierRevision(promoted, repair.merge({ findingUpdates: { severity: "low" } }) as SubmitVerificationVerdict))
       .toThrow("findingUpdates.failureMode");
   });
+  it.each(["finalFinding", "findingUpdates"] as const)("uses the candidate's text for stand-ins in %s", key => {
+    const input = { ...verdict(undefined), [key]: { ...VERIFIER_SUBMIT_EXAMPLE.finalFinding, title: "Reworded title",
+      failureMode: "x", whyThisMatters: "PLACEHOLDER", verification: " n/a " } };
+    const normalized = normalizeVerifierSubmission(original, input)!;
+    expect(normalized).toMatchObject({ removedFields: [], addedFields: [`${key}.failureMode`, `${key}.whyThisMatters`, `${key}.verification`],
+      value: { [key]: { title: "Reworded title", failureMode: original.failureMode, whyThisMatters: original.whyThisMatters, verification: original.verification } } });
+    expect(normalizeVerifierSubmission(original, normalized.value)).toBeUndefined();
+    expect(input[key]).toMatchObject({ failureMode: "x" });
+  });
+  it("asks a promoted investigation for its own text instead of accepting a stand-in", () => {
+    const normalized = normalizeVerifierSubmission(promoted, verdict({ ...completion, failureMode: "x" }))!;
+    expect(normalized).toMatchObject({ removedFields: ["findingUpdates.failureMode"], addedFields: [] });
+    expect(promotedCompletionIssues(promoted, normalized.value)).toEqual([{ path: "findingUpdates.failureMode", kind: "missing" }]);
+  });
+  it("keeps stand-in and assessment changes in one normalization record", () => {
+    const normalized = normalizeVerifierSubmission({ ...original, suggestedFix: "Check for empty input." }, { ...verdict({ failureMode: "x" }),
+      suggestionAssessments: { suggestedFix: { status: "unverified", rationale: "Not checked." } } });
+    expect(normalized).toMatchObject({ addedFields: ["findingUpdates.failureMode", "suggestionAssessments.suggestedFix.suggestionText"],
+      value: { findingUpdates: { failureMode: original.failureMode } } });
+  });
   it("validates the entire merged finding, not just the updates", () => {
     const invalidOriginal = { ...original, failureMode: "" };
     expect(() => expandVerifierRevision(invalidOriginal, verdict({ title: "Updated" }))).toThrow();

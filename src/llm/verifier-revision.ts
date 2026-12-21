@@ -49,17 +49,46 @@ export function canonicalizeVerifierRejection(value: unknown) {
   return { value: effective, removedFields, reason: "reject_revision_fields_inapplicable" };
 }
 
+const FINDING_TEXT_FIELDS = ["title", "failureMode", "whyThisMatters", "verification"] as const;
+
+// A one-word value such as "x" or "placeholder" is a stand-in, not finding text.
+// Resolve it before the draft is retained, or a repair that omits the field
+// would restore the stand-in. An ordinary finding keeps the candidate's text. A
+// promoted investigation loses the field, because it must state its own decision.
+function resolveStandInText(candidate: CandidateFinding, value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const effective = { ...value } as Record<string, unknown>;
+  const promoted = candidate.provenance?.source === "uncertainty_promotion";
+  const changed: string[] = [];
+  for (const key of ["finalFinding", "findingUpdates"]) {
+    const revision = effective[key];
+    if (!revision || typeof revision !== "object" || Array.isArray(revision)) continue;
+    const fields = { ...revision } as Record<string, unknown>;
+    for (const field of FINDING_TEXT_FIELDS) {
+      const text = fields[field];
+      if (typeof text !== "string" || !/^\S{1,12}$/u.test(text.trim()) || text === candidate[field]) continue;
+      if (promoted) delete fields[field];
+      else fields[field] = candidate[field];
+      changed.push(`${key}.${field}`);
+    }
+    effective[key] = fields;
+  }
+  if (!changed.length) return undefined;
+  return { value: effective, removedFields: promoted ? changed : [], addedFields: promoted ? [] : changed, reason: "finding_stand_in_text_resolved" };
+}
+
 // Bind omitted assessment text while the trusted draft is first normalized,
 // before retaining it for repair. A later patch changing only the suggestion
 // must not silently transfer an old assessment to the new text.
 export function normalizeVerifierSubmission(candidate: CandidateFinding, value: unknown) {
-  const rejection = canonicalizeVerifierRejection(value);
-  const effective = rejection?.value ?? value;
-  if (!effective || typeof effective !== "object" || Array.isArray(effective)) return rejection;
+  const resolved: { value: Record<string, unknown>; removedFields: string[]; addedFields?: string[]; reason: string } | undefined =
+    canonicalizeVerifierRejection(value) ?? resolveStandInText(candidate, value);
+  const effective = resolved?.value ?? value;
+  if (!effective || typeof effective !== "object" || Array.isArray(effective)) return resolved;
   const input = effective as Record<string, unknown>;
   const revisions = [input.findingUpdates, input.finalFinding].filter(revision => revision !== undefined);
   const supplied = input.suggestionAssessments;
-  if (!supplied || typeof supplied !== "object" || Array.isArray(supplied)) return rejection;
+  if (!supplied || typeof supplied !== "object" || Array.isArray(supplied)) return resolved;
   const assessments = { ...supplied } as Record<string, unknown>;
   const addedFields: string[] = [];
   let ambiguous = false;
@@ -88,8 +117,8 @@ export function normalizeVerifierSubmission(candidate: CandidateFinding, value: 
     }
   }
   return addedFields.length || ambiguous ? { value: { ...input, suggestionAssessments: assessments },
-    removedFields: rejection?.removedFields ?? [], addedFields,
-    reason: ambiguous ? "verifier_assessment_target_ambiguous" : "verifier_assessment_text_bound" } : rejection;
+    removedFields: resolved?.removedFields ?? [], addedFields: [...(resolved?.addedFields ?? []), ...addedFields],
+    reason: ambiguous ? "verifier_assessment_target_ambiguous" : "verifier_assessment_text_bound" } : resolved;
 }
 
 // Whitelist schema fields so internal identity/provenance can never be patched.
