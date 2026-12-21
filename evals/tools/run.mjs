@@ -221,48 +221,59 @@ function wrapLenientReadChangeTool(tool) {
 
 /**
  * Build a pinned RepositoryIndex and Stage 7/9 RepositoryToolDefinitions for a case + surface.
+ * When repoIndexCache is provided, immutable (repoPath, base, head) RepositoryIndex instances
+ * are reused across cases and surfaces (matching production's single index per PR) so web-tree-sitter
+ * WASM linear memory is not exhausted by building hundreds of duplicate indexes in one process.
  */
-export async function buildCaseEnvironment(caseDef, surface, dist) {
+export async function buildCaseEnvironment(caseDef, surface, dist, repoIndexCache = null) {
   const { configMod, diffMod, gitMod, pktBuilderMod, repoIdxMod, toolDefsMod } = dist;
   const underlyingSurface = surface === 'current_lenient_read_change' ? 'current' : surface;
-  const git = gitMod.createGitClient(caseDef.repoPath);
-  const baseSha = caseDef.base ?? caseDef.head;
-  const rawDiff = caseDef.base
-    ? execFileSync('git', [
-        '-C', caseDef.repoPath,
-        '-c', 'core.quotepath=off', '-c', 'diff.mnemonicPrefix=false',
-        'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=3',
-        '--find-renames', '--find-copies', '--diff-algorithm=myers',
-        '--src-prefix=a/', '--dst-prefix=b/', caseDef.base, caseDef.head, '--'
-      ], {
-        encoding: 'utf8',
-        maxBuffer: 32 * 1024 * 1024
-      })
-    : '';
-  const diff = rawDiff ? diffMod.parseDiff(rawDiff) : { files: [] };
-
-  const resolved = {
-    mode: 'commit_range',
-    repoRoot: caseDef.repoPath,
-    baseRef: baseSha,
-    headRef: caseDef.head,
-    baseSha,
-    headSha: caseDef.head,
-    effectiveMergeBase: baseSha,
-    rawDiff,
-    commits: []
-  };
   const cfg = structuredClone(configMod.defaultConfig);
   cfg.review.toolSurface = underlyingSurface;
 
-  const repoIndex = await repoIdxMod.buildRepositoryIndex(
-    resolved,
-    diff.files,
-    [],
-    cfg,
-    makeNullTelemetry(dist),
-    { git }
-  );
+  const indexKey = `${caseDef.repoPath}\0${caseDef.base ?? ''}\0${caseDef.head}`;
+  let shared = repoIndexCache?.get(indexKey);
+  if (!shared) {
+    const git = gitMod.createGitClient(caseDef.repoPath);
+    const baseSha = caseDef.base ?? caseDef.head;
+    const rawDiff = caseDef.base
+      ? execFileSync('git', [
+          '-C', caseDef.repoPath,
+          '-c', 'core.quotepath=off', '-c', 'diff.mnemonicPrefix=false',
+          'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=3',
+          '--find-renames', '--find-copies', '--diff-algorithm=myers',
+          '--src-prefix=a/', '--dst-prefix=b/', caseDef.base, caseDef.head, '--'
+        ], {
+          encoding: 'utf8',
+          maxBuffer: 32 * 1024 * 1024
+        })
+      : '';
+    const diff = rawDiff ? diffMod.parseDiff(rawDiff) : { files: [] };
+
+    const resolved = {
+      mode: 'commit_range',
+      repoRoot: caseDef.repoPath,
+      baseRef: baseSha,
+      headRef: caseDef.head,
+      baseSha,
+      headSha: caseDef.head,
+      effectiveMergeBase: baseSha,
+      rawDiff,
+      commits: []
+    };
+    const indexCfg = structuredClone(configMod.defaultConfig);
+    const repoIndex = await repoIdxMod.buildRepositoryIndex(
+      resolved,
+      diff.files,
+      [],
+      indexCfg,
+      makeNullTelemetry(dist),
+      { git }
+    );
+    shared = { rawDiff, diff, repoIndex };
+    repoIndexCache?.set(indexKey, shared);
+  }
+  const { rawDiff, diff, repoIndex } = shared;
 
   const searchScopePaths = caseDef.assignment
     ? { head: [caseDef.assignment.path], base: [caseDef.assignment.path] }
@@ -648,9 +659,9 @@ export async function executeTrial({
  * Preflight a paged_continuation case through the actual production tool AND result packer
  * at env.budget.maxDiscoveryResultChars to verify page 1 omits the target fact and emits a cursor.
  */
-export async function preflightContinuationCase(caseDef, surface, dist) {
+export async function preflightContinuationCase(caseDef, surface, dist, repoIndexCache = null) {
   if (!caseDef.continuationPreflight) return { ok: true, skipped: true };
-  const env = await buildCaseEnvironment(caseDef, surface, dist);
+  const env = await buildCaseEnvironment(caseDef, surface, dist, repoIndexCache);
   const { tool: toolName, args, expectedOmittedFact } = caseDef.continuationPreflight;
   const tool = env.tools.find((t) => t.name === toolName);
   if (!tool) return { ok: false, reason: `tool_not_on_surface:${toolName}` };
@@ -778,16 +789,18 @@ async function main() {
     repoMap: opts.repoMap
   });
 
+  const repoIndexCache = new Map();
+
   if (opts.dryRun) {
     globalThis.fetch = () => { throw new Error('Network calls are forbidden in --dry-run mode'); };
     const envDigests = {};
     const preflights = [];
     for (const surface of opts.surfaces) {
-      const sampleEnv = await buildCaseEnvironment(cases[0], surface, dist);
-      envDigests[surface] = sampleEnv.surfaceDigest;
       for (const c of cases) {
+        const env = await buildCaseEnvironment(c, surface, dist, repoIndexCache);
+        envDigests[surface] ??= env.surfaceDigest;
         if (c.continuationPreflight) {
-          preflights.push({ caseId: c.id, surface, ...(await preflightContinuationCase(c, surface, dist)) });
+          preflights.push({ caseId: c.id, surface, ...(await preflightContinuationCase(c, surface, dist, repoIndexCache)) });
         }
       }
     }
@@ -843,7 +856,7 @@ async function main() {
   for (const surface of opts.surfaces) {
     for (const c of cases) {
       if (c.continuationPreflight) {
-        const pf = await preflightContinuationCase(c, surface, dist);
+        const pf = await preflightContinuationCase(c, surface, dist, repoIndexCache);
         assert(pf.ok, `Continuation preflight failed for ${c.id} on ${surface}: ${JSON.stringify(pf)}`);
       }
     }
@@ -858,11 +871,11 @@ async function main() {
     sems[spec.route] ??= new Semaphore(spec.concurrency);
   }
 
-  // Prebuild pinned case environments once per (case, surface)
+  // Prebuild pinned case environments once per (case, surface), reusing shared RepositoryIndex per (repo, base, head)
   const envCache = new Map();
   for (const c of cases) {
     for (const surface of opts.surfaces) {
-      envCache.set(`${c.id}|${surface}`, await buildCaseEnvironment(c, surface, dist));
+      envCache.set(`${c.id}|${surface}`, await buildCaseEnvironment(c, surface, dist, repoIndexCache));
     }
   }
 

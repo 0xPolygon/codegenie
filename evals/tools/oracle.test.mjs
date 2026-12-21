@@ -1270,3 +1270,24 @@ test('lead-dev 4739 live-path preflight: HTTP/1.1 fetcher, fake-upstream wire pi
   assert.equal(timeoutRes.replacedAttempts.length, 0);
   assert.equal(timeoutRes.trials.every((t) => t.inconclusive === false), true);
 });
+
+test('shared repoIndexCache builds all 42x3 environments cleanly without web-tree-sitter WASM OOM', async () => {
+  const repoIndexCache = new Map();
+  const surfaces = ['current', 'six', 'current_lenient_read_change'];
+  const uniqueKeys = new Set(loaded.cases.map((c) => `${c.repoPath}\0${c.base ?? ''}\0${c.head}`));
+  const built = [];
+  for (const c of loaded.cases) {
+    for (const surface of surfaces) {
+      built.push(await buildCaseEnvironment(c, surface, dist, repoIndexCache));
+    }
+  }
+  assert.equal(built.length, loaded.cases.length * surfaces.length);
+  assert.equal(repoIndexCache.size, uniqueKeys.size);
+  // Cached environment matches uncached surfaceDigest across all three surfaces
+  const sampleCase = caseById.get('cd-06-stage7-overview-empty');
+  for (const surface of surfaces) {
+    const cachedEnv = await buildCaseEnvironment(sampleCase, surface, dist, repoIndexCache);
+    const freshEnv = await buildCaseEnvironment(sampleCase, surface, dist);
+    assert.equal(cachedEnv.surfaceDigest, freshEnv.surfaceDigest);
+  }
+});
