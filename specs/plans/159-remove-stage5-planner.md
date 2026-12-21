@@ -18,7 +18,7 @@ Only aggregates appear here. "The private 8-PR set" is the external set used in 
 
 ## Amendment 1 (r3): draw 1 is the first pass (owner, 2026-12-21)
 
-This amendment governs wherever it differs from the sections below. It applies the owner's direction relayed in operator 5029, with architect-2 5030 and operator 5032. r2 applies reviewer 5043 as ruled in operator 5045, and architect-2 5037. r3 applies reviewer 5056.
+This amendment governs wherever it differs from the sections below. It applies the owner's direction relayed in operator 5029, with architect-2 5030 and operator 5032. r2 applies reviewer 5043 as ruled in operator 5045, and architect-2 5037. r3 applies reviewer 5056 as ruled in operator 5057.
 
 The owner: "first just check how we do in general and get a read, as a first pass, and if we want we can always do more evals on the same version."
 
@@ -53,7 +53,7 @@ Gates 2 and 3 use raw counts. Nothing is filtered by attribution.
   - zero changed-input-path losses of a published important or guard mechanism;
   - raw net published original ≥ 0;
   - distinct published unsupported findings ≤ A.
-- A publication loss exists only when A published the mechanism and B did not. If A did not publish it, there is no loss, whatever B's survivors hold.
+- A publication loss exists only when A published the mechanism and B did not. If A did not publish it, there is no loss, whatever B's survivors hold. A B survivor that neither arm published is reported as a diagnostic and not counted (operator 5057).
 - Given such a loss, when the mechanism is in B's draw-1 survivors it counts as a changed-input path, even if the packet inputs were identical. The readout does not claim the intent alone caused it, because pretrim and grouping run before composition (`composer.ts:107–108`).
 - Given such a loss, when the mechanism is not in B's draw-1 survivors, the Stage 9 path decides its class, as at gate 1.
 
