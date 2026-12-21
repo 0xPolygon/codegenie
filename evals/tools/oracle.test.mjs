@@ -3,18 +3,18 @@
  *
  * Drives scripted PiAiAdapter sessions through the REAL compiled production
  * createPiRunner().runText() + buildRepositoryToolDefinitions({ stage: 7 | 9 }) +
- * production tool result packer + real validateToolCall on `current`, `six`, and
- * harness-side candidate (b) `current_lenient_read_change`.
+ * production tool result packer + real validateToolCall on the shipped `current`
+ * tool surface (including Plan 154 Arm B #682 lenient `read_change`).
  *
  * Verifies:
  *  1. All 8 task families (42 tracked public cases) load cleanly with deterministic manifest digest and zero tool names in task wording.
- *  2. All 4 paged_continuation preflight cases pass packed-first-page preflight on `current` and `six`.
- *  3. 100% oracle positives pass (answer + post-packing evidence + metric 8 first-choice) across all 42 cases on `current` and `six` (84 trials).
+ *  2. All 4 paged_continuation preflight cases pass packed-first-page preflight on `current`.
+ *  3. 100% oracle positives pass (answer + post-packing evidence + metric 8 first-choice) across all 42 cases on `current` (42 trials).
  *  4. 100% explicit negatives fail closed (wrong answer, mirrored-module extra caller, wrong base/head revision,
  *     missing post-packing source delivery, empty absence check, changed-selector & corrupted-cursor taxonomy).
- *  5. Candidate (b) `current_lenient_read_change` vs incumbent (a) `current` in both Stage 7 and Stage 9:
- *     `{"context":"function"}` and `{"context":"function","cursor":""}` refuse on (a) and succeed with the one-line
- *     note on (b), while placeholder cursors (`"0"`, `"none"`, `{"context":"function","cursor":"0"}`) stay refused on BOTH.
+ *  5. Plan 154 Arm B (#682) shipped lenient `read_change` in both Stage 7 and Stage 9:
+ *     `{"context":"function"}` and `{"context":"function","cursor":""}` succeed with the one-line
+ *     note, while placeholder cursors (`"0"`, `"none"`, `{"context":"function","cursor":"0"}`) stay refused.
  *  6. External private `--extra-cases` directory loads cleanly alongside tracked public cases without mutating `manifestDigest`.
  *  7. Plan 153 r9 Metric 8 wrong-tool / no-tool / valid-alternate / wrong-args distinctions & paired-success round comparison.
  */
@@ -474,10 +474,10 @@ test('all 8 Plan 153 families (42 tracked public cases, 38-42 target) load with 
   }
 });
 
-test('all 4 paged_continuation preflight cases pass packed-first-page preflight on current and six', async () => {
+test('all 4 paged_continuation preflight cases pass packed-first-page preflight on current', async () => {
   const contCases = loaded.cases.filter((c) => c.continuationPreflight);
   assert.equal(contCases.length, 4, 'Expected 4 preflighted continuation cases');
-  for (const surface of ['current', 'six']) {
+  for (const surface of ['current']) {
     for (const c of contCases) {
       const pf = await preflightContinuationCase(c, surface, dist);
       assert.equal(pf.ok, true, `Preflight failed for ${c.id} on ${surface}: ${JSON.stringify(pf)}`);
@@ -487,9 +487,9 @@ test('all 4 paged_continuation preflight cases pass packed-first-page preflight 
   }
 });
 
-test('100% oracle positives pass through real production runner + packer on current and six (84 trials)', async () => {
+test('100% oracle positives pass through real production runner + packer on current (42 trials)', async () => {
   const allTrials = [];
-  for (const surface of ['current', 'six']) {
+  for (const surface of ['current']) {
     for (const c of loaded.cases) {
       const env = await buildCaseEnvironment(c, surface, dist);
       const adapter = makeScriptedAdapter(oraclePlanForCase(c, surface));
@@ -540,7 +540,7 @@ test('explicit negatives fail closed through production runner + packer', async 
   {
     const c = caseById.get('cl-02-mirrored-normalize-whitespace');
     const trial = await executeTrial({
-      caseDef: c, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
       adapter: makeScriptedAdapter((t) => t === 0
         ? { toolCalls: [{ name: 'read_range', arguments: { path: 'src/pipeline/planner.ts', startLine: 1465, endLine: 1506 } }] }
         : { text: 'src/pipeline/planner.ts:1469\nsrc/pipeline/planner.ts:1483\nsrc/pipeline/packet-builder.ts:626' })
@@ -672,30 +672,57 @@ test('explicit negatives fail closed through production runner + packer', async 
     assert.equal(defLookup.evidence.pass, false, 'find_definition cannot prove call-site absence');
     assert.equal(defLookup.pass, false);
 
-    // architect-2 4755: six find_usages scope:'tests' MUST fail; scope omitted / 'all' and literal search_files MUST pass
-    const sixTestsOnly = await executeTrial({
-      caseDef: c, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
-      adapter: makeScriptedAdapter((t) => t === 0
-        ? { toolCalls: [{ name: 'find_usages', arguments: { name: 'nonExistentLegacyVerifierHook', scope: 'tests', pathGlob: 'src/**' } }] }
-        : { text: 'none' })
+    // Checker-level absence rules for historical six surface remain covered via scoreTrial
+    const sixTestsOnly = scoreTrial({
+      caseDef: c,
+      surface: 'six',
+      model: FAKE_MODEL_SPEC.key,
+      answerText: 'none',
+      rounds: 1,
+      tokens: null,
+      toolTranscript: [{
+        id: 'tc-six-tests',
+        tool: 'find_usages',
+        args: { name: 'nonExistentLegacyVerifierHook', scope: 'tests', pathGlob: 'src/**' },
+        summary: { status: 'ok', truncated: false, degraded: false, deliveryStatus: 'empty', lookupStatus: 'not_found', resultChars: 80 },
+        visibleContent: 'No matches in the selected head scope.\n[tool meta: source: used head; delivery: empty]'
+      }]
     });
     assert.equal(sixTestsOnly.evidence.pass, false, 'find_usages scope:tests cannot prove src/** caller absence');
     assert.equal(sixTestsOnly.pass, false);
 
-    const sixFindUsagesAll = await executeTrial({
-      caseDef: c, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
-      adapter: makeScriptedAdapter((t) => t === 0
-        ? { toolCalls: [{ name: 'find_usages', arguments: { name: 'nonExistentLegacyVerifierHook', scope: 'all', pathGlob: 'src/**' } }] }
-        : { text: 'none' })
+    const sixFindUsagesAll = scoreTrial({
+      caseDef: c,
+      surface: 'six',
+      model: FAKE_MODEL_SPEC.key,
+      answerText: 'none',
+      rounds: 1,
+      tokens: null,
+      toolTranscript: [{
+        id: 'tc-six-all',
+        tool: 'find_usages',
+        args: { name: 'nonExistentLegacyVerifierHook', scope: 'all', pathGlob: 'src/**' },
+        summary: { status: 'ok', truncated: false, degraded: false, deliveryStatus: 'empty', lookupStatus: 'not_found', resultChars: 80 },
+        visibleContent: 'No matches in the selected head scope.\n[tool meta: source: used head; delivery: empty]'
+      }]
     });
     assert.equal(sixFindUsagesAll.evidence.pass, true, 'six find_usages scope:all must pass cl-03');
     assert.equal(sixFindUsagesAll.pass, true);
 
-    const sixLiteral = await executeTrial({
-      caseDef: c, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
-      adapter: makeScriptedAdapter((t) => t === 0
-        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook', mode: 'literal', pathGlob: 'src/**' } }] }
-        : { text: 'none' })
+    const sixLiteral = scoreTrial({
+      caseDef: c,
+      surface: 'six',
+      model: FAKE_MODEL_SPEC.key,
+      answerText: 'none',
+      rounds: 1,
+      tokens: null,
+      toolTranscript: [{
+        id: 'tc-six-lit',
+        tool: 'search_files',
+        args: { query: 'nonExistentLegacyVerifierHook', mode: 'literal', pathGlob: 'src/**' },
+        summary: { status: 'ok', truncated: false, degraded: false, deliveryStatus: 'empty', lookupStatus: 'not_found', resultChars: 80 },
+        visibleContent: 'No matches in the selected head scope.\n[tool meta: source: used head; delivery: empty]'
+      }]
     });
     assert.equal(sixLiteral.evidence.pass, true, 'six literal search_files must pass cl-03');
     assert.equal(sixLiteral.pass, true);
@@ -718,7 +745,7 @@ test('explicit negatives fail closed through production runner + packer', async 
     assert.equal(cursorOnlyAbsence.evidence.pass, false, 'Continuation-only cursor page cannot certify full absence');
 
     // Readout diagnostics: evidenceCreditByRoute (credited / attemptedTrials on absence trials) & answerPassEvidenceFailByCase (4753, 4755, 4760)
-    const diagAgg = aggregateResults([sixFindUsagesAll, sixLiteral, sixTestsOnly]);
+    const diagAgg = aggregateResults([sixFindUsagesAll, sixLiteral, sixTestsOnly].map((t) => ({ ...t, model: FAKE_MODEL_SPEC.key })));
     assert.deepEqual(diagAgg['oracle|caller_lookup|six'].evidenceCreditByRoute.find_usages, { credited: 1, attemptedTrials: 2, creditRate: 0.5 });
     assert.deepEqual(diagAgg['oracle|caller_lookup|six'].evidenceCreditByRoute.search_files, { credited: 1, attemptedTrials: 1, creditRate: 1 });
     assert.equal(diagAgg['oracle|caller_lookup|six'].answerPassEvidenceFailByCase['cl-03-absent-caller-control'], 1);
@@ -928,7 +955,7 @@ test('explicit negatives fail closed through production runner + packer', async 
   }
 });
 
-test('Plan 153/154 candidate (b) current_lenient_read_change vs incumbent (a) current across Stage 7 and Stage 9', async () => {
+test('Plan 154 Arm B (#682) shipped lenient read_change on current across Stage 7 and Stage 9', async () => {
   const overviewCases = [
     caseById.get('cd-06-stage7-overview-empty'),
     caseById.get('cd-04-stage9-overview-empty')
@@ -944,47 +971,34 @@ test('Plan 153/154 candidate (b) current_lenient_read_change vs incumbent (a) cu
   ];
 
   for (const c of overviewCases) {
-    const envIncumbent = await buildCaseEnvironment(c, 'current', dist);
-    const envLenient = await buildCaseEnvironment(c, 'current_lenient_read_change', dist);
-    assert.notEqual(envIncumbent.surfaceDigest, envLenient.surfaceDigest);
+    const envCurrent = await buildCaseEnvironment(c, 'current', dist);
 
-    // Context-without-selector shapes: REFUSED on incumbent (a), SUCCEED with one-line note on candidate (b).
+    // Context-without-selector shapes: SUCCEED natively on Arm B current with one-line note.
     for (const shape of lenientShapes) {
-      const incTrial = await executeTrial({
-        caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env: envIncumbent,
-        adapter: makeScriptedAdapter((t) => t === 0
-          ? { toolCalls: [{ name: 'read_change', arguments: shape }] }
-          : { text: '45' })
-      });
-      assert.equal(incTrial.pass, false, `Incumbent (a) must reject ${JSON.stringify(shape)} on ${c.id}`);
-      assert.equal(incTrial.hadInvalidArgsError, true);
-
       let capturedToolText = '';
       const lenTrial = await executeTrial({
-        caseDef: c, surface: 'current_lenient_read_change', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env: envLenient,
+        caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env: envCurrent,
         adapter: makeScriptedAdapter((t, res) => {
           if (t === 0) return { toolCalls: [{ name: 'read_change', arguments: shape }] };
           capturedToolText = res[0] ?? '';
           return { text: '45' };
         })
       });
-      assert.equal(lenTrial.pass, true, `Candidate (b) must pass ${JSON.stringify(shape)} on ${c.id}`);
+      assert.equal(lenTrial.pass, true, `Shipped #682 current must pass ${JSON.stringify(shape)} on ${c.id}`);
       assert.equal(lenTrial.hadInvalidArgsError, false);
-      assert(capturedToolText.includes('context applies only with path or hunkId'), 'Candidate (b) must include one-line context note');
+      assert(capturedToolText.includes('context applies only with path or hunkId'), 'Shipped #682 current must include one-line context note');
     }
 
-    // Placeholder cursor shapes: STILL REFUSED on BOTH incumbent (a) and candidate (b).
+    // Placeholder cursor shapes: STILL REFUSED on shipped current.
     for (const shape of stillRefusedPlaceholderShapes) {
-      for (const [surface, env] of [['current', envIncumbent], ['current_lenient_read_change', envLenient]]) {
-        const trial = await executeTrial({
-          caseDef: c, surface, modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env,
-          adapter: makeScriptedAdapter((t) => t === 0
-            ? { toolCalls: [{ name: 'read_change', arguments: shape }] }
-            : { text: '45' })
-        });
-        assert.equal(trial.pass, false, `${surface} must still refuse placeholder cursor ${JSON.stringify(shape)} on ${c.id}`);
-        assert.equal(trial.hadInvalidArgsError, true);
-      }
+      const trial = await executeTrial({
+        caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env: envCurrent,
+        adapter: makeScriptedAdapter((t) => t === 0
+          ? { toolCalls: [{ name: 'read_change', arguments: shape }] }
+          : { text: '45' })
+      });
+      assert.equal(trial.pass, false, `current must still refuse placeholder cursor ${JSON.stringify(shape)} on ${c.id}`);
+      assert.equal(trial.hadInvalidArgsError, true);
     }
   }
 });
@@ -1051,9 +1065,10 @@ test('Plan 153 r9 Metric 8 wrong-tool diagnostic and paired-success round compar
   // 3. Valid alternate route that actually advances toward evidence is exempt
   const ls1 = caseById.get('ls-01-toolbudget-call');
   const validAlt = await executeTrial({
-    caseDef: ls1, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+    caseDef: ls1, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
     adapter: makeScriptedAdapter((t) => {
-      if (t === 0) return { toolCalls: [{ name: 'find_usages', arguments: { name: 'toolBudget', pathGlob: 'src/pipeline/**' } }] };
+      if (t === 0) return { toolCalls: [{ name: 'read_range', arguments: { path: 'src/pipeline/packet-builder.ts', startLine: 525, endLine: 545 } }] };
+      if (t === 1) return { toolCalls: [{ name: 'read_range', arguments: { path: 'src/pipeline/packet-builder.ts', startLine: 3075, endLine: 3090 } }] };
       return { text: 'src/pipeline/packet-builder.ts:534\nsrc/pipeline/packet-builder.ts:3080' };
     })
   });

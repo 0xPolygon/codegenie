@@ -696,7 +696,7 @@ export async function preflightContinuationCase(caseDef, surface, dist, repoInde
 function parseCliArgs(argv) {
   const opts = {
     models: ['opus', 'deepseek'],
-    surfaces: ['current', 'six'],
+    surfaces: ['current'],
     arms: [],
     family: null,
     casesDir: DEFAULT_CASES_DIR,
