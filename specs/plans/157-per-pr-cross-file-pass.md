@@ -1,10 +1,11 @@
 # Plan 157: One cross-file pass per PR, for changes in different files that disagree (conditional)
 
-Status: DRAFT r6, for three-author co-sign.
+Status: DRAFT r7, for three-author co-sign.
 - r3 adds the draw-1 futility stop (operator 4927).
 - r4 applies architect-2 4931/4932.
 - r5 applies reviewer 4936 (Stage 10 input).
 - r6 adds operator 4937/4939's publication condition to gate 5, with architect-2 4940's composition and grading pins and repricing.
+- r7 composes the control arm on draw 1 only (operator 4942).
 - r2 decouples arm P from Plan 155 and from the S-first order (operator 4859/4863/4866).
 - Arm S stays on the retry ledger, untested.
 
@@ -284,12 +285,13 @@ The endpoint is the Stage 9 verified survivors (keep or revise), as in the share
 Gates 1–4 keep that Stage 9 endpoint. Gate 5 adds one publication condition (operator 4937), because the bench scores what users receive. Every other publication outcome is diagnostic.
 
 **Composition** (operator 4939, architect-2 4940)
-- Each arm's complete PR snapshot is composed once per scheduled draw, including every whole-PR repeat and second draw, through the unchanged Stage 10 path. There are no extra retries for publication quality.
+- The **treatment** arm's complete PR snapshot is composed once per scheduled draw, through the unchanged Stage 10 path: draw 1, every whole-PR repeat and any second draw. There are no extra retries for publication quality.
+- The **control** arm is composed on draw 1 only, for the published counts per arm (operator 4942).
 - A missing required composition is inconclusive.
 - The final inline and summary-only texts are graded opaquely, with the same mechanism rubric and locks as the survivors.
 - Behind custody, the final finding IDs and their `mergedCandidateIds` are joined back to the xf survivor. A merge ID alone does not prove the mechanism stayed in the text.
 - Gate 5 reads its publication condition from these compositions. Everything else about publication is reported only.
-- Cost: about $10 per draw.
+- Cost: about $10 for draw 1 (both arms), then about $5 per later draw (treatment only).
 
 Per model, both models must pass gates 1–4:
 1. Zero confirmed guard or important losses.
@@ -323,9 +325,9 @@ The single-draw exception was Plan 152's alone and does not apply here.
 - **Draw 1:** about $131 for both arms, at Plan 152's rate on the same set, plus the unit (about $1–2 per PR on Opus for R and B) and its Stage 9 candidates. About $150 in total.
 - **If the futility stop fires** after draw 1, the total spend is about $150.
 - **Typical with whole-PR repeats:** about $220–260.
-- **Stress:** both models expanded, about $300 for the review arms plus about $20 for Stage 10 compositions, so about $320. With 25%, the cap is about $400.
+- **Stress:** both models expanded, about $300 for the review arms plus about $15 for Stage 10 compositions, so about $315. With 25%, the cap is about $394.
   - lead-dev-2 reprices with holds at preflight.
-  - Under $400, the screen is pre-approved. At $400 or more, the existing owner rule applies: operator asks the owner before dispatch.
+  - If the repriced cap reaches $400, operator takes it to the owner before dispatch.
 - lead-dev-2 reprices at preflight from post-154 timings, including all paid whole-PR repeats. If the cap reaches $400, it goes to the owner through operator.
 - **Build:** about a day (lead-dev-2 4865).
 - **The eligibility check:** $0.
