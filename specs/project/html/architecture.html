@@ -2664,7 +2664,7 @@ constrained to the repo root.</p>
 <code>.codegenie/skills/</code> always load from the trusted local
 checkout (the user’s working copy), never from the PR head revision. If
 the PR under review modifies policy files (config or skills), that is
-surfaced to the planner as a risk signal and noted in the report.</p>
+recorded in the review dossier and noted in the report.</p>
 <p>Subprocess hygiene (GitClient/GitHubClient/tools contract): never
 invoke through a shell; always pass <code>--</code> before untrusted
 positional path/ref arguments; reject argument values matching

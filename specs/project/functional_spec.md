@@ -80,7 +80,7 @@ Behavior:
 - List codegenie's own prior review comments through `gh` for rerun duplicate avoidance (see Stage 11).
 - Fetch the PR head and base commits into the local repository through `gh` or git when they are not already present locally, and fail clearly when they cannot be fetched.
 - Compute changed files, commit metadata, commit messages/descriptions, and unified diff from local git whenever possible.
-- Include commit titles and commit descriptions across the reviewed range as planner input.
+- Include commit titles and commit descriptions across the reviewed range for the declared intent and intent signals.
 - Use the local repository for source inspection, diff mapping, and repository tooling, with source reads resolved against the reviewed base/head revisions through git plumbing.
 - Support posting inline GitHub comments only when `--post-github-comments` is passed.
 - Do not support GitLab in v1.
@@ -98,7 +98,7 @@ Behavior:
   - A local or remote `master` branch, if it exists.
   - A local or remote `main` branch, if it exists.
 - If no base branch can be resolved, fail with a clear error asking the user to pass `--base` or configure the default base branch.
-- Collect commit titles and commit descriptions across the reviewed range as planner input.
+- Collect commit titles and commit descriptions across the reviewed range for the declared intent and intent signals.
 - Prefer merge-base semantics for branch review so the reviewed diff matches pull-request-style changes.
 - Prefer branch interpretation for a single positional target that resolves as a branch. If the target does not resolve as a branch, fall back to single-commit review.
 - Allow `--base` with the single positional shorthand only when the target resolves as a branch; otherwise fail clearly and ask for `<base>...<head>` when the user intended explicit head/base review.
@@ -115,7 +115,7 @@ Behavior:
 - Resolve both refs locally and fail clearly if either ref is missing.
 - Compute the merge base between base and head.
 - Diff `mergeBase..head` so the output matches pull-request-style changes from base to head.
-- Collect commit titles and commit descriptions across `mergeBase..head` as planner input.
+- Collect commit titles and commit descriptions across `mergeBase..head` for the declared intent and intent signals.
 - Treat this as distinct from one-commit review: `codegenie review <commit>` reviews that single commit against its first parent, while `<base>...<head>` reviews the full merge-base comparison.
 - Do not attempt to post GitHub comments in v1 from explicit head/base mode.
 
@@ -127,7 +127,7 @@ Behavior:
 
 - With one positional target that does not resolve as a branch, review the changes introduced by that commit.
 - With two commits, review the range from the first commit to the second commit.
-- Collect commit titles and commit descriptions across the reviewed commit or range as planner input.
+- Collect commit titles and commit descriptions across the reviewed commit or range for the declared intent and intent signals.
 - Do not attempt to post GitHub comments in v1 from commit or commit-range mode.
 
 ## GitHub Action Mode
@@ -252,13 +252,13 @@ Stage 2 should filter or mark:
 - Mode-only files when v1 cannot review them usefully.
 - Deleted generated/vendor/lock/binary files when they match ordinary skip rules.
 
-Filtering decisions must be recorded in telemetry and surfaced in coverage summaries when they affect review completeness. Filtered files should not produce candidate findings, but their counts and paths may still be visible to the planner as review-scope facts.
+Filtering decisions must be recorded in telemetry and surfaced in coverage summaries when they affect review completeness. Filtered files should not produce candidate findings, but their counts and paths stay recorded in the review dossier as review-scope facts.
 
 Deleted reviewable source, test, config, migration, or documentation files should remain in scope by default. Preserve their old paths and line numbers for reviewing removed behavior. If deleted-file context cannot be reconstructed from local git or the diff, codegenie should mark the file as degraded or partially reviewed rather than pretending it was reviewed normally.
 
 ## Stage 3: File Classification
 
-File classification should be deterministic, narrow, and auditable by default. It should not require an LLM. The classifier runs on kept files only — skip decisions already happened in Stage 2 — and produces processing facts for the planner; it does not produce findings and should not try to infer business risk from a built-in keyword taxonomy.
+File classification should be deterministic, narrow, and auditable by default. It should not require an LLM. The classifier runs on kept files only — skip decisions already happened in Stage 2 — and produces processing facts for later stages; it does not produce findings and should not try to infer business risk from a built-in keyword taxonomy.
 
 Each kept file should receive a processing mode:
 
@@ -279,11 +279,11 @@ Each kept file should also receive reliable facts when available:
 
 The core classifier should not ship with hardcoded domain/risk keyword lists such as payments, auth, routes, or database. Those concerns belong in the reviewer's model reasoning, language/static signals, bundled or repo-owned skills, and explicit project configuration.
 
-`codegenie.toml` should allow teams to define path-based handling rules. For example, a team can mark `lib/payments/**` as `critical`, attach labels such as `payments` and `critical-path`, force whole-file or per-hunk review, or skip generated folders. Configured rules should be recorded in telemetry and used by the planner, but the labels are user-provided facts rather than codegenie-inferred risk truth.
+`codegenie.toml` should allow teams to define path-based handling rules. For example, a team can mark `lib/payments/**` as `critical`, attach labels such as `payments` and `critical-path`, force whole-file or per-hunk review, or skip generated folders. Configured rules should be recorded in telemetry and used by the review plan, but the labels are user-provided facts rather than codegenie-inferred risk truth.
 
 ## Stage 4: Syntax-Aware Changed-Symbol Extraction
 
-Changed-symbol extraction must be deterministic in v1. It should not call the LLM. It parses changed files locally, maps changed hunk lines to enclosing symbols, and emits compact per-hunk metadata for the planner and packet builder. The goal is to reduce token waste and improve review targeting, not to perform semantic proof.
+Changed-symbol extraction must be deterministic in v1. It should not call the LLM. It parses changed files locally, maps changed hunk lines to enclosing symbols, and emits compact per-hunk metadata for the packet builder. The goal is to reduce token waste and improve review targeting, not to perform semantic proof.
 
 Stage 4 should use tree-sitter where a grammar is available and fall back to simple line or regex-based detection when parsing is unavailable. Parser gaps should degrade the quality of packet context, not block the review.
 
@@ -983,7 +983,7 @@ Config trust partitioning:
 - Out-of-repo or provider-routing settings — `lenses.extraSkillPaths` outside the repo, `telemetry.runDir` / `cache.dir` outside the repo, and LLM provider/model/reasoning defaults — take effect only with user-level opt-in: a CLI flag, `~/.codegenie/settings.json`, or the user-scoped config file `~/.codegenie/config.toml` (all under `CODEGENIE_HOME`). Repo-config values for these are ignored with a warning.
 - Repo-config-relative paths are constrained to the repo root.
 
-Policy load revision: `codegenie.toml` and `.codegenie/skills/` always load from the trusted local checkout (the user's working copy), never from the PR head revision. If the PR under review modifies policy files (config or skills), that should be surfaced to the planner as a risk signal and noted in the report.
+Policy load revision: `codegenie.toml` and `.codegenie/skills/` always load from the trusted local checkout (the user's working copy), never from the PR head revision. If the PR under review modifies policy files (config or skills), that should be recorded in the review dossier and noted in the report.
 
 Subprocess hygiene for git, GitHub, and tool subprocess invocations:
 
