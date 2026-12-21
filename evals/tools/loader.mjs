@@ -91,9 +91,26 @@ function validateEvidenceEntry(entry, evidenceKind, caseId) {
     }
   } else if (evidenceKind === 'absence_checked') {
     if (entry.side !== 'head' && entry.side !== 'base') throw new Error(`Case ${caseId}: absence_checked requires side head|base`);
-    if (entry.pathPrefix !== undefined && typeof entry.pathPrefix !== 'string') throw new Error(`Case ${caseId}: absence_checked pathPrefix must be string`);
-    if (entry.query !== undefined && (typeof entry.query !== 'string' || !entry.query)) throw new Error(`Case ${caseId}: absence_checked query must be non-empty string`);
-    if (entry.glob !== undefined && (typeof entry.glob !== 'string' || !entry.glob)) throw new Error(`Case ${caseId}: absence_checked glob must be non-empty string`);
+    if (!entry.admissibleTools || typeof entry.admissibleTools !== 'object') {
+      throw new Error(`Case ${caseId}: absence_checked requires explicit admissibleTools per surface`);
+    }
+    for (const [surf, tools] of Object.entries(entry.admissibleTools)) {
+      if (!Array.isArray(tools) || tools.length === 0 || tools.some((t) => typeof t !== 'string' || !t)) {
+        throw new Error(`Case ${caseId}: absence_checked admissibleTools.${surf} must be a non-empty string array`);
+      }
+    }
+    if (!Array.isArray(entry.admissibleScopes) || entry.admissibleScopes.length === 0 || entry.admissibleScopes.some((s) => typeof s !== 'string')) {
+      throw new Error(`Case ${caseId}: absence_checked requires explicit admissibleScopes string array`);
+    }
+    if (entry.target !== undefined && (typeof entry.target !== 'string' || !entry.target)) {
+      throw new Error(`Case ${caseId}: absence_checked target must be non-empty string`);
+    }
+    if (entry.absentPathPrefix !== undefined && (typeof entry.absentPathPrefix !== 'string' || !entry.absentPathPrefix)) {
+      throw new Error(`Case ${caseId}: absence_checked absentPathPrefix must be non-empty string`);
+    }
+    if (!entry.target && !entry.absentPathPrefix) {
+      throw new Error(`Case ${caseId}: absence_checked requires target or absentPathPrefix`);
+    }
   } else if (evidenceKind === 'rejected_control') {
     if (entry.errorCode !== undefined && typeof entry.errorCode !== 'string') throw new Error(`Case ${caseId}: rejected_control errorCode must be string`);
   }

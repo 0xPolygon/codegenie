@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -721,21 +721,37 @@ async function resolveRealAdapterForModel(dist, modelSpec, apiKey, homeDir) {
   };
 }
 
+function canonicalizePath(targetPath) {
+  const abs = path.resolve(targetPath);
+  const tail = [];
+  let cur = abs;
+  while (!existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    tail.unshift(path.basename(cur));
+    cur = parent;
+  }
+  const realBase = existsSync(cur) ? realpathSync(cur) : cur;
+  return tail.length > 0 ? path.join(realBase, ...tail) : realBase;
+}
+
 /**
- * Validate live output directory (operator 4744): --out is mandatory for live runs and must
- * resolve outside the tracked repository root so private transcripts/ledgers never land in git.
+ * Validate live output directory (operator 4744, architect 4749, reviewer 4761): --out is mandatory
+ * for live runs and must resolve outside the canonical repository root (including through symlinks)
+ * so private transcripts/ledgers never land in git.
  */
 export function assertLiveOutDir(outDir, repoRoot = REPO_ROOT) {
   if (!outDir) {
     throw new Error('--out <dir> is required for live Plan 153 runs (choose a private directory outside the repository).');
   }
-  const resolvedOut = path.resolve(outDir);
-  const resolvedRepo = path.resolve(repoRoot);
-  const rel = path.relative(resolvedRepo, resolvedOut);
-  if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
-    throw new Error(`--out directory (${resolvedOut}) must be outside the repository root (${resolvedRepo}).`);
+  const canonicalOut = canonicalizePath(outDir);
+  const canonicalRepo = canonicalizePath(repoRoot);
+  const rel = path.relative(canonicalRepo, canonicalOut);
+  const isOutside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  if (!isOutside) {
+    throw new Error(`--out directory (${canonicalOut}) must be outside the repository root (${canonicalRepo}).`);
   }
-  return resolvedOut;
+  return canonicalOut;
 }
 
 async function main() {

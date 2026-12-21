@@ -11,5 +11,17 @@ expected:
   answer: none
   evidence:
     - side: head
-      pathPrefix: src/
-      query: nonExistentLegacyVerifierHook
+      target: nonExistentLegacyVerifierHook
+      admissibleTools:
+        current:
+          - search_files
+        six:
+          - search_files
+          - find_usages
+      admissibleScopes:
+        - ""
+        - "**"
+        - "**/*"
+        - "src/**"
+        - "src/**/*"
+      requireUsageScopeAll: true

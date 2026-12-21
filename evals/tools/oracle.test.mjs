@@ -615,15 +615,85 @@ test('explicit negatives fail closed through production runner + packer', async 
     assert.equal(siblingDir.evidence.pass, false, 'Sibling directory glob must fail absence check');
     assert.equal(siblingDir.pass, false);
 
-    // Legitimate wider scope (repo-wide search / ancestor glob) and safe regex alternation STILL pass!
-    const widerSearch = await executeTrial({
+    // Legitimate unscoped repo-wide exact search STILL passes!
+    const unscopedSearch = await executeTrial({
       caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
       adapter: makeScriptedAdapter((t) => t === 0
-        ? { toolCalls: [{ name: 'search_files', arguments: { query: '(otherMissingSym|nonExistentLegacyVerifierHook)' } }] }
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook' } }] }
         : { text: 'none' })
     });
-    assert.equal(widerSearch.evidence.pass, true, 'Legitimate repo-wide alternation search must still pass absence_checked');
-    assert.equal(widerSearch.pass, true);
+    assert.equal(unscopedSearch.evidence.pass, true, 'Legitimate unscoped repo-wide exact search must pass absence_checked');
+    assert.equal(unscopedSearch.pass, true);
+
+    // lead-dev 4752 / operator 4754: grouped alternation and definition lookups MUST fail closed
+    const groupedAlt = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: '(Other|nonExistentLegacyVerifierHook|Third)Suffix', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(groupedAlt.evidence.pass, false, 'Grouped alternation with suffix must fail closed');
+    assert.equal(groupedAlt.pass, false);
+
+    const defLookup = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'find_definition', arguments: { symbolName: 'nonExistentLegacyVerifierHook' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(defLookup.evidence.pass, false, 'find_definition cannot prove call-site absence');
+    assert.equal(defLookup.pass, false);
+
+    // architect-2 4755: six find_usages scope:'tests' MUST fail; scope omitted / 'all' and literal search_files MUST pass
+    const sixTestsOnly = await executeTrial({
+      caseDef: c, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'find_usages', arguments: { name: 'nonExistentLegacyVerifierHook', scope: 'tests', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(sixTestsOnly.evidence.pass, false, 'find_usages scope:tests cannot prove src/** caller absence');
+    assert.equal(sixTestsOnly.pass, false);
+
+    const sixFindUsagesAll = await executeTrial({
+      caseDef: c, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'find_usages', arguments: { name: 'nonExistentLegacyVerifierHook', scope: 'all', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(sixFindUsagesAll.evidence.pass, true, 'six find_usages scope:all must pass cl-03');
+    assert.equal(sixFindUsagesAll.pass, true);
+
+    const sixLiteral = await executeTrial({
+      caseDef: c, surface: 'six', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook', mode: 'literal', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(sixLiteral.evidence.pass, true, 'six literal search_files must pass cl-03');
+    assert.equal(sixLiteral.pass, true);
+
+    // Continuation-only proof (cursor present) cannot certify full absence (architect-2 4755)
+    const cursorOnlyAbsence = scoreTrial({
+      caseDef: c,
+      surface: 'current',
+      answerText: 'none',
+      rounds: 1,
+      tokens: null,
+      toolTranscript: [{
+        id: 'tc-cur',
+        tool: 'search_files',
+        args: { query: 'nonExistentLegacyVerifierHook', pathGlob: 'src/**', cursor: 'opaque-cursor-token' },
+        summary: { status: 'ok', truncated: false, degraded: false, deliveryStatus: 'empty', resultChars: 80 },
+        visibleContent: 'No matches in the selected head scope.\n[tool meta: source: used head; delivery: empty]'
+      }]
+    });
+    assert.equal(cursorOnlyAbsence.evidence.pass, false, 'Continuation-only cursor page cannot certify full absence');
+
+    // Readout diagnostics: evidenceCreditByRoute (credited / attemptedTrials on absence trials) & answerPassEvidenceFailByCase (4753, 4755, 4760)
+    const diagAgg = aggregateResults([sixFindUsagesAll, sixLiteral, sixTestsOnly]);
+    assert.deepEqual(diagAgg['oracle|caller_lookup|six'].evidenceCreditByRoute.find_usages, { credited: 1, attemptedTrials: 2, creditRate: 0.5 });
+    assert.deepEqual(diagAgg['oracle|caller_lookup|six'].evidenceCreditByRoute.search_files, { credited: 1, attemptedTrials: 1, creditRate: 1 });
+    assert.equal(diagAgg['oracle|caller_lookup|six'].answerPassEvidenceFailByCase['cl-03-absent-caller-control'], 1);
 
     // Exact-scope positive on pd-03 passes through scripted adapter
     const exactGlob = await executeTrial({
@@ -645,8 +715,8 @@ test('explicit negatives fail closed through production runner + packer', async 
     assert.equal(truncatedWiderGlob.evidence.pass, false, 'Truncated wider list_files cannot certify absence');
     assert.equal(truncatedWiderGlob.pass, false);
 
-    // Non-truncated wider ancestor glob DOES certify absence
-    const completeWiderGlob = scoreTrial({
+    // Non-empty wider ancestor glob fails pd-03 under 4756/4758 (requires genuinely empty delivery & exact allowed scopes)
+    const nonEmptyWiderGlob = scoreTrial({
       caseDef: pd3,
       surface: 'current',
       answerText: 'none',
@@ -656,12 +726,22 @@ test('explicit negatives fail closed through production runner + packer', async 
         id: 'tc-wide',
         tool: 'list_files',
         args: { glob: 'src/**' },
-        summary: { status: 'ok', truncated: false, degraded: false, resultChars: 120 },
+        summary: { status: 'ok', truncated: false, degraded: false, deliveryStatus: 'full', resultChars: 120 },
         visibleContent: 'Head tree 400d47fb, glob "src/**": 2 paths\n"src/a.ts"\n"src/b.ts"\n[tool meta: source: used head; delivery: full]'
       }]
     });
-    assert.equal(completeWiderGlob.evidence.pass, true, 'Non-truncated wider ancestor glob src/** must pass absence_checked');
-    assert.equal(completeWiderGlob.pass, true);
+    assert.equal(nonEmptyWiderGlob.evidence.pass, false, 'Non-empty wider listing must fail pd-03 per 4756/4758');
+    assert.equal(nonEmptyWiderGlob.pass, false);
+
+    // Call-paren suffix misses whitespace/non-call references and must fail cl-03 per architect-2 4758
+    const callParenSuffix = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook\\(', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(callParenSuffix.evidence.pass, false, 'Call-paren suffix must fail exact-target absence check per 4758');
+    assert.equal(callParenSuffix.pass, false);
 
     // lead-dev 4747: non-empty exact-target result MUST fail absence_checked (matches disprove absence)
     const nonEmptyExactQuery = scoreTrial({
@@ -707,6 +787,76 @@ test('explicit negatives fail closed through production runner + packer', async 
     });
     assert.equal(exactQueryPos.evidence.pass, true, 'Exact-target zero-result search must pass absence_checked');
     assert.equal(exactQueryPos.pass, true);
+
+    // architect-2 4750 reproductions:
+    // 1. Single-star "*" and bare directory "src/" do NOT cover recursive "src/**" under picomatch
+    const rootOnlyGlob = await executeTrial({
+      caseDef: pd3, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'list_files', arguments: { glob: '*' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(rootOnlyGlob.evidence.pass, false, 'Single-star "*" lists only root files and must fail pd-03');
+    assert.equal(rootOnlyGlob.pass, false);
+
+    for (const badScope of ['*', 'src', 'src/']) {
+      const badScopeSearch = await executeTrial({
+        caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+        adapter: makeScriptedAdapter((t) => t === 0
+          ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook', pathGlob: badScope } }] }
+          : { text: 'none' })
+      });
+      assert.equal(badScopeSearch.evidence.pass, false, `Non-recursive pathGlob ${JSON.stringify(badScope)} must fail cl-03`);
+      assert.equal(badScopeSearch.pass, false);
+    }
+
+    // Known-present negative (buildReviewPackets): "*" and "src/" return 0 matches under picomatch and MUST fail;
+    // "src/**" returns real matches and MUST ALSO fail!
+    const knownPresentCase = {
+      ...c,
+      id: 'cl-03-known-present-control',
+      expected: {
+        answer: 'none',
+        evidence: [{
+          side: 'head',
+          target: 'buildReviewPackets',
+          admissibleTools: c.expected.evidence[0].admissibleTools,
+          admissibleScopes: c.expected.evidence[0].admissibleScopes,
+          requireUsageScopeAll: true
+        }]
+      }
+    };
+    for (const [query, scope] of [
+      ['buildReviewPackets', '*'],
+      ['buildReviewPackets', 'src/'],
+      ['buildReviewPackets', 'src/**'],
+      [' buildReviewPackets ', 'src/**'],
+      ['buildReviewPackets', ' src/**']
+    ]) {
+      const kp = await executeTrial({
+        caseDef: knownPresentCase, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+        adapter: makeScriptedAdapter((t) => t === 0
+          ? { toolCalls: [{ name: 'search_files', arguments: { query, pathGlob: scope } }] }
+          : { text: 'none' })
+      });
+      assert.equal(kp.evidence.pass, false, `Known-present ${JSON.stringify(query)} with pathGlob ${JSON.stringify(scope)} must fail absence_checked`);
+      assert.equal(kp.pass, false);
+    }
+
+    // 2. search_files content search can NEVER establish file absence on pd-03 (requires list_files path inventory)
+    for (const badSearch of [
+      { query: 'noSuchFile_zzz', pathGlob: 'src/**' },
+      { query: 'unrelated', pathGlob: 'src/nonexistent_plan153/**' }
+    ]) {
+      const contentSearchForPathAbsence = await executeTrial({
+        caseDef: pd3, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+        adapter: makeScriptedAdapter((t) => t === 0
+          ? { toolCalls: [{ name: 'search_files', arguments: badSearch }] }
+          : { text: 'none' })
+      });
+      assert.equal(contentSearchForPathAbsence.evidence.pass, false, 'search_files cannot prove directory/file absence on pd-03');
+      assert.equal(contentSearchForPathAbsence.pass, false);
+    }
   }
 
   // 6. Changed-selector continuation refusal & taxonomy classification
@@ -918,10 +1068,19 @@ test('lead-dev 4739 live-path preflight: HTTP/1.1 fetcher, fake-upstream wire pi
   await assert.rejects(() => http1Fetch('http://example.com/api'), /Unexpected endpoint/);
   await assert.rejects(() => http1Fetch('https://example.com/api/v1/chat/completions'), /Unexpected endpoint/);
 
-  // 1b. Live --out directory is mandatory and must resolve outside repository root (operator 4744)
+  // 1b. Live --out directory is mandatory and must resolve outside canonical repository root, including via symlinks (4744, 4749, 4761)
   assert.throws(() => assertLiveOutDir(null), /--out <dir> is required/);
   assert.throws(() => assertLiveOutDir(path.join(process.cwd(), '.tool-eval-runs')), /must be outside the repository root/);
-  assert.equal(assertLiveOutDir(os.tmpdir()), path.resolve(os.tmpdir()));
+  assert.throws(() => assertLiveOutDir(path.join(process.cwd(), '..runs')), /must be outside the repository root/);
+  const tmpSymlinkHost = fs.mkdtempSync(path.join(os.tmpdir(), 'plan153-sym-'));
+  try {
+    const linkToRepo = path.join(tmpSymlinkHost, 'repo-link');
+    fs.symlinkSync(process.cwd(), linkToRepo, 'dir');
+    assert.throws(() => assertLiveOutDir(path.join(linkToRepo, 'private-output')), /must be outside the repository root/);
+    assert.equal(assertLiveOutDir(path.join(tmpSymlinkHost, 'real-outside')), path.join(fs.realpathSync(tmpSymlinkHost), 'real-outside'));
+  } finally {
+    fs.rmSync(tmpSymlinkHost, { recursive: true, force: true });
+  }
 
   // 2. Stage 9 vs Stage 7 budget parity
   const envS9 = await buildCaseEnvironment(caseById.get('cd-04-stage9-overview-empty'), 'current', dist);

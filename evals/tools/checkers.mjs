@@ -157,91 +157,38 @@ function observedSidesForRecord(rec) {
   return sides;
 }
 
-const ABSENCE_CHECK_TOOLS = ['search_files', 'find_usages', 'find_symbol_mentions', 'list_files', 'find_definition', 'read_definition'];
-
-/**
- * Normalize a recursive directory glob (e.g. "", "**", "src/", "src/**") to its covered directory
- * prefix (without leading/trailing slashes), or return null if the glob restricts filenames/extensions
- * (e.g. "src/*.ts", "src/**\/*.md") and therefore cannot prove general directory coverage.
- */
-function recursiveScopeDirectory(rawGlob) {
-  if (rawGlob === undefined || rawGlob === null) return '';
-  const trimmed = String(rawGlob).trim().replace(/^\.?\//u, '');
-  if (trimmed === '' || trimmed === '**' || trimmed === '**/*' || trimmed === '*') return '';
-  const stripped = trimmed.replace(/(?:\/\*\*\/\*|\/\*\*|\/\*|\/)+$/u, '');
-  // Reject remaining wildcards, brace/character classes, or filename/extension filters.
-  if (/[*?[\]{}]/u.test(stripped)) return null;
-  // If the original glob had a trailing single-level wildcard without "**" (e.g. "src/*.ts"),
-  // stripped already rejected "*.ts"; also reject "src/*" (single-level only, misses nested files).
-  if (/\/\*$/u.test(trimmed) && !/\/\*\*\/\*$/u.test(trimmed)) return null;
-  return stripped;
-}
-
-function scopeCoversPrefix(argGlob, requiredPrefix) {
-  const reqDir = recursiveScopeDirectory(requiredPrefix);
-  const argDir = recursiveScopeDirectory(argGlob);
-  if (reqDir === null || argDir === null) return false;
-  if (argDir === '') return true; // Repo-wide scope covers any required prefix.
-  return reqDir === argDir || reqDir.startsWith(`${argDir}/`);
-}
-
 function escapeRegexLiteral(str) {
   return str.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&');
 }
 
 /**
- * Check whether an actual search/symbol query covers the required identifier/target without
- * narrowing it to a longer/sibling identifier (e.g. "fooSibling" must NOT satisfy "foo").
- * Permits exact symbol names, literal queries, optional word-boundary / call-paren wrappers,
- * and top-level regex alternations where a branch matches the exact target.
+ * Check exact whole-query target equality (operator 4751/4754, lead-dev 4752, architect-2 4755).
+ * No grouped alternation splitting or substring inference: only exact identifier/literal or
+ * supported whole-query boundary/call wrappers around the exact target.
  */
-function queryCoversTarget(rec, requiredTarget) {
-  const target = String(requiredTarget ?? '').trim();
+function exactTargetMatches(rec, requiredTarget) {
+  const target = typeof requiredTarget === 'string' ? requiredTarget : '';
   if (!target) return false;
 
-  // Symbol-name tools require exact identifier equality (no prefix/substring match).
-  if (['find_usages', 'find_symbol_mentions', 'find_definition', 'read_definition'].includes(rec.tool)) {
-    const sym = String(rec.args?.name ?? rec.args?.symbolName ?? '').trim();
-    return sym === target;
+  if (['find_usages', 'find_symbol_mentions'].includes(rec.tool)) {
+    const sym = rec.args?.name ?? rec.args?.symbolName;
+    return typeof sym === 'string' && sym === target;
   }
 
-  // Text search tool: evaluate exact literal or admissible regex equivalent (including wider alternation).
-  const rawQuery = String(rec.args?.query ?? '').trim();
-  if (!rawQuery) return false;
+  if (rec.tool !== 'search_files') return false;
+  const rawQuery = rec.args?.query;
+  if (typeof rawQuery !== 'string' || !rawQuery) return false;
   if (rec.args?.mode === 'literal') {
-    return rawQuery === target || rawQuery === `${target}(`;
+    return rawQuery === target;
   }
-
-  const branchMatchesTarget = (branch) => {
-    const b = branch.trim();
-    if (!b) return false;
-    // Strip optional outer non-capturing/capturing group parens around a single branch.
-    const unwrapped = b.replace(/^\((?:\?:)?([^()]+)\)$/u, '$1').trim();
-    const esc = escapeRegexLiteral(target);
-    // Admissible exact or call-site equivalents: target, \btarget\b, target\(, \btarget\s*\(
-    const exactForms = new Set([
-      target,
-      esc,
-      `\\b${target}\\b`,
-      `\\b${esc}\\b`,
-      `${target}\\(`,
-      `${esc}\\(`,
-      `\\b${target}\\(`,
-      `\\b${esc}\\(`,
-      `${target}\\s*\\(`,
-      `${esc}\\s*\\(`,
-      `\\b${target}\\s*\\(`,
-      `\\b${esc}\\s*\\(`
-    ]);
-    return exactForms.has(unwrapped);
-  };
-
-  // Strip a single outer grouping wrapper before splitting top-level "|" alternation branches.
-  const outer = rawQuery.startsWith('(') && rawQuery.endsWith(')')
-    ? rawQuery.slice(1, -1).replace(/^\?:/u, '')
-    : rawQuery;
-  const branches = outer.split('|');
-  return branches.some(branchMatchesTarget);
+  const esc = escapeRegexLiteral(target);
+  const exactWholeQueryForms = new Set([
+    target,
+    esc,
+    `\\b${target}\\b`,
+    `\\b${esc}\\b`
+  ]);
+  return exactWholeQueryForms.has(rawQuery);
 }
 
 function isExplicitZeroResult(rec, content) {
@@ -251,60 +198,48 @@ function isExplicitZeroResult(rec, content) {
   return /\b(?:0\s+(?:matches|paths|usages|results)|no\s+matches|no\s+tracked\s+files\s+match|delivered\s+(?:matches|paths):\s*0|delivered\s+0\s+of\s+0)\b/iu.test(content);
 }
 
-function matchesAbsenceEvidence(rec, req) {
+/**
+ * Explicit allowlist absence-evidence checker (operator 4751/4754, lead-dev 4752, architect 4753, architect-2 4755).
+ * No glob or alternation inference: requires an exact allowed tool for the active surface, an exact allowed
+ * scope from the YAML allowlist, no continuation-only cursor, exact target semantics, find_usages scope
+ * absent or "all", and a complete, untruncated, genuinely empty/non-present result.
+ */
+function matchesAbsenceEvidence(rec, req, surface) {
   if (rec.summary?.status !== 'ok') return false;
-  if (!ABSENCE_CHECK_TOOLS.includes(rec.tool)) return false;
+  // Continuation-only pages cannot certify full absence (architect-2 4755).
+  if (rec.args?.cursor !== undefined && String(rec.args.cursor).trim() !== '') return false;
+
+  const baseSurface = surface === 'current_lenient_read_change' ? 'current' : surface;
+  const allowedTools = req.admissibleTools?.[baseSurface] ?? req.admissibleTools?.current ?? [];
+  if (!allowedTools.includes(rec.tool)) return false;
+
   const content = String(rec.visibleContent ?? '');
   if (!content.trim()) return false;
   if (rec.summary?.truncated === true || rec.summary?.degraded === true) return false;
   if (/scanComplete["']?\s*:\s*false|truncated|incomplete/iu.test(content) && !/truncated\s*[:=]\s*false/iu.test(content)) {
     return false;
   }
+
   const sides = observedSidesForRecord(rec);
   if (req.side && !sides.has(req.side)) return false;
 
-  const zeroResult = isExplicitZeroResult(rec, content);
+  // Explicit scope allowlist check using raw untrimmed arguments (no inferred glob coverage, no silent whitespace trim; architect-2 4759).
+  const rawScopeArg = rec.tool === 'list_files' ? rec.args?.glob : rec.args?.pathGlob;
+  const actualScope = rawScopeArg === undefined ? '' : (typeof rawScopeArg === 'string' ? rawScopeArg : null);
+  if (actualScope === null || !Array.isArray(req.admissibleScopes) || !req.admissibleScopes.includes(actualScope)) {
+    return false;
+  }
 
-  if (req.glob) {
-    // Path-absence checks require list_files (or search_files) whose glob covers the exact required directory or a wider ancestor.
-    if (!['list_files', 'search_files'].includes(rec.tool)) return false;
-    const argGlob = rec.tool === 'list_files' ? rec.args?.glob : rec.args?.pathGlob;
-    if (argGlob === undefined || !scopeCoversPrefix(argGlob, req.glob)) return false;
-    const reqDir = recursiveScopeDirectory(req.glob);
-    const argDir = recursiveScopeDirectory(argGlob);
-    const isExactScope = argDir === reqDir;
-    if (isExactScope) {
-      // Exact-target path listing MUST report zero paths / empty delivery.
-      if (!zeroResult) return false;
-    } else {
-      // Wider complete ancestor listing certifies absence only if no listed path falls inside reqDir.
-      const hitRe = new RegExp(`["']?${escapeRegexLiteral(reqDir)}(?:/|["'\\s])`, 'u');
-      if (!zeroResult && hitRe.test(content)) return false;
-    }
+  // On find_usages, scope must be absent or "all" (reject "tests"-only caller lookups; architect-2 4755).
+  if (rec.tool === 'find_usages' && req.requireUsageScopeAll !== false) {
+    if (rec.args?.scope !== undefined && rec.args.scope !== 'all') return false;
   }
-  if (req.pathPrefix) {
-    const argScope = rec.tool === 'list_files'
-      ? rec.args?.glob
-      : (rec.args?.pathGlob ?? rec.args?.path ?? '');
-    if (!scopeCoversPrefix(argScope, req.pathPrefix)) return false;
-  }
-  if (req.query) {
-    if (rec.tool === 'list_files') return false;
-    if (!queryCoversTarget(rec, req.query)) return false;
-    const rawQuery = String(rec.args?.query ?? rec.args?.name ?? rec.args?.symbolName ?? '').trim();
-    const isWiderAlternation = rec.tool === 'search_files' && rec.args?.mode !== 'literal' && rawQuery.includes('|');
-    if (!isWiderAlternation) {
-      // Exact-target query MUST produce an empty delivery / zero-result body (a non-empty match disproves absence).
-      if (!zeroResult) return false;
-    } else if (!zeroResult) {
-      // Wider alternation search: certify absence only if zero match lines contain the required target token.
-      const matchLines = content.split('\n').filter((ln) => /^\d+:\d+\b/u.test(ln));
-      const targetRe = new RegExp(`(?<![A-Za-z0-9_$])${escapeRegexLiteral(req.query)}(?![A-Za-z0-9_$])`, 'u');
-      if (matchLines.some((ln) => targetRe.test(ln))) return false;
-    }
-  }
-  // If neither req.query nor req.glob was specified, still require explicit zero-result / empty delivery.
-  if (!req.query && !req.glob && !zeroResult) return false;
+
+  // Complete empty delivery is required for every absence_checked case (operator 4756, architect-2 4758).
+  if (!isExplicitZeroResult(rec, content)) return false;
+
+  if (req.target && !exactTargetMatches(rec, req.target)) return false;
+
   return true;
 }
 
@@ -312,8 +247,9 @@ function matchesAbsenceEvidence(rec, req) {
  * Score post-packing evidence strictly against what reached the model via onToolResults + packed messages.
  * @param {object} caseDef
  * @param {Array<{id:string, tool:string, args:object, summary:object, visibleContent:string}>} toolTranscript
+ * @param {string} [surface='current']
  */
-export function scorePostPackingEvidence(caseDef, toolTranscript) {
+export function scorePostPackingEvidence(caseDef, toolTranscript, surface = 'current') {
   const kind = caseDef.evidenceKind;
   const okRecords = toolTranscript.filter((r) => r.summary?.status === 'ok');
 
@@ -365,14 +301,14 @@ export function scorePostPackingEvidence(caseDef, toolTranscript) {
   }
 
   if (kind === 'absence_checked') {
-    // Empty output alone cannot certify absence: require an ok search/usage/list tool call
-    // on the required side, scope, and target query/glob that was NOT truncated/degraded/incomplete.
     const missing = [];
+    const creditedTools = new Set();
     for (const req of caseDef.expected.evidence) {
-      const checked = okRecords.some((rec) => matchesAbsenceEvidence(rec, req));
-      if (!checked) missing.push(req);
+      const matchedRec = okRecords.find((rec) => matchesAbsenceEvidence(rec, req, surface));
+      if (!matchedRec) missing.push(req);
+      else creditedTools.add(matchedRec.tool);
     }
-    return { pass: missing.length === 0, evidenceKind: kind, missing };
+    return { pass: missing.length === 0, evidenceKind: kind, creditedTools: [...creditedTools], missing };
   }
 
   if (kind === 'rejected_control') {
@@ -473,7 +409,7 @@ export function defaultAcceptableFirstTools(family, surface) {
  */
 export function scoreTrial({ caseDef, surface, answerText, toolTranscript, rounds, tokens, failedTrial = false, failureReason = null }) {
   const answer = failedTrial ? { pass: false, reason: failureReason ?? 'trial_failed' } : scoreAnswer(caseDef, answerText);
-  const evidence = failedTrial ? { pass: false, evidenceKind: caseDef.evidenceKind, reason: failureReason ?? 'trial_failed' } : scorePostPackingEvidence(caseDef, toolTranscript);
+  const evidence = failedTrial ? { pass: false, evidenceKind: caseDef.evidenceKind, reason: failureReason ?? 'trial_failed' } : scorePostPackingEvidence(caseDef, toolTranscript, surface);
   const pass = Boolean(!failedTrial && answer.pass && evidence.pass);
 
   // Metric 3: first-call validity (no schema/invalid-args error on round 1)
@@ -553,7 +489,7 @@ export function scoreTrial({ caseDef, surface, answerText, toolTranscript, round
       return caseDef.expected.evidence.some((ev) => String(rec.visibleContent ?? '').includes(ev.contains));
     }
     if (caseDef.evidenceKind === 'absence_checked') {
-      return caseDef.expected.evidence.some((ev) => matchesAbsenceEvidence(rec, ev));
+      return caseDef.expected.evidence.some((ev) => matchesAbsenceEvidence(rec, ev, surface));
     }
     return false;
   };
@@ -629,10 +565,27 @@ export function aggregateResults(trials) {
     const rawErrors = {};
     const contErrors = { absent_cursor: 0, transcribed_cursor: 0, changed_selector: 0 };
     const toolDist = {};
+    const evidenceCreditByRoute = {};
+    const answerPassEvidenceFailByCase = {};
     for (const t of list) {
       for (const [c, n] of Object.entries(t.rawErrorCountsByCode)) rawErrors[c] = (rawErrors[c] ?? 0) + n;
       for (const k of Object.keys(contErrors)) contErrors[k] += t.continuationErrors[k] ?? 0;
       for (const [tool, n] of Object.entries(t.toolChoiceDistribution)) toolDist[tool] = (toolDist[tool] ?? 0) + n;
+      if (t.evidence?.evidenceKind === 'absence_checked') {
+        const creditedSet = new Set(t.evidence?.pass && Array.isArray(t.evidence?.creditedTools) ? t.evidence.creditedTools : []);
+        const issuedTools = new Set(Object.keys(t.toolChoiceDistribution ?? {}));
+        for (const tool of new Set([...issuedTools, ...creditedSet])) {
+          evidenceCreditByRoute[tool] ??= { credited: 0, attemptedTrials: 0, creditRate: 0 };
+          if (issuedTools.has(tool)) evidenceCreditByRoute[tool].attemptedTrials += 1;
+          if (creditedSet.has(tool)) evidenceCreditByRoute[tool].credited += 1;
+        }
+      }
+      if (t.answer?.pass && !t.evidence?.pass) {
+        answerPassEvidenceFailByCase[t.caseId] = (answerPassEvidenceFailByCase[t.caseId] ?? 0) + 1;
+      }
+    }
+    for (const slot of Object.values(evidenceCreditByRoute)) {
+      slot.creditRate = slot.attemptedTrials > 0 ? slot.credited / slot.attemptedTrials : 0;
     }
     const multiHitTrials = list.filter((t) => t.singleInvocationMultiHit !== null);
     summary[key] = {
@@ -661,7 +614,9 @@ export function aggregateResults(trials) {
         singleInvocationMultiHitCount: multiHitTrials.filter((t) => t.singleInvocationMultiHit).length,
         singleInvocationMultiHitDenom: multiHitTrials.length
       } : {}),
-      toolChoiceDistribution: toolDist
+      toolChoiceDistribution: toolDist,
+      evidenceCreditByRoute,
+      answerPassEvidenceFailByCase
     };
   }
   return summary;

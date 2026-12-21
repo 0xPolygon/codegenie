@@ -11,5 +11,12 @@ expected:
   answer: none
   evidence:
     - side: head
-      pathPrefix: src/nonexistent_plan153
-      glob: src/nonexistent_plan153
+      absentPathPrefix: src/nonexistent_plan153
+      admissibleTools:
+        current:
+          - list_files
+        six:
+          - list_files
+      admissibleScopes:
+        - "src/nonexistent_plan153/**"
+        - "src/nonexistent_plan153/**/*"
