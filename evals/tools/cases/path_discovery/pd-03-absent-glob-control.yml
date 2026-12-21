@@ -12,3 +12,4 @@ expected:
   evidence:
     - side: head
       pathPrefix: src/nonexistent_plan153
+      glob: src/nonexistent_plan153

@@ -92,6 +92,8 @@ function validateEvidenceEntry(entry, evidenceKind, caseId) {
   } else if (evidenceKind === 'absence_checked') {
     if (entry.side !== 'head' && entry.side !== 'base') throw new Error(`Case ${caseId}: absence_checked requires side head|base`);
     if (entry.pathPrefix !== undefined && typeof entry.pathPrefix !== 'string') throw new Error(`Case ${caseId}: absence_checked pathPrefix must be string`);
+    if (entry.query !== undefined && (typeof entry.query !== 'string' || !entry.query)) throw new Error(`Case ${caseId}: absence_checked query must be non-empty string`);
+    if (entry.glob !== undefined && (typeof entry.glob !== 'string' || !entry.glob)) throw new Error(`Case ${caseId}: absence_checked glob must be non-empty string`);
   } else if (evidenceKind === 'rejected_control') {
     if (entry.errorCode !== undefined && typeof entry.errorCode !== 'string') throw new Error(`Case ${caseId}: rejected_control errorCode must be string`);
   }
@@ -168,20 +170,36 @@ export function validateCase(raw, filePath, repoMap = {}, opts = {}) {
   };
 }
 
-export function loadCases({ casesDir = DEFAULT_CASES_DIR, family = null, repoMap = {}, verifyGit = true } = {}) {
-  const files = collectYamlFiles(casesDir);
-  if (files.length === 0) throw new Error(`No YAML case files found under ${casesDir}`);
+export function loadCases({ casesDir = DEFAULT_CASES_DIR, extraCasesDirs = [], family = null, repoMap = {}, verifyGit = true } = {}) {
+  const loadDir = (dir) => {
+    const files = collectYamlFiles(dir);
+    if (files.length === 0) throw new Error(`No YAML case files found under ${dir}`);
+    const out = [];
+    for (const filePath of files) {
+      const parsed = YAML.parse(readFileSync(filePath, 'utf8'));
+      out.push(validateCase(parsed, filePath, repoMap, { verifyGit }));
+    }
+    return out;
+  };
+  const publicAll = loadDir(casesDir);
+  const extraAll = [];
+  for (const extraDir of extraCasesDirs) {
+    for (const c of loadDir(extraDir)) extraAll.push({ ...c, isExternalPrivate: true });
+  }
   const seen = new Set();
   const cases = [];
-  for (const filePath of files) {
-    const parsed = YAML.parse(readFileSync(filePath, 'utf8'));
-    const validated = validateCase(parsed, filePath, repoMap, { verifyGit });
-    if (seen.has(validated.id)) throw new Error(`Duplicate case id "${validated.id}" (${filePath})`);
-    seen.add(validated.id);
-    if (family && validated.family !== family) continue;
-    cases.push(validated);
+  for (const c of [...publicAll, ...extraAll]) {
+    if (seen.has(c.id)) throw new Error(`Duplicate case id "${c.id}" (${c.filePath})`);
+    seen.add(c.id);
+    if (family && c.family !== family) continue;
+    cases.push(c);
   }
   if (cases.length === 0) throw new Error(`No cases matched filter family=${String(family)} in ${casesDir}`);
-  const manifestDigest = sha256(cases.map((c) => `${c.id}:${c.caseSHA256}`).join('\n'));
-  return { cases, manifestDigest };
+  const publicFiltered = cases.filter((c) => !c.isExternalPrivate);
+  const extraFiltered = cases.filter((c) => c.isExternalPrivate);
+  const manifestDigest = sha256(publicFiltered.map((c) => `${c.id}:${c.caseSHA256}`).join('\n'));
+  const extraManifestDigest = extraFiltered.length > 0
+    ? sha256(extraFiltered.map((c) => `${c.id}:${c.caseSHA256}`).join('\n'))
+    : null;
+  return { cases, publicCount: publicFiltered.length, extraCount: extraFiltered.length, manifestDigest, extraManifestDigest };
 }

@@ -1,0 +1,22 @@
+id: pc-05-search-llm-exports-paged
+family: paged_continuation
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+continuationPreflight:
+  tool: search_files
+  args:
+    query: "export "
+    pathGlob: src/llm/**
+  expectedOmittedFact: CreateRunnerHooks
+task: Search for `export ` across `src/llm/**` at head and continue past the
+  first page of results to locate the exported type `CreateRunnerHooks` in
+  `src/llm/llm-runner.ts`. Output `path:line`.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - src/llm/llm-runner.ts:290
+  evidence:
+    - contains: CreateRunnerHooks
+      side: head

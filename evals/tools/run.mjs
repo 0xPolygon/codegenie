@@ -19,12 +19,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createMeter, routes as METER_ROUTES } from '../runner/http1-meter.mjs';
+import { http1Fetch } from '../runner/http1-fetch.mjs';
 import { aggregateResults, comparePairedSuccessRounds, scoreTrial } from './checkers.mjs';
 import { DEFAULT_CASES_DIR, loadCases, REPO_ROOT } from './loader.mjs';
 
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const METER_PATH = path.join(REPO_ROOT, 'evals', 'runner', 'http1-meter.mjs');
+const HTTP1_FETCH_PATH = path.join(REPO_ROOT, 'evals', 'runner', 'http1-fetch.mjs');
 const OPENROUTER_API = 'https://openrouter.ai/api/v1';
+
+export const LIVE_FETCHER = http1Fetch;
+
+// Exact Stage 9 verifier budget (src/pipeline/verifier.ts VERIFIER_TOOL_BUDGET).
+export const STAGE9_VERIFIER_TOOL_BUDGET = Object.freeze({
+  maxInvestigationRounds: 3,
+  maxResultChars: 96_000,
+  maxSingleToolResultChars: 6_000,
+  maxDiscoveryResultChars: 4_000
+});
 
 const SYSTEM_PROMPT = [
   'You are answering a focused repository inspection task using the provided repository tools.',
@@ -81,18 +93,19 @@ export async function loadDistModules(distDir = DIST_DIR) {
     throw new Error(`Compiled dist/ not found at ${distDir}. Run "pnpm build" first.`);
   }
   const load = (rel) => import(pathToFileURL(path.join(distDir, rel)).href);
-  const [configMod, diffMod, gitMod, packMod, piRunnerMod, pktBuilderMod, repoIdxMod, telMod, toolDefsMod] = await Promise.all([
+  const [configMod, diffMod, gitMod, packMod, piRunnerMod, pktBuilderMod, providerMod, repoIdxMod, telMod, toolDefsMod] = await Promise.all([
     load('config/schema.js'),
     load('git/diff-parser.js'),
     load('git/git-client.js'),
     load('llm/search-result-packing.js'),
     load('llm/pi-runner.js'),
     load('pipeline/packet-builder.js'),
+    load('provider/provider-services.js'),
     load('repo/repository-index.js'),
     load('telemetry/run-artifacts.js'),
     load('llm/tool-definitions.js')
   ]);
-  return { configMod, diffMod, gitMod, packMod, piRunnerMod, pktBuilderMod, repoIdxMod, telMod, toolDefsMod };
+  return { configMod, diffMod, gitMod, packMod, piRunnerMod, pktBuilderMod, providerMod, repoIdxMod, telMod, toolDefsMod };
 }
 
 function makeNullTelemetry(dist) {
@@ -169,11 +182,41 @@ function wrapResponseRelease(response, onDone) {
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
+const LENIENT_CONTEXT_NOTE = 'Note: context applies only with path or hunkId; returning change overview instead.\n';
+
 /**
- * Build a pinned RepositoryIndex and Stage 7 RepositoryToolDefinitions for a case + surface.
+ * Harness-side Plan 153/154 candidate (b): wraps ONLY `read_change` on `current` so a
+ * no-selector call with `context` drops `context` and returns the overview with a one-line note,
+ * while preserving strict cursor validation (including placeholder-cursor refusals). Zero `src/` edits.
+ */
+function wrapLenientReadChangeTool(tool) {
+  return {
+    ...tool,
+    execute: async (args, signal) => {
+      const input = args && typeof args === 'object' && !Array.isArray(args) ? args : null;
+      const noSelectorWithContext = Boolean(
+        input && input.path === undefined && input.hunkId === undefined && input.context !== undefined
+      );
+      if (!noSelectorWithContext) return tool.execute(args, signal);
+      const { context: _dropped, ...overviewArgs } = input;
+      if (overviewArgs.cursor === '') delete overviewArgs.cursor;
+      const res = await tool.execute(overviewArgs, signal);
+      if (res?.isError) return res;
+      return {
+        ...res,
+        ...(typeof res?.text === 'string' ? { text: `${LENIENT_CONTEXT_NOTE}${res.text}` } : {}),
+        ...(res?.packable ? { packable: { ...res.packable, open: `${LENIENT_CONTEXT_NOTE}${res.packable.open ?? ''}` } } : {})
+      };
+    }
+  };
+}
+
+/**
+ * Build a pinned RepositoryIndex and Stage 7/9 RepositoryToolDefinitions for a case + surface.
  */
 export async function buildCaseEnvironment(caseDef, surface, dist) {
   const { configMod, diffMod, gitMod, pktBuilderMod, repoIdxMod, toolDefsMod } = dist;
+  const underlyingSurface = surface === 'current_lenient_read_change' ? 'current' : surface;
   const git = gitMod.createGitClient(caseDef.repoPath);
   const baseSha = caseDef.base ?? caseDef.head;
   const rawDiff = caseDef.base
@@ -202,7 +245,7 @@ export async function buildCaseEnvironment(caseDef, surface, dist) {
     commits: []
   };
   const cfg = structuredClone(configMod.defaultConfig);
-  cfg.review.toolSurface = surface;
+  cfg.review.toolSurface = underlyingSurface;
 
   const repoIndex = await repoIdxMod.buildRepositoryIndex(
     resolved,
@@ -219,16 +262,25 @@ export async function buildCaseEnvironment(caseDef, surface, dist) {
   const currentHunks = caseDef.assignment?.hunkIds;
 
   const stage = caseDef.stage === 9 ? 9 : 7;
-  const tools = toolDefsMod.buildRepositoryToolDefinitions(repoIndex.tools, {
+  const rawTools = toolDefsMod.buildRepositoryToolDefinitions(repoIndex.tools, {
     stage,
-    toolSurface: surface,
+    toolSurface: underlyingSurface,
     includeLikelyTests: Boolean(caseDef.includeLikelyTests),
     ...(searchScopePaths ? { searchScopePaths } : {}),
     ...(rawDiff ? { changedDiff: diff } : {}),
     ...(currentHunks ? { currentHunks } : {})
   });
-  const budget = pktBuilderMod.toolBudget('normal', 'standard');
-  const surfaceDigest = sha256(JSON.stringify(tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))));
+  const tools = surface === 'current_lenient_read_change'
+    ? rawTools.map((t) => (t.name === 'read_change' ? wrapLenientReadChangeTool(t) : t))
+    : rawTools;
+  const budget = stage === 9
+    ? { ...STAGE9_VERIFIER_TOOL_BUDGET }
+    : pktBuilderMod.toolBudget('normal', 'standard');
+  const surfaceDigest = sha256(JSON.stringify({
+    surface,
+    ...(surface === 'current_lenient_read_change' ? { lenientContextNote: LENIENT_CONTEXT_NOTE } : {}),
+    tools: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
+  }));
 
   return { repoIndex, tools, budget, diff, cfg, stage, surfaceDigest };
 }
@@ -291,9 +343,116 @@ function wrapAdapterWithTranscriptCapture(innerAdapter, capture) {
 }
 
 /**
+ * Typed failure classifier for Plan 153's symmetric paired-censoring rule (lead-dev 4739, reviewer 4742).
+ * Inspects CodegenieError.code, err.context.reason, Node errno codes, and http1-meter DispatchFailure.kind
+ * before any message fallback:
+ *  - 'infrastructure': genuine provider/transport/upstream/meter-cap outage (triggers paired replacement once).
+ *  - 'model_or_budget': model timeout, length limit, empty/non-complete stop, schema/arg/budget exhaustion
+ *    (stays scored as 0 without replacement).
+ */
+export function classifyTrialFailure(err) {
+  if (!err) return { failureKind: null, failureCode: null, failureContextReason: null };
+  const code = typeof err === 'object' ? (err.code ?? null) : null;
+  const ctxReason = typeof err === 'object' ? (err.context?.reason ?? null) : null;
+  const dispatchKind = typeof err === 'object' ? (err.kind ?? null) : null;
+  const msg = typeof err === 'string' ? err : (err instanceof Error ? err.message : String(err));
+  const lower = msg.toLowerCase();
+
+  // 1. Explicit typed infrastructure failures (CodegenieError / http1-meter DispatchFailure / Node socket errnos)
+  if (code === 'provider_unavailable' || code === 'rate_limited') {
+    return { failureKind: 'infrastructure', failureCode: code, failureContextReason: ctxReason };
+  }
+  if (dispatchKind === 'provider' || dispatchKind === 'transport' || dispatchKind === 'cap') {
+    return { failureKind: 'infrastructure', failureCode: code ?? `dispatch_${dispatchKind}`, failureContextReason: ctxReason };
+  }
+  if (['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'EPIPE', 'UND_ERR_SOCKET'].includes(String(code))) {
+    return { failureKind: 'infrastructure', failureCode: String(code), failureContextReason: ctxReason };
+  }
+
+  // 2. Explicit typed model/budget/timeout/length/schema failures (NEVER replaced)
+  if (['llm_schema_invalid', 'invalid_args', 'budget_exhausted', 'provider_policy_block', 'config_error'].includes(String(code))) {
+    return { failureKind: 'model_or_budget', failureCode: String(code), failureContextReason: ctxReason };
+  }
+  if (code === 'llm_call_failed') {
+    if (['timeout', 'aborted', 'length', 'empty', 'budget_exhausted'].includes(String(ctxReason))) {
+      return { failureKind: 'model_or_budget', failureCode: code, failureContextReason: ctxReason };
+    }
+    if (/\b(?:timed?\s*out|aborted|length\s*limit|non-complete\s*stopreason|budget\s*exhausted|empty)\b/u.test(lower)) {
+      return { failureKind: 'model_or_budget', failureCode: code, failureContextReason: ctxReason };
+    }
+    if (/\b(?:http\s*(?:429|5\d\d)|rate\s*limit|econnreset|etimedout|socket\s*hang\s*up|premature\s*close|upstream|transport|usage\s*limit)\b/u.test(lower)) {
+      return { failureKind: 'infrastructure', failureCode: code, failureContextReason: ctxReason };
+    }
+    return { failureKind: 'model_or_budget', failureCode: code, failureContextReason: ctxReason };
+  }
+
+  // 3. Untyped Error/string fallback (strictly excludes model timeouts/length/empty stops)
+  if (/\b(?:model[_\s]?timeout|per[_\s-]?pass[_\s]?timeout|timed?\s*out|empty[_\s]?response|length[_\s]?stop|length\s*limit|max_tokens|schema_invalid|tool_budget_exhausted)\b/u.test(lower)
+      && !/\b(?:etimedout|econnreset|socket|provider_unavailable|rate_limited|http\s*(?:429|5\d\d)|billing\s*cap)\b/u.test(lower)) {
+    return { failureKind: 'model_or_budget', failureCode: code, failureContextReason: ctxReason };
+  }
+  if (/\b(?:provider_unavailable|rate_limited|http\s*(?:429|500|502|503|504)|econnreset|econnrefused|etimedout|enotfound|ehostunreach|socket\s*hang\s*up|premature\s*close|fetch\s*failed|transport|upstream|billing\s*cap|cap\s*reached)\b/u.test(lower)) {
+    return { failureKind: 'infrastructure', failureCode: code, failureContextReason: ctxReason };
+  }
+  return { failureKind: 'model_or_budget', failureCode: code, failureContextReason: ctxReason };
+}
+
+export function isInfrastructureFailure(trialOrError) {
+  if (trialOrError && typeof trialOrError === 'object' && 'failureKind' in trialOrError) {
+    return trialOrError.failureKind === 'infrastructure';
+  }
+  return classifyTrialFailure(trialOrError).failureKind === 'infrastructure';
+}
+
+/**
+ * Execute all compared surfaces for a single (caseDef, modelSpec, draw) tuple with Plan 153's
+ * symmetric paired-censoring rule: on genuine infrastructure failure in any surface on attempt 1,
+ * replace ALL surfaces for that tuple once (retaining attempt-1 receipts). If attempt 2 still
+ * hits an infrastructure failure in any surface, mark all surfaces in the tuple inconclusive.
+ */
+export async function runPairedUnitWithCensoring({ caseDef, surfaces, modelSpec, draw, runOneSurface }) {
+  const replacedAttempts = [];
+  const attempt1 = [];
+  for (const surface of surfaces) {
+    attempt1.push(await runOneSurface(surface, 1));
+  }
+  const hasInfra1 = attempt1.some((t) => t.failedTrial && isInfrastructureFailure(t));
+  if (!hasInfra1) {
+    return { trials: attempt1.map((t) => ({ ...t, attempt: 1, inconclusive: false })), replacedAttempts };
+  }
+  replacedAttempts.push(...attempt1.map((t) => ({ ...t, attempt: 1, replacedByCensoring: true })));
+  const attempt2 = [];
+  for (const surface of surfaces) {
+    attempt2.push(await runOneSurface(surface, 2));
+  }
+  const hasInfra2 = attempt2.some((t) => t.failedTrial && isInfrastructureFailure(t));
+  return {
+    trials: attempt2.map((t) => ({ ...t, attempt: 2, inconclusive: hasInfra2 })),
+    replacedAttempts
+  };
+}
+
+/**
+ * Resolve OpenRouter API key strictly in-process: OPENROUTER_API_KEY env var first,
+ * falling back to Codegenie's stored provider login (never logged or persisted).
+ */
+export function resolveOpenRouterApiKey(dist, env = process.env) {
+  if (env.OPENROUTER_API_KEY && env.OPENROUTER_API_KEY.trim().length > 0) {
+    return env.OPENROUTER_API_KEY.trim();
+  }
+  const paths = dist.providerMod.getCodegeniePaths(undefined, env);
+  const storage = dist.providerMod.createFileAuthStorage(paths);
+  const entry = storage.get('openrouter');
+  if (entry && entry.type === 'api_key' && typeof entry.apiKey === 'string' && entry.apiKey.trim().length > 0) {
+    return entry.apiKey.trim();
+  }
+  return null;
+}
+
+/**
  * Create a validated fetchForCall routing every OpenRouter request through evals/runner/http1-meter.mjs.
  */
-function makeMeteredFetchForCall({ modelSpec, meter, sem, label }) {
+export function makeMeteredFetchForCall({ modelSpec, meter, sem, label, onWireInspect }) {
   const route = METER_ROUTES[modelSpec.route];
   assert(route, `Unknown meter route ${modelSpec.route}`);
   return (call) => ({
@@ -303,26 +462,50 @@ function makeMeteredFetchForCall({ modelSpec, meter, sem, label }) {
       const body = await request.json();
       assert.equal(call.provider, 'openrouter');
       assert.equal(call.modelId, modelSpec.model);
+      assert.equal(call.reasoningSelected, modelSpec.reasoning, `reasoningSelected mismatch on ${label}`);
       assert.equal(body.stream, true, `stream !== true on ${label}`);
       const wireMaxTokens = body.max_tokens ?? body.max_completion_tokens;
       assert.equal(wireMaxTokens, modelSpec.maxOutputTokens, `Wire max_tokens mismatch on ${label}: got ${wireMaxTokens}`);
 
-      await sem.acquire(request.signal);
+      if (route.nativeMessages) {
+        assert(request.url.startsWith(`${OPENROUTER_API}/messages`), `Unexpected native URL ${request.url}`);
+        assert.equal(body.thinking?.type, 'adaptive', `Expected adaptive thinking on ${label}`);
+        assert.equal(body.thinking?.block_binding?.prefix_mismatch_behavior, 'drop_block', `Expected drop_block binding on ${label}`);
+        assert.equal(body.output_config?.effort, modelSpec.reasoning, `Expected output_config.effort=${modelSpec.reasoning} on ${label}`);
+        assert((request.headers.get('anthropic-beta') ?? '').includes('thinking-binding-controls-2026-08-01'), `Missing anthropic-beta header on ${label}`);
+      } else {
+        assert.equal(request.url, `${OPENROUTER_API}/chat/completions`, `Unexpected chat URL ${request.url}`);
+        assert.equal(body.reasoning?.effort, modelSpec.reasoning, `Expected reasoning.effort=${modelSpec.reasoning} on ${label}`);
+      }
+
+      if (onWireInspect) {
+        onWireInspect({
+          call,
+          url: request.url,
+          body,
+          route: modelSpec.route,
+          reasoningSelected: call.reasoningSelected,
+          wireReasoning: route.nativeMessages
+            ? { thinkingType: body.thinking?.type, effort: body.output_config?.effort }
+            : { effort: body.reasoning?.effort },
+          wireMaxTokens
+        });
+      }
+
+      if (sem) await sem.acquire(request.signal);
       let sent;
       try {
         if (route.nativeMessages) {
-          assert(request.url.startsWith(`${OPENROUTER_API}/messages`), `Unexpected native URL ${request.url}`);
           sent = await meter.send(modelSpec.route, label, body, request.signal, request.headers);
         } else {
-          assert.equal(request.url, `${OPENROUTER_API}/chat/completions`, `Unexpected chat URL ${request.url}`);
           sent = await meter.send(modelSpec.route, label, body, request.signal);
         }
       } catch (err) {
-        sem.release();
+        if (sem) sem.release();
         throw err;
       }
       return wrapResponseRelease(sent.response, () => {
-        sem.release();
+        if (sem) sem.release();
         meter.reconcile().catch(() => {});
       });
     }
@@ -333,7 +516,7 @@ function makeMeteredFetchForCall({ modelSpec, meter, sem, label }) {
  * Execute one tool-eval trial through production createPiRunner().runText() + production tool packer.
  */
 export async function executeTrial({
-  caseDef, surface, modelSpec, draw, adapter, fetchForCall, dist, env: prebuiltEnv, timeoutMs = 120_000
+  caseDef, surface, modelSpec, draw, adapter, fetchForCall, wireRequests = [], dist, env: prebuiltEnv, timeoutMs = 120_000
 }) {
   const env = prebuiltEnv ?? await buildCaseEnvironment(caseDef, surface, dist);
   const capture = { argsById: new Map(), visibleContentById: new Map() };
@@ -374,6 +557,9 @@ export async function executeTrial({
   let rounds = 0;
   let failedTrial = false;
   let failureReason = null;
+  let failureKind = null;
+  let failureCode = null;
+  let failureContextReason = null;
 
   try {
     const result = await runner.runText({
@@ -399,6 +585,10 @@ export async function executeTrial({
   } catch (err) {
     failedTrial = true;
     failureReason = err instanceof Error ? err.message : String(err);
+    const classified = classifyTrialFailure(err);
+    failureKind = classified.failureKind;
+    failureCode = classified.failureCode;
+    failureContextReason = classified.failureContextReason;
   }
 
   const toolTranscript = collectedSummaries.map((summary) => ({
@@ -423,8 +613,13 @@ export async function executeTrial({
   return {
     ...scored,
     model: modelSpec.key,
+    reasoningSelected: modelSpec.reasoning,
     draw,
     surfaceDigest: env.surfaceDigest,
+    failureKind,
+    failureCode,
+    failureContextReason,
+    wireRequests,
     answerText,
     toolTranscript: toolTranscript.map((r) => ({
       id: r.id,
@@ -476,6 +671,7 @@ function parseCliArgs(argv) {
     surfaces: ['current', 'six'],
     family: null,
     casesDir: DEFAULT_CASES_DIR,
+    extraCasesDirs: [],
     k: 3,
     outDir: null,
     dryRun: false,
@@ -488,6 +684,7 @@ function parseCliArgs(argv) {
     else if (a === '--surfaces') opts.surfaces = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--family') opts.family = argv[++i];
     else if (a === '--cases') opts.casesDir = path.resolve(argv[++i]);
+    else if (a === '--extra-cases') opts.extraCasesDirs.push(path.resolve(argv[++i]));
     else if (a === '--k') opts.k = Number(argv[++i]);
     else if (a === '--out') opts.outDir = path.resolve(argv[++i]);
     else if (a === '--cap') opts.cap = Number(argv[++i]);
@@ -529,7 +726,13 @@ async function main() {
   const dist = await loadDistModules(DIST_DIR);
   const distDigest = hashDirectory(DIST_DIR);
   const meterSha256 = sha256(readFileSync(METER_PATH));
-  const { cases, manifestDigest } = loadCases({ casesDir: opts.casesDir, family: opts.family, repoMap: opts.repoMap });
+  const http1FetchSha256 = sha256(readFileSync(HTTP1_FETCH_PATH));
+  const { cases, publicCount, extraCount, manifestDigest, extraManifestDigest } = loadCases({
+    casesDir: opts.casesDir,
+    extraCasesDirs: opts.extraCasesDirs,
+    family: opts.family,
+    repoMap: opts.repoMap
+  });
 
   if (opts.dryRun) {
     globalThis.fetch = () => { throw new Error('Network calls are forbidden in --dry-run mode'); };
@@ -549,13 +752,27 @@ async function main() {
       mode: 'dry_run',
       distDigest,
       meterSha256,
+      http1FetchSha256,
+      liveFetcherIsHttp1: LIVE_FETCHER === http1Fetch,
+      stage9VerifierBudget: STAGE9_VERIFIER_TOOL_BUDGET,
       caseCount: cases.length,
+      publicCaseCount: publicCount,
+      extraPrivateCaseCount: extraCount,
       manifestDigest,
+      extraManifestDigest,
       families: [...new Set(cases.map((c) => c.family))].sort(),
       models: opts.models,
       surfaces: opts.surfaces,
       k: opts.k,
       surfaceDigests: envDigests,
+      frozenVariants: {
+        current_lenient_read_change: {
+          baseSurface: 'current',
+          wrappedTool: 'read_change',
+          lenientContextNote: LENIENT_CONTEXT_NOTE,
+          cursorRefusalUnchanged: true
+        }
+      },
       continuationPreflights: preflights
     };
     console.log(JSON.stringify(report, null, 2));
@@ -565,14 +782,17 @@ async function main() {
     return;
   }
 
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) throw new Error('OPENROUTER_API_KEY is required for live Plan 153 runs (or pass --dry-run).');
+  const apiKey = resolveOpenRouterApiKey(dist);
+  if (!apiKey) {
+    throw new Error('OpenRouter API key not found in OPENROUTER_API_KEY or Codegenie provider login (or pass --dry-run).');
+  }
   const outDir = opts.outDir ?? path.join(REPO_ROOT, '.tool-eval-runs', new Date().toISOString().replace(/[:.]/gu, '-'));
   mkdirSync(outDir, { recursive: true });
   const homeDir = path.join(outDir, '.codegenie-home');
   mkdirSync(homeDir, { recursive: true });
 
-  const meter = createMeter(path.join(outDir, 'ledger.jsonl'), apiKey, fetch, opts.cap, { waitForHolds: true });
+  // Live meter strictly uses pinned HTTPS/1.1 keep-alive http1Fetch (never Node global HTTP/2 fetch).
+  const meter = createMeter(path.join(outDir, 'ledger.jsonl'), apiKey, LIVE_FETCHER, opts.cap, { waitForHolds: true });
 
   // Preflight all continuation cases before spending a dollar
   for (const surface of opts.surfaces) {
@@ -601,19 +821,18 @@ async function main() {
     }
   }
 
-  // Interleave trials across draws, cases, and surfaces so provider drift hits surfaces symmetrically.
+  // Queue paired (case, draw) units per model so symmetric paired-censoring replaces ALL compared surfaces together.
   const queuesByModel = Object.fromEntries(opts.models.map((m) => [m, []]));
   for (let draw = 1; draw <= opts.k; draw += 1) {
     for (const caseDef of cases) {
-      for (const surface of opts.surfaces) {
-        for (const modelKey of opts.models) {
-          queuesByModel[modelKey].push({ caseDef, surface, modelSpec: MODEL_SPECS[modelKey], draw });
-        }
+      for (const modelKey of opts.models) {
+        queuesByModel[modelKey].push({ caseDef, modelSpec: MODEL_SPECS[modelKey], draw });
       }
     }
   }
 
   const trials = [];
+  const replacedAttempts = [];
   await Promise.all(opts.models.map(async (modelKey) => {
     const spec = MODEL_SPECS[modelKey];
     const q = queuesByModel[modelKey];
@@ -622,25 +841,47 @@ async function main() {
       while (true) {
         const idx = cursor++;
         if (idx >= q.length) break;
-        const job = q[idx];
-        const env = envCache.get(`${job.caseDef.id}|${job.surface}`);
-        let trial;
-        // Retry once on transient infra/provider failure; mark inconclusive if still failed.
-        for (let attempt = 1; attempt <= 2; attempt += 1) {
-          const label = `p153:${job.caseDef.id}:${job.surface}:${modelKey}:d${job.draw}:a${attempt}`;
-          const fetchForCall = makeMeteredFetchForCall({
-            modelSpec: spec, meter, sem: sems[spec.route], label
-          });
-          trial = await executeTrial({
-            ...job,
-            adapter: adapters[modelKey],
-            fetchForCall,
-            dist,
-            env
-          });
-          if (!trial.failedTrial) break;
-        }
-        trials.push(trial);
+        const unit = q[idx];
+        // Rotate surface start order by (draw + idx) so surfaces interleave symmetrically under provider drift.
+        const offset = (unit.draw + idx) % opts.surfaces.length;
+        const orderedSurfaces = [...opts.surfaces.slice(offset), ...opts.surfaces.slice(0, offset)];
+        const res = await runPairedUnitWithCensoring({
+          caseDef: unit.caseDef,
+          surfaces: orderedSurfaces,
+          modelSpec: spec,
+          draw: unit.draw,
+          runOneSurface: async (surface, attempt) => {
+            const env = envCache.get(`${unit.caseDef.id}|${surface}`);
+            const label = `p153:${unit.caseDef.id}:${surface}:${modelKey}:d${unit.draw}:a${attempt}`;
+            const wireRequests = [];
+            const fetchForCall = makeMeteredFetchForCall({
+              modelSpec: spec,
+              meter,
+              sem: sems[spec.route],
+              label,
+              onWireInspect: (info) => wireRequests.push({
+                route: info.route,
+                url: info.url,
+                reasoningSelected: info.reasoningSelected,
+                wireReasoning: info.wireReasoning,
+                wireMaxTokens: info.wireMaxTokens
+              })
+            });
+            return executeTrial({
+              caseDef: unit.caseDef,
+              surface,
+              modelSpec: spec,
+              draw: unit.draw,
+              adapter: adapters[modelKey],
+              fetchForCall,
+              wireRequests,
+              dist,
+              env
+            });
+          }
+        });
+        trials.push(...res.trials);
+        replacedAttempts.push(...res.replacedAttempts);
       }
     });
     await Promise.all(workers);
@@ -667,13 +908,16 @@ async function main() {
     schemaVersion: 'plan-153-tool-eval-v1',
     distDigest,
     meterSha256,
+    http1FetchSha256,
     manifestDigest,
+    extraManifestDigest,
     models: opts.models.map((m) => MODEL_SPECS[m]),
     surfaces: opts.surfaces,
     k: opts.k,
     meterSummary,
     summary,
     pairedComparisons,
+    replacedAttempts,
     trials
   };
   writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(output, null, 2) + '\n');

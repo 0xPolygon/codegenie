@@ -1,0 +1,22 @@
+id: mn-04-six-tool-builders
+family: multi_name_discovery
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Locate the exported function declarations of `buildSixReadRangeTool`,
+  `buildSixSearchTool`, and `buildSixListFilesTool` in
+  `src/llm/tool-definitions.ts`. Output `symbol path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - buildSixReadRangeTool src/llm/tool-definitions.ts:647
+    - buildSixSearchTool src/llm/tool-definitions.ts:730
+    - buildSixListFilesTool src/llm/tool-definitions.ts:810
+  evidence:
+    - contains: buildSixReadRangeTool
+      side: head
+    - contains: buildSixSearchTool
+      side: head
+    - contains: buildSixListFilesTool
+      side: head

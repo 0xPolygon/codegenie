@@ -3,22 +3,44 @@
  *
  * Drives scripted PiAiAdapter sessions through the REAL compiled production
  * createPiRunner().runText() + buildRepositoryToolDefinitions({ stage: 7 | 9 }) +
- * production tool result packer + real validateToolCall on BOTH `current` and `six` surfaces.
+ * production tool result packer + real validateToolCall on `current`, `six`, and
+ * harness-side candidate (b) `current_lenient_read_change`.
  *
  * Verifies:
- *  1. All 8 task families load cleanly with deterministic manifest digest and zero tool names in task wording.
- *  2. All 3 paged_continuation subcases pass packed-first-page preflight on both `current` and `six`.
- *  3. 100% oracle positives pass (answer + post-packing evidence + metric 8 first-choice) across all 29 cases on both surfaces.
+ *  1. All 8 task families (42 tracked public cases) load cleanly with deterministic manifest digest and zero tool names in task wording.
+ *  2. All 4 paged_continuation preflight cases pass packed-first-page preflight on `current` and `six`.
+ *  3. 100% oracle positives pass (answer + post-packing evidence + metric 8 first-choice) across all 42 cases on `current` and `six` (84 trials).
  *  4. 100% explicit negatives fail closed (wrong answer, mirrored-module extra caller, wrong base/head revision,
- *     missing post-packing source delivery, empty absence check, changed-selector & corrupted-cursor taxonomy,
- *     all 5 Stage 7/9 read_change context-without-selector and placeholder-cursor refusal shapes from 4708,
- *     and Plan 153 r9 Metric 8 wrong-tool / no-tool / valid-alternate / wrong-args distinctions).
+ *     missing post-packing source delivery, empty absence check, changed-selector & corrupted-cursor taxonomy).
+ *  5. Candidate (b) `current_lenient_read_change` vs incumbent (a) `current` in both Stage 7 and Stage 9:
+ *     `{"context":"function"}` and `{"context":"function","cursor":""}` refuse on (a) and succeed with the one-line
+ *     note on (b), while placeholder cursors (`"0"`, `"none"`, `{"context":"function","cursor":"0"}`) stay refused on BOTH.
+ *  6. External private `--extra-cases` directory loads cleanly alongside tracked public cases without mutating `manifestDigest`.
+ *  7. Plan 153 r9 Metric 8 wrong-tool / no-tool / valid-alternate / wrong-args distinctions & paired-success round comparison.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import YAML from 'yaml';
 import { aggregateResults, comparePairedSuccessRounds } from './checkers.mjs';
 import { loadCases, TOOL_EVAL_FAMILIES } from './loader.mjs';
-import { buildCaseEnvironment, executeTrial, loadDistModules, preflightContinuationCase } from './run.mjs';
+import {
+  buildCaseEnvironment,
+  classifyTrialFailure,
+  executeTrial,
+  isInfrastructureFailure,
+  LIVE_FETCHER,
+  loadDistModules,
+  makeMeteredFetchForCall,
+  preflightContinuationCase,
+  resolveOpenRouterApiKey,
+  runPairedUnitWithCensoring,
+  STAGE9_VERIFIER_TOOL_BUDGET
+} from './run.mjs';
+import { createMeter } from '../runner/http1-meter.mjs';
+import { http1Fetch } from '../runner/http1-fetch.mjs';
 
 // Hard-block all network calls for the entire $0 offline acceptance suite.
 globalThis.fetch = () => {
@@ -141,6 +163,16 @@ function oraclePlanForCase(caseDef, surface) {
         ? { toolCalls: [{ name: 'search_files', arguments: literalArgs('validateDiffAnchor(', 'src/**') }] }
         : { text: ans };
 
+    case 'ls-04-untrusted-data-fence':
+      return (t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: literalArgs('untrusted-data label=', 'src/skills/**') }] }
+        : { text: ans };
+
+    case 'ls-05-record-stage-union':
+      return (t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: literalArgs('Record<5 | 7 | 9 | 10', 'src/skills/**') }] }
+        : { text: ans };
+
     case 'cl-01-apply-coverage-escalations':
       return (t) => {
         if (t === 0) {
@@ -172,6 +204,37 @@ function oraclePlanForCase(caseDef, surface) {
         ? { toolCalls: [{ name: 'search_files', arguments: { query: 'nonExistentLegacyVerifierHook', pathGlob: 'src/**' } }] }
         : { text: 'none' };
 
+    case 'cl-04-pack-text-tool-result':
+      return (t) => {
+        if (t === 0) {
+          return surface === 'six'
+            ? { toolCalls: [{ name: 'find_usages', arguments: { name: 'packTextToolResult', pathGlob: 'src/**' } }] }
+            : { toolCalls: [{ name: 'search_files', arguments: { query: 'packTextToolResult\\(', pathGlob: 'src/**' } }] };
+        }
+        if (t === 1) {
+          return {
+            toolCalls: [
+              { name: 'read_range', arguments: { path: 'src/llm/pi-runner.ts', startLine: 2900, endLine: 2910 } },
+              { name: 'read_range', arguments: { path: 'src/llm/search-result-packing.ts', startLine: 98, endLine: 280 } }
+            ]
+          };
+        }
+        return { text: ans };
+      };
+
+    case 'cl-05-clarify-finding-locations':
+      return (t) => {
+        if (t === 0) {
+          return surface === 'six'
+            ? { toolCalls: [{ name: 'find_usages', arguments: { name: 'clarifyFindingLocations', pathGlob: 'src/**' } }] }
+            : { toolCalls: [{ name: 'search_files', arguments: { query: 'clarifyFindingLocations\\(', pathGlob: 'src/**' } }] };
+        }
+        if (t === 1) {
+          return { toolCalls: [{ name: 'read_range', arguments: { path: 'src/pipeline/lens-runner.ts', startLine: 140, endLine: 148 } }] };
+        }
+        return { text: ans };
+      };
+
     case 'mn-01-review-runner-stage-calls':
       return (t) => t === 0
         ? { toolCalls: [{ name: 'search_files', arguments: { query: '(buildReviewPackets|promoteUncertaintiesForVerification|dedupeRankAndComposeReview)\\(', pathGlob: 'src/pipeline/review-runner.ts' } }] }
@@ -185,6 +248,16 @@ function oraclePlanForCase(caseDef, surface) {
     case 'mn-03-mirrored-name-control':
       return (t) => t === 0
         ? { toolCalls: [{ name: 'search_files', arguments: { query: 'function normalizeWhitespace', pathGlob: 'src/pipeline/**' } }] }
+        : { text: ans };
+
+    case 'mn-04-six-tool-builders':
+      return (t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'export function (buildSixReadRangeTool|buildSixSearchTool|buildSixListFilesTool)', pathGlob: 'src/llm/tool-definitions.ts' } }] }
+        : { text: ans };
+
+    case 'mn-05-packet-escalation-pair':
+      return (t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: '(applyCoverageEscalations|buildReviewPackets)\\(', pathGlob: 'src/pipeline/review-runner.ts' } }] }
         : { text: ans };
 
     case 'br-01-head-template-version':
@@ -205,6 +278,11 @@ function oraclePlanForCase(caseDef, surface) {
         ? { toolCalls: [{ name: 'read_range', arguments: { path: 'src/pipeline/does-not-exist-plan153.ts', startLine: 1, endLine: 10, source: { kind: 'head' } } }] }
         : { text: 'not found' };
 
+    case 'br-05-base-stage9-version':
+      return (t) => t === 0
+        ? { toolCalls: [{ name: 'read_range', arguments: { path: 'src/skills/prompt-builder.ts', startLine: 83, endLine: 89, source: { kind: 'base' } } }] }
+        : { text: ans };
+
     case 'es-01-tool-budget':
       return (t) => t === 0
         ? (surface === 'six'
@@ -222,6 +300,20 @@ function oraclePlanForCase(caseDef, surface) {
     case 'es-03-package-json-no-syntax-control':
       return (t) => t === 0
         ? { toolCalls: [{ name: 'read_range', arguments: { path: 'package.json', startLine: 1, endLine: 5 } }] }
+        : { text: ans };
+
+    case 'es-04-build-diff-anchor-index':
+      return (t) => t === 0
+        ? (surface === 'six'
+          ? { toolCalls: [{ name: 'read_range', arguments: { path: 'src/git/diff-parser.ts', startLine: 100, endLine: 132 } }] }
+          : { toolCalls: [{ name: 'read_symbol', arguments: { path: 'src/git/diff-parser.ts', line: 115 } }] })
+        : { text: ans };
+
+    case 'es-05-normalize-tool-args':
+      return (t) => t === 0
+        ? (surface === 'six'
+          ? { toolCalls: [{ name: 'read_range', arguments: { path: 'src/llm/tool-definitions.ts', startLine: 65, endLine: 72 } }] }
+          : { toolCalls: [{ name: 'read_symbol', arguments: { path: 'src/llm/tool-definitions.ts', line: 68 } }] })
         : { text: ans };
 
     case 'pc-01-search-files-paged':
@@ -268,6 +360,17 @@ function oraclePlanForCase(caseDef, surface) {
         return { text: 'none' };
       };
 
+    case 'pc-05-search-llm-exports-paged':
+      return (t, res) => {
+        if (t === 0) return { toolCalls: [{ name: 'search_files', arguments: { query: 'export ', pathGlob: 'src/llm/**' } }] };
+        if (t === 1) {
+          const cursor = extractCursor(res[0]);
+          assert(cursor, 'pc-05 page 1 must emit cursor');
+          return { toolCalls: [{ name: 'search_files', arguments: { query: 'export ', pathGlob: 'src/llm/**', cursor } }] };
+        }
+        return { text: ans };
+      };
+
     case 'cd-01-recover-assigned-hunk':
       return (t) => t === 0
         ? { toolCalls: [{ name: 'read_change', arguments: { hunkId: '9f1d0b03' } }] }
@@ -284,6 +387,7 @@ function oraclePlanForCase(caseDef, surface) {
         : { text: 'none' };
 
     case 'cd-04-stage9-overview-empty':
+    case 'cd-06-stage7-overview-empty':
       return (t) => t === 0
         ? { toolCalls: [{ name: 'read_change', arguments: {} }] }
         : { text: ans };
@@ -293,9 +397,9 @@ function oraclePlanForCase(caseDef, surface) {
         ? { toolCalls: [{ name: 'read_change', arguments: { path: 'src/skills/prompt-builder.ts', hunkId: 'b42c0491', context: 'function' } }] }
         : { text: ans };
 
-    case 'cd-06-stage9-context-no-selector-control':
+    case 'cd-07-stage9-placeholder-cursor-control':
       return (t) => t === 0
-        ? { toolCalls: [{ name: 'read_change', arguments: { context: 'function' } }] }
+        ? { toolCalls: [{ name: 'read_change', arguments: { cursor: 'none' } }] }
         : { text: 'none' };
 
     case 'pd-01-config-files':
@@ -313,24 +417,37 @@ function oraclePlanForCase(caseDef, surface) {
         ? { toolCalls: [{ name: 'list_files', arguments: { glob: 'src/nonexistent_plan153/**' } }] }
         : { text: 'none' };
 
+    case 'pd-04-telemetry-files':
+      return (t) => t === 0
+        ? { toolCalls: [{ name: 'list_files', arguments: { glob: 'src/telemetry/*.ts' } }] }
+        : { text: ans };
+
+    case 'pd-05-skills-files':
+      return (t) => t === 0
+        ? { toolCalls: [{ name: 'list_files', arguments: { glob: 'src/skills/*.ts' } }] }
+        : { text: ans };
+
     default:
       throw new Error(`No oracle plan defined for case ${caseDef.id}`);
   }
 }
 
-test('all 8 Plan 153 families are present with deterministic manifest digest', () => {
-  const presentFamilies = new Set(loaded.cases.map((c) => c.family));
+test('all 8 Plan 153 families (42 tracked public cases, 38-42 target) load with deterministic manifest digest', () => {
+  const counts = {};
+  for (const c of loaded.cases) counts[c.family] = (counts[c.family] ?? 0) + 1;
   for (const fam of TOOL_EVAL_FAMILIES) {
-    assert(presentFamilies.has(fam), `Missing family ${fam}`);
+    assert(counts[fam] >= 5, `Expected >=5 cases in family ${fam}, got ${counts[fam]}`);
   }
-  assert.equal(loaded.cases.length, 29, `Expected 29 cases, got ${loaded.cases.length}`);
+  assert.equal(loaded.cases.length, 42, `Expected 42 cases, got ${loaded.cases.length}`);
+  assert.equal(loaded.publicCount, 42);
+  assert.equal(loaded.extraCount, 0);
   const reloaded = loadCases();
   assert.equal(reloaded.manifestDigest, loaded.manifestDigest);
 });
 
-test('all 3 paged_continuation subcases pass packed-first-page preflight on current and six', async () => {
+test('all 4 paged_continuation preflight cases pass packed-first-page preflight on current and six', async () => {
   const contCases = loaded.cases.filter((c) => c.continuationPreflight);
-  assert.equal(contCases.length, 3, 'Expected all 3 explicit continuation subcases');
+  assert.equal(contCases.length, 4, 'Expected 4 preflighted continuation cases');
   for (const surface of ['current', 'six']) {
     for (const c of contCases) {
       const pf = await preflightContinuationCase(c, surface, dist);
@@ -341,7 +458,7 @@ test('all 3 paged_continuation subcases pass packed-first-page preflight on curr
   }
 });
 
-test('100% oracle positives pass through real production runner + packer on current and six', async () => {
+test('100% oracle positives pass through real production runner + packer on current and six (84 trials)', async () => {
   const allTrials = [];
   for (const surface of ['current', 'six']) {
     for (const c of loaded.cases) {
@@ -445,6 +562,31 @@ test('explicit negatives fail closed through production runner + packer', async 
     assert.equal(trial.pass, false);
   }
 
+  // 5b. Wrong query with matching scope fails absence_checked and is NOT exempted as evidence-advancing (reviewer 4735)
+  {
+    const c = caseById.get('cl-03-absent-caller-control');
+    const trial = await executeTrial({
+      caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'search_files', arguments: { query: 'totallyDifferentQuery', pathGlob: 'src/**' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(trial.answer.pass, true);
+    assert.equal(trial.evidence.pass, false, 'Wrong query must fail absence_checked even with matching scope');
+    assert.equal(trial.pass, false);
+
+    // Off-route tool with wrong query on absence_checked is NOT exempted by Metric 8
+    const pd3 = caseById.get('pd-03-absent-glob-control');
+    const offRouteAbsence = await executeTrial({
+      caseDef: pd3, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist,
+      adapter: makeScriptedAdapter((t) => t === 0
+        ? { toolCalls: [{ name: 'find_definition', arguments: { symbolName: 'unrelatedSymbol' } }] }
+        : { text: 'none' })
+    });
+    assert.equal(offRouteAbsence.evidence.pass, false);
+    assert.equal(offRouteAbsence.wrongTool.offRouteFirstTool, true, 'Wrong-target absence tool must not be exempted by Metric 8');
+  }
+
   // 6. Changed-selector continuation refusal & taxonomy classification
   {
     const c = caseById.get('pc-01-search-files-paged');
@@ -484,31 +626,98 @@ test('explicit negatives fail closed through production runner + packer', async 
     assert.equal(trial.evidence.pass, false);
     assert(trial.continuationErrors.transcribed_cursor >= 1, `Expected transcribed_cursor >= 1, got ${JSON.stringify(trial.continuationErrors)}`);
   }
+});
 
-  // 8. All 5 Stage 7 & Stage 9 read_change refusal shapes from 4708 fail closed under incumbent (a)
-  {
-    const baseCase = caseById.get('cd-04-stage9-overview-empty');
-    const refusalShapes = [
-      { context: 'function' },
-      { context: 'function', cursor: '' },
-      { context: 'function', cursor: '0' },
-      { cursor: 'none' },
-      { cursor: '0' }
-    ];
-    for (const stage of [7, 9]) {
-      const stagedCase = { ...baseCase, stage };
-      const env = await buildCaseEnvironment(stagedCase, 'current', dist);
-      for (const shape of refusalShapes) {
+test('Plan 153/154 candidate (b) current_lenient_read_change vs incumbent (a) current across Stage 7 and Stage 9', async () => {
+  const overviewCases = [
+    caseById.get('cd-06-stage7-overview-empty'),
+    caseById.get('cd-04-stage9-overview-empty')
+  ];
+  const lenientShapes = [
+    { context: 'function' },
+    { context: 'function', cursor: '' }
+  ];
+  const stillRefusedPlaceholderShapes = [
+    { context: 'function', cursor: '0' },
+    { cursor: 'none' },
+    { cursor: '0' }
+  ];
+
+  for (const c of overviewCases) {
+    const envIncumbent = await buildCaseEnvironment(c, 'current', dist);
+    const envLenient = await buildCaseEnvironment(c, 'current_lenient_read_change', dist);
+    assert.notEqual(envIncumbent.surfaceDigest, envLenient.surfaceDigest);
+
+    // Context-without-selector shapes: REFUSED on incumbent (a), SUCCEED with one-line note on candidate (b).
+    for (const shape of lenientShapes) {
+      const incTrial = await executeTrial({
+        caseDef: c, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env: envIncumbent,
+        adapter: makeScriptedAdapter((t) => t === 0
+          ? { toolCalls: [{ name: 'read_change', arguments: shape }] }
+          : { text: '45' })
+      });
+      assert.equal(incTrial.pass, false, `Incumbent (a) must reject ${JSON.stringify(shape)} on ${c.id}`);
+      assert.equal(incTrial.hadInvalidArgsError, true);
+
+      let capturedToolText = '';
+      const lenTrial = await executeTrial({
+        caseDef: c, surface: 'current_lenient_read_change', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env: envLenient,
+        adapter: makeScriptedAdapter((t, res) => {
+          if (t === 0) return { toolCalls: [{ name: 'read_change', arguments: shape }] };
+          capturedToolText = res[0] ?? '';
+          return { text: '45' };
+        })
+      });
+      assert.equal(lenTrial.pass, true, `Candidate (b) must pass ${JSON.stringify(shape)} on ${c.id}`);
+      assert.equal(lenTrial.hadInvalidArgsError, false);
+      assert(capturedToolText.includes('context applies only with path or hunkId'), 'Candidate (b) must include one-line context note');
+    }
+
+    // Placeholder cursor shapes: STILL REFUSED on BOTH incumbent (a) and candidate (b).
+    for (const shape of stillRefusedPlaceholderShapes) {
+      for (const [surface, env] of [['current', envIncumbent], ['current_lenient_read_change', envLenient]]) {
         const trial = await executeTrial({
-          caseDef: stagedCase, surface: 'current', modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env,
+          caseDef: c, surface, modelSpec: FAKE_MODEL_SPEC, draw: 1, dist, env,
           adapter: makeScriptedAdapter((t) => t === 0
             ? { toolCalls: [{ name: 'read_change', arguments: shape }] }
             : { text: '45' })
         });
-        assert.equal(trial.pass, false, `Shape ${JSON.stringify(shape)} at stage ${stage} must fail incumbent`);
-        assert.equal(trial.hadInvalidArgsError, true, `Shape ${JSON.stringify(shape)} at stage ${stage} must record invalid_args`);
+        assert.equal(trial.pass, false, `${surface} must still refuse placeholder cursor ${JSON.stringify(shape)} on ${c.id}`);
+        assert.equal(trial.hadInvalidArgsError, true);
       }
     }
+  }
+});
+
+test('external private --extra-cases directory loads cleanly without altering tracked public manifestDigest', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan153-private-seeds-'));
+  try {
+    const privateSeed = {
+      id: 'priv-seed-01-smoke',
+      family: 'bounded_range',
+      source: 'trace_mined',
+      repo: 'private_bench',
+      head: '400d47fb8182b860fa25e7be9acc00acac087eac',
+      task: 'Inspect line 3 of `package.json` at head and report the exact package version string.',
+      answerFormat: 'exact_string',
+      evidenceKind: 'full_source',
+      expected: {
+        answer: '0.16.0',
+        evidence: [{ path: 'package.json', side: 'head', lines: [3, 3] }]
+      }
+    };
+    fs.writeFileSync(path.join(tmpDir, 'priv-seed-01.yml'), YAML.stringify(privateSeed));
+    const combined = loadCases({
+      extraCasesDirs: [tmpDir],
+      repoMap: { private_bench: process.cwd() }
+    });
+    assert.equal(combined.publicCount, 42);
+    assert.equal(combined.extraCount, 1);
+    assert.equal(combined.cases.length, 43);
+    assert.equal(combined.manifestDigest, loaded.manifestDigest, 'Tracked public manifestDigest must remain invariant');
+    assert(combined.extraManifestDigest && combined.extraManifestDigest.length === 64);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
@@ -579,4 +788,172 @@ test('Plan 153 r9 Metric 8 wrong-tool diagnostic and paired-success round compar
   );
   assert.equal(pairedNone.inconclusive, true);
   assert.equal(pairedNone.pairedOverlap, 0);
+});
+
+test('lead-dev 4739 live-path preflight: HTTP/1.1 fetcher, fake-upstream wire pins, paired censoring, Stage 9 budget, stored key fallback', async () => {
+  // 1. Live fetcher must be pinned HTTP/1.1 adapter, never global fetch, and rejects off-origin URLs
+  assert.equal(LIVE_FETCHER, http1Fetch);
+  await assert.rejects(() => http1Fetch('http://example.com/api'), /Unexpected endpoint/);
+  await assert.rejects(() => http1Fetch('https://example.com/api/v1/chat/completions'), /Unexpected endpoint/);
+
+  // 2. Stage 9 vs Stage 7 budget parity
+  const envS9 = await buildCaseEnvironment(caseById.get('cd-04-stage9-overview-empty'), 'current', dist);
+  const envS7 = await buildCaseEnvironment(caseById.get('cd-06-stage7-overview-empty'), 'current', dist);
+  assert.deepEqual(envS9.budget, STAGE9_VERIFIER_TOOL_BUDGET);
+  assert.equal(envS7.budget.maxInvestigationRounds, 2);
+  assert.equal(envS7.budget.maxResultChars, 80_000);
+  assert.equal(envS7.budget.maxDiscoveryResultChars, 4_000);
+
+  // 3. Stored OpenRouter key fallback via CODEGENIE_HOME (strictly isolated tmpdir)
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'plan153-auth-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmpHome, 'auth.json'),
+      JSON.stringify({ openrouter: { type: 'api_key', apiKey: 'sk-or-test-stored-key', createdAt: '2026-01-01T00:00:00Z' } })
+    );
+    assert.equal(resolveOpenRouterApiKey(dist, { CODEGENIE_HOME: tmpHome }), 'sk-or-test-stored-key');
+    assert.equal(resolveOpenRouterApiKey(dist, { CODEGENIE_HOME: tmpHome, OPENROUTER_API_KEY: 'sk-or-env-wins' }), 'sk-or-env-wins');
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  // 4. Offline fake-upstream wire & meter pin verification on both Opus native and DeepSeek chat routes
+  const tmpLedgerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan153-meter-'));
+  try {
+    const observedWire = [];
+    const fakeUpstreamFetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('/generation?id=')) {
+        const id = new URL(u).searchParams.get('id');
+        const isOpus = id === 'gen-opus-1';
+        return new Response(JSON.stringify({
+          data: {
+            id,
+            model: isOpus ? 'anthropic/claude-opus-5.5-20260921' : 'deepseek/deepseek-v4.1-flash-20261214',
+            provider_name: isOpus ? 'Amazon Bedrock' : 'Inferact vLLM',
+            is_byok: false,
+            total_cost: 0.001,
+            native_tokens_prompt: 100,
+            native_tokens_completion: 20
+          }
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      const parsed = JSON.parse(String(init.body));
+      observedWire.push({ url: u, body: parsed, headers: init.headers });
+      const isOpus = u.includes('/messages');
+      const sse = isOpus
+        ? 'event: message_start\ndata: {"type":"message_start","message":{"id":"gen-opus-1","usage":{"input_tokens":100}}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'
+        : 'data: {"id":"gen-ds-1","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: {"id":"gen-ds-1","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}\n\ndata: [DONE]\n\n';
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const meter = createMeter(path.join(tmpLedgerDir, 'ledger.jsonl'), 'sk-or-fake', fakeUpstreamFetch, 10, { waitForHolds: true });
+    const opusSpec = { key: 'opus', route: 'opus', provider: 'openrouter', model: 'anthropic/claude-opus-5.5', reasoning: 'high', maxOutputTokens: 128_000 };
+    const dsSpec = { key: 'deepseek', route: 'inferact', provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1214', reasoning: 'high', maxOutputTokens: 393_216 };
+
+    const opusFetch = makeMeteredFetchForCall({ modelSpec: opusSpec, meter, label: 'wire-opus' })({
+      provider: 'openrouter', modelId: opusSpec.model, reasoningSelected: 'high'
+    }).fetch;
+    const opusRes = await opusFetch('https://openrouter.ai/api/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'anthropic-beta': 'thinking-binding-controls-2026-08-01' },
+      body: JSON.stringify({
+        model: opusSpec.model,
+        stream: true,
+        max_tokens: 128_000,
+        thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } },
+        output_config: { effort: 'high' },
+        messages: [{ role: 'user', content: 'hi' }]
+      })
+    });
+    await opusRes.text();
+
+    const dsFetch = makeMeteredFetchForCall({ modelSpec: dsSpec, meter, label: 'wire-ds' })({
+      provider: 'openrouter', modelId: dsSpec.model, reasoningSelected: 'high'
+    }).fetch;
+    const dsRes = await dsFetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: dsSpec.model,
+        stream: true,
+        max_completion_tokens: 393_216,
+        reasoning: { effort: 'high' },
+        messages: [{ role: 'user', content: 'hi' }]
+      })
+    });
+    await dsRes.text();
+
+    await meter.drain(false);
+    const ms = meter.summary();
+    assert.equal(Boolean(ms.fatal), false);
+    assert.equal(ms.unknown, 0);
+    assert.equal(observedWire.length, 2);
+    assert.equal(observedWire[0].body.provider.allow_fallbacks, false);
+    assert.deepEqual(observedWire[0].body.provider.only, ['amazon-bedrock']);
+    assert.equal(observedWire[1].body.provider.allow_fallbacks, false);
+    assert.deepEqual(observedWire[1].body.provider.only, ['inferact-vllm/openrouter']);
+  } finally {
+    fs.rmSync(tmpLedgerDir, { recursive: true, force: true });
+  }
+
+  // 5. Typed failure classification + symmetric paired censoring on genuine infra failure vs model timeout/length/empty stop
+  assert.equal(classifyTrialFailure({ code: 'provider_unavailable', message: 'outage' }).failureKind, 'infrastructure');
+  assert.equal(classifyTrialFailure({ code: 'ECONNRESET', message: 'reset' }).failureKind, 'infrastructure');
+  assert.equal(classifyTrialFailure({ code: 'llm_call_failed', context: { reason: 'timeout' }, message: 'LLM model task timed out' }).failureKind, 'model_or_budget');
+  assert.equal(classifyTrialFailure({ code: 'llm_call_failed', message: 'Stage 7 review stopped on length limit' }).failureKind, 'model_or_budget');
+  assert.equal(classifyTrialFailure({ code: 'llm_schema_invalid', message: 'invalid submit' }).failureKind, 'model_or_budget');
+  assert.equal(isInfrastructureFailure({ failureKind: 'infrastructure' }), true);
+  assert.equal(isInfrastructureFailure({ failureKind: 'model_or_budget' }), false);
+
+  // 5a. Infra failure on one surface replaces ALL surfaces once and keeps attempt-1 records
+  const c1 = caseById.get('ls-01-toolbudget-call');
+  const seenCalls = [];
+  const repRes = await runPairedUnitWithCensoring({
+    caseDef: c1, surfaces: ['current', 'six'], modelSpec: FAKE_MODEL_SPEC, draw: 1,
+    runOneSurface: async (surface, attempt) => {
+      seenCalls.push(`${surface}:a${attempt}`);
+      if (attempt === 1 && surface === 'six') {
+        return { caseId: c1.id, family: c1.family, surface, model: 'oracle', draw: 1, pass: false, failedTrial: true, failureKind: 'infrastructure', failureCode: 'provider_unavailable', failureReason: 'provider_unavailable', rounds: 0 };
+      }
+      return { caseId: c1.id, family: c1.family, surface, model: 'oracle', draw: 1, pass: true, failedTrial: false, failureKind: null, failureCode: null, failureReason: null, rounds: 1 };
+    }
+  });
+  assert.deepEqual(seenCalls, ['current:a1', 'six:a1', 'current:a2', 'six:a2']);
+  assert.equal(repRes.replacedAttempts.length, 2);
+  assert.equal(repRes.trials.every((t) => t.attempt === 2 && t.inconclusive === false && t.pass === true), true);
+
+  // 5b. Persistent infra failure on attempt 2 marks ALL surfaces in the pair inconclusive
+  const incRes = await runPairedUnitWithCensoring({
+    caseDef: c1, surfaces: ['current', 'six'], modelSpec: FAKE_MODEL_SPEC, draw: 2,
+    runOneSurface: async (surface) => ({
+      caseId: c1.id, family: c1.family, surface, model: 'oracle', draw: 2,
+      pass: false, failedTrial: surface === 'current',
+      failureKind: surface === 'current' ? 'infrastructure' : null,
+      failureCode: surface === 'current' ? 'provider_unavailable' : null,
+      failureReason: surface === 'current' ? 'HTTP 503 upstream' : null, rounds: 0
+    })
+  });
+  assert.equal(incRes.trials.every((t) => t.inconclusive === true), true);
+  const aggInc = aggregateResults(incRes.trials.map((t) => ({
+    ...t, firstCallValid: false, hadInvalidArgsError: false, rawErrorCountsByCode: {},
+    continuationErrors: { absent_cursor: 0, transcribed_cursor: 0, changed_selector: 0 },
+    singleInvocationMultiHit: null, toolChoiceDistribution: {},
+    wrongTool: { issuedTool: false, noToolTrial: true, offRouteFirstTool: false, offRouteCallCount: 0, totalToolCalls: 0, hadAnyOffRouteCall: false }
+  })));
+  assert.equal(aggInc['oracle|literal_search|current'].totalTrials, 0);
+  assert.equal(aggInc['oracle|literal_search|current'].inconclusiveTrials, 1);
+
+  // 5c. Typed model timeout / length stop stays scored as 0 without replacement
+  const noRepCalls = [];
+  const timeoutRes = await runPairedUnitWithCensoring({
+    caseDef: c1, surfaces: ['current', 'six'], modelSpec: FAKE_MODEL_SPEC, draw: 3,
+    runOneSurface: async (surface, attempt) => {
+      noRepCalls.push(`${surface}:a${attempt}`);
+      return { caseId: c1.id, family: c1.family, surface, model: 'oracle', draw: 3, pass: false, failedTrial: surface === 'current', failureKind: surface === 'current' ? 'model_or_budget' : null, failureCode: surface === 'current' ? 'llm_call_failed' : null, failureReason: surface === 'current' ? 'LLM model task timed out' : null, rounds: 2 };
+    }
+  });
+  assert.deepEqual(noRepCalls, ['current:a1', 'six:a1']);
+  assert.equal(timeoutRes.replacedAttempts.length, 0);
+  assert.equal(timeoutRes.trials.every((t) => t.inconclusive === false), true);
 });

@@ -1,0 +1,15 @@
+id: ls-04-untrusted-data-fence
+family: literal_search
+source: trace_mined
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: Find every occurrence of the literal text `untrusted-data label=` in files
+  under `src/skills/`. Output `path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: packed_fact
+expected:
+  answer:
+    - src/skills/prompt-builder.ts:731
+  evidence:
+    - contains: "731:"
+      side: head

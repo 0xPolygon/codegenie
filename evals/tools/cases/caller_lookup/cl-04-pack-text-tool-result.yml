@@ -1,0 +1,30 @@
+id: cl-04-pack-text-tool-result
+family: caller_lookup
+source: hand_written
+repo: codegenie
+head: 400d47fb8182b860fa25e7be9acc00acac087eac
+task: List every call site of `packTextToolResult` under `src/` (excluding its
+  function declaration and import statements). Output `path:line` one per line.
+answerFormat: path_line_set
+evidenceKind: full_source
+expected:
+  answer:
+    - src/llm/pi-runner.ts:2905
+    - src/llm/search-result-packing.ts:102
+    - src/llm/search-result-packing.ts:273
+  evidence:
+    - path: src/llm/pi-runner.ts
+      side: head
+      lines:
+        - 2905
+        - 2905
+    - path: src/llm/search-result-packing.ts
+      side: head
+      lines:
+        - 102
+        - 102
+    - path: src/llm/search-result-packing.ts
+      side: head
+      lines:
+        - 273
+        - 273

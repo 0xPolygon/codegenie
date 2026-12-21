@@ -157,6 +157,36 @@ function observedSidesForRecord(rec) {
   return sides;
 }
 
+const ABSENCE_CHECK_TOOLS = ['search_files', 'find_usages', 'find_symbol_mentions', 'list_files', 'find_definition', 'read_definition'];
+
+function matchesAbsenceEvidence(rec, req) {
+  if (rec.summary?.status !== 'ok') return false;
+  if (!ABSENCE_CHECK_TOOLS.includes(rec.tool)) return false;
+  const content = String(rec.visibleContent ?? '');
+  if (!content.trim()) return false;
+  if (rec.summary?.truncated === true || rec.summary?.degraded === true) return false;
+  if (/scanComplete["']?\s*:\s*false|truncated|incomplete/iu.test(content) && !/truncated\s*[:=]\s*false/iu.test(content)) {
+    return false;
+  }
+  const sides = observedSidesForRecord(rec);
+  if (req.side && !sides.has(req.side)) return false;
+  if (req.pathPrefix) {
+    const argPath = String(rec.args?.path ?? rec.args?.pathGlob ?? rec.args?.glob ?? '');
+    const scopeMatch = argPath === '' || argPath.startsWith(req.pathPrefix) || req.pathPrefix.startsWith(argPath) || content.includes(req.pathPrefix);
+    if (!scopeMatch) return false;
+  }
+  if (req.query) {
+    const rawTarget = String(rec.args?.query ?? rec.args?.name ?? rec.args?.symbolName ?? '');
+    const unescapedTarget = rawTarget.replace(/\\(.)/gu, '$1');
+    if (!rawTarget.includes(req.query) && !unescapedTarget.includes(req.query)) return false;
+  }
+  if (req.glob) {
+    const argGlob = String(rec.args?.glob ?? rec.args?.pathGlob ?? rec.args?.path ?? '');
+    if (!argGlob.includes(req.glob)) return false;
+  }
+  return true;
+}
+
 /**
  * Score post-packing evidence strictly against what reached the model via onToolResults + packed messages.
  * @param {object} caseDef
@@ -215,28 +245,10 @@ export function scorePostPackingEvidence(caseDef, toolTranscript) {
 
   if (kind === 'absence_checked') {
     // Empty output alone cannot certify absence: require an ok search/usage/list tool call
-    // on the required side & scope that was NOT truncated/degraded/incomplete.
+    // on the required side, scope, and target query/glob that was NOT truncated/degraded/incomplete.
     const missing = [];
     for (const req of caseDef.expected.evidence) {
-      const checked = okRecords.some((rec) => {
-        if (!['search_files', 'find_usages', 'find_symbol_mentions', 'list_files', 'find_definition', 'read_definition'].includes(rec.tool)) {
-          return false;
-        }
-        const content = String(rec.visibleContent ?? '');
-        if (!content.trim()) return false;
-        if (rec.summary?.truncated === true || rec.summary?.degraded === true) return false;
-        if (/scanComplete["']?\s*:\s*false|truncated|incomplete/iu.test(content) && !/truncated\s*[:=]\s*false/iu.test(content)) {
-          return false;
-        }
-        const sides = observedSidesForRecord(rec);
-        if (req.side && !sides.has(req.side)) return false;
-        if (req.pathPrefix) {
-          const argPath = String(rec.args?.path ?? rec.args?.pathGlob ?? rec.args?.glob ?? '');
-          const scopeMatch = argPath === '' || argPath.startsWith(req.pathPrefix) || req.pathPrefix.startsWith(argPath) || content.includes(req.pathPrefix);
-          if (!scopeMatch) return false;
-        }
-        return true;
-      });
+      const checked = okRecords.some((rec) => matchesAbsenceEvidence(rec, req));
       if (!checked) missing.push(req);
     }
     return { pass: missing.length === 0, evidenceKind: kind, missing };
@@ -331,7 +343,8 @@ export function defaultAcceptableFirstTools(family, surface) {
       six: ['list_files', 'search_files']
     }
   };
-  return map[family]?.[surface] ?? map[family]?.current ?? [];
+  const baseSurface = surface === 'current_lenient_read_change' ? 'current' : surface;
+  return map[family]?.[baseSurface] ?? map[family]?.current ?? [];
 }
 
 /**
@@ -419,7 +432,7 @@ export function scoreTrial({ caseDef, surface, answerText, toolTranscript, round
       return caseDef.expected.evidence.some((ev) => String(rec.visibleContent ?? '').includes(ev.contains));
     }
     if (caseDef.evidenceKind === 'absence_checked') {
-      return ['search_files', 'find_usages', 'find_symbol_mentions', 'list_files', 'find_definition', 'read_definition'].includes(rec.tool);
+      return caseDef.expected.evidence.some((ev) => matchesAbsenceEvidence(rec, ev));
     }
     return false;
   };
@@ -479,7 +492,9 @@ export function aggregateResults(trials) {
     groups.get(key).push(t);
   }
   const summary = {};
-  for (const [key, list] of groups.entries()) {
+  for (const [key, rawList] of groups.entries()) {
+    const inconclusiveTrials = rawList.filter((t) => t.inconclusive === true).length;
+    const list = rawList.filter((t) => t.inconclusive !== true);
     const totalTrials = list.length;
     const passed = list.filter((t) => t.pass).length;
     const firstValid = list.filter((t) => t.firstCallValid).length;
@@ -501,6 +516,7 @@ export function aggregateResults(trials) {
     const multiHitTrials = list.filter((t) => t.singleInvocationMultiHit !== null);
     summary[key] = {
       totalTrials,
+      inconclusiveTrials,
       passed,
       passRate: totalTrials > 0 ? passed / totalTrials : 0,
       firstCallValidRate: totalTrials > 0 ? firstValid / totalTrials : 0,
@@ -535,10 +551,10 @@ export function aggregateResults(trials) {
  * Zero paired overlap => inconclusive.
  */
 export function comparePairedSuccessRounds(trialsA, trialsB) {
-  const byKeyA = new Map(trialsA.filter((t) => t.pass).map((t) => [`${t.caseId}#${t.draw}`, t]));
+  const byKeyA = new Map(trialsA.filter((t) => t.pass && t.inconclusive !== true).map((t) => [`${t.caseId}#${t.draw}`, t]));
   const paired = [];
   for (const tb of trialsB) {
-    if (!tb.pass) continue;
+    if (!tb.pass || tb.inconclusive === true) continue;
     const ta = byKeyA.get(`${tb.caseId}#${tb.draw}`);
     if (ta) paired.push({ key: `${tb.caseId}#${tb.draw}`, roundsA: ta.rounds, roundsB: tb.rounds });
   }
