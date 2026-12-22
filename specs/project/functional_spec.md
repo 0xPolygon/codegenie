@@ -465,7 +465,7 @@ Deleted files and deletion-only hunks should produce review packets when they ar
 
 Lens review execution is the candidate-generation stage. It runs selected lenses against planned review packets and produces structured candidate findings, follow-up hints, and uncertainties. It must not publish comments directly.
 
-V1 should run one composite review task per packet. If a packet has multiple selected lenses, those lenses should be included in one model task rather than running one model call per lens. This keeps cost and latency bounded while still letting language, core correctness, tests, and project-specific guidance work together.
+Stage 7 runs one composite review task per packet, with a review pass followed by structured conversion. The packet carries lens IDs for attribution and Stage 9 guidance selection.
 
 Packet reviews should run in a parallelizable sub-agent-like worker system owned by codegenie. The orchestration ideas can be informed by Pi subagent patterns such as focused child tasks, fresh or forked context, parallel workers, bounded background execution, progress/status tracking, artifacts, and compact result handoff, but codegenie should not depend on the `pi-subagents` package directly in v1. The parent orchestrator owns scheduling, concurrency, cancellation, telemetry, tool permissions, and result validation.
 
@@ -473,7 +473,7 @@ Each packet worker should have:
 
 - A stable worker id.
 - One review packet.
-- Selected lenses and projected skill guidance.
+- Packet lens IDs and built-in review instructions.
 - A bounded read-only tool budget.
 - A structured output schema.
 - Isolated prompt context so workers do not share mutable conversation state.
@@ -496,7 +496,7 @@ Packet reviewers should not review a hunk in isolation. They should use packet c
 
 Tool use should remain bounded by the packet coverage and tool budget. Reviewers should inspect surrounding code to prove, narrow, or reject a concrete concern, not to conduct a broad exploratory audit.
 
-Skill and lens prompt content should be projected and capped for the review stage. codegenie should include only the guidance relevant to candidate generation rather than pasting entire large skill files into every packet prompt.
+Stage 7 uses its built-in instructions for candidate generation. It does not project sections from skill files.
 
 Stage 7 uses lean instructions that ask reviewers to compare old and new behavior on every hunk and report each concrete defect the change introduces or makes reachable. Tool continuations receive budget guidance based on remaining capacity.
 
@@ -544,7 +544,7 @@ Pre-clustering in this stage is a verifier scheduling optimization, not final de
 
 Every surviving candidate should be verified by an independent LLM verifier by default. Verification may be disabled only through explicit configuration for faster local experimentation, not as the default v1 behavior.
 
-The verifier receives one candidate at a time, its originating packet context, the relevant changed hunks, cited evidence, and the False Positives/Safe Patterns guidance from the exact ordered skill IDs recorded in the candidate's provenance. The IDs come from the Stage 7 prompt projection, including the provenance carried into promoted hints and uncertainties. Stage 9 drops unknown or language-incompatible IDs and never substitutes current primary-lens membership. An authoritative empty list emits no skill guidance. The verifier uses read-only tools to prove, narrow, or reject the candidate.
+The verifier receives one candidate at a time, its originating packet context, the relevant changed hunks, and cited evidence. It projects `False Positives` and `Safe Patterns` from skills mapped to the originating packet’s lenses, in lens order, filtered by the packet’s language. Candidate skill IDs record provenance only. When the originating packet is unavailable, the verifier receives no skill guidance.
 
 The verifier may inspect surrounding code, but only to validate the candidate's specific claim. It should not expand into a new review pass or introduce unrelated findings.
 
@@ -758,7 +758,7 @@ The cache is disabled by default and must be explicitly enabled in configuration
 
 V1 skills and user-provided extensions should be Markdown files only.
 
-A skill defines review guidance, concrete checks, examples, false-positive rules, safe patterns, and output constraints. Skills should not be mostly persona text.
+A skill is a Markdown file that declares lenses and supplies verifier guidance in `False Positives` and `Safe Patterns`. The loader also accepts `Purpose`, `Checks`, and `Examples`; these sections are not projected into review prompts.
 
 A lens is the user-facing review perspective. A lens may map to one or more skills.
 

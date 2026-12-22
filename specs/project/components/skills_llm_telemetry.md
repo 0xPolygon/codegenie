@@ -15,7 +15,7 @@ This component is responsible for:
 - The skill loader: parsing Markdown skill files with YAML frontmatter, validating frontmatter and section structure (`Purpose`, `Checks`, `False Positives`, `Safe Patterns`, `Examples`), loading bundled skills from the package's `bundled-skills/` directory and repo-local skills from `.codegenie/skills/`, honoring the extra-skill-path trust partitioning, hashing skill content for cache keying, and the recoverable `skill_invalid` policy (warn, skip, disclose).
 - The trusted-checkout policy-loading rule: skills and config always load from the user's working copy, never from the reviewed PR head revision.
 - The lens registry: lens existence derived from loaded skills (`lens exists iff at least one loaded skill declares it`), `enabledByDefault` conflict resolution, `--lens` validation with an available-lens error listing, config precedence for the effective enabled-lens set, and one-line lens summaries for the planner dossier.
-- The prompt builder: the prompt templates for the model stages (7, 9, 10), per-stage skill projection maps with the 4000-char per-skill and 12000-char total caps, telemetry-recorded truncation, and the untrusted-content fencing required by Trust Boundaries.
+- The prompt builder: the prompt templates for the model stages (7, 9, 10), Stage 9 skill projection with the 4000-char per-skill and 12000-char total caps, telemetry-recorded truncation, and the untrusted-content fencing required by Trust Boundaries.
 - The provider/auth command layer: `codegenie provider ...`, `~/.codegenie/` path resolution, Pi provider/model registry access, login/logout/auth status, model listing, user-level default provider/model/reasoning settings, and credential registration with the redaction layer.
 - The `LlmRunner` implementation (`PiRunner`): forced submit-tool structured outputs per stage (`submit_review`, `submit_verdict`, `submit_composition`), TypeBox schema authoring with `Static<>` type derivation, the codegenie-owned agent loop driving Pi public streams + final submit provenance + `validateToolCall`, `ToolBudget` enforcement, `AbortController` timeouts chained to the run-wide abort, one schema-repair retry, global and optional per-stage model/reasoning resolution from the user-scoped `llm` config, shared `llm.maxConcurrentCalls` enforcement, 429/transient-5xx exponential backoff with budget accounting, and per-call telemetry — including one `ToolCallRecord` emitted to the recorder for every tool-loop call (executed, budget-rejected, or containment-rejected), stamped with `initiator: "model"` and the issuing `modelCallId`.
 - The delegated `ToolDefinition` type and the factory that wraps `RepositoryTools` methods as model-facing tool definitions, including rendering tool rejections as model-visible errors.
@@ -148,12 +148,13 @@ function projectedSkillIds(projection: SkillProjection | undefined): string[]
 function fenceUntrusted(content: string, label: string): string
 
 interface PromptBuilder {
-  buildPacketReviewPrompt(input: { packet: ReviewPacket; skills: Skill[] }): BuiltPrompt
+  buildPacketReviewTextPrompt(input: { packet: ReviewPacket; changeDirectory?: string }): BuiltPrompt
+  buildPacketConvertPrompt(input: { packet: ReviewPacket; reviewText: string }): BuiltPrompt
   buildVerifierPrompt(input: {
     candidate: CandidateFinding
     originContext: string                    // packet context rendering, pipeline-supplied
     hunksText: string                        // relevant changed hunks with line numbers
-    skills: Skill[]                          // resolved from candidate.producedBy.skillIds
+    skills: Skill[]                          // resolved from the originating packet’s lenses and language
   }): BuiltPrompt
   buildComposerPrompt(input: {
     groupedFindingsJson: string              // pre-grouped verified findings, pipeline-serialized
@@ -507,30 +508,28 @@ src/telemetry/
 
 ### Skill File Format
 
-A skill file is UTF-8 Markdown with YAML frontmatter, matching the shape in `architecture.md`:
+A skill file is UTF-8 Markdown with YAML frontmatter. For example, save this as `.codegenie/skills/api-compatibility.md`:
 
 ```md
 ---
-id: lang/go
-title: Go correctness
-lenses: ["lang/go"]
-languages: ["go"]
-categories: ["correctness", "performance"]
+id: team/api-compatibility
+title: API compatibility
+lenses: ["team/api-compatibility"]
+languages: ["typescript"]
+categories: ["correctness"]
 enabledByDefault: true
 ---
 
-# Purpose
-
-# Checks
-
 # False Positives
+
+- An internal helper rename does not break downstream users when the public export keeps its original name.
 
 # Safe Patterns
 
-# Examples (optional)
+- An export alias can preserve the old API when its arguments and behavior still match the caller contract.
 ```
 
-`Examples` is optional. Use it only for distinct worked cases; do not repeat an unsafe/safe pair already owned inline by a narrow check. Bundled language checks use the inline Failure / Materiality / Unsafe / Safe / Mitigation matrix and therefore omit a redundant Examples section. Core and repo-local skills may retain Examples when the section adds decision information.
+For custom skills, put verifier guidance under `False Positives` and `Safe Patterns`. The loader accepts `Purpose`, `Checks`, and `Examples`; neither Stage 7 pass nor Stage 9 projects them. A valid skill with only `Checks` or `Examples` supplies no model guidance.
 
 Frontmatter validation:
 
@@ -600,8 +599,8 @@ Projection selects which skill sections each stage's prompt receives, per `archi
 
 | Stage | Projection |
 | --- | --- |
-| 7 packet review | `Checks` + `False Positives` + `Examples` |
-| 9 verifier | `False Positives` + `Safe Patterns` |
+| 7 packet review and conversion | None |
+| 9 verifier | `False Positives` + `Safe Patterns` from applicable skills |
 | 10 composer | None — `buildComposerPrompt` performs no projection |
 
 Cap algorithm, applied in `projectSkills`:
@@ -643,7 +642,7 @@ End of <label> data block.
 - Labels are fixed per template (`pr-metadata`, `commit-messages`, `diff-hunks`, `packet-context`, `candidate-evidence`, ...), never derived from untrusted content.
 - Tool results injected during the agent loop are repository tool results — enumerated as untrusted inputs by Trust Boundaries — so the loop wraps each tool-result message with the same fencing and one-line framing (see The Agent Loop).
 
-Template versions: `prompt-builder.ts` exports `PROMPT_TEMPLATE_VERSIONS: Record<7 | 9 | 10, string>` (e.g. `"p7.3"`), bumped on any provider-facing template construction or wording change. `p9.6` conditionally omits the entire `Skill false-positive guidance:` block when no recorded skill projects content; corrected dynamic skill selection alone does not require a template bump. `BuiltPrompt.templateVersion` flows into every call record and cache key, so template edits invalidate cached calls. The runner's own mechanical message templates (repair, nudge, finalize — below) carry a single `RUNNER_MESSAGE_VERSION` constant folded into the cache key the same way.
+Template versions: `prompt-builder.ts` exports `PROMPT_TEMPLATE_VERSIONS: Record<7 | 9 | 10, string>` (e.g. `"p7.3"`), bumped on any provider-facing template construction or wording change. `p9.6` conditionally omits the entire `Skill false-positive guidance:` block when no applicable skill projects content; corrected dynamic skill selection alone does not require a template bump. `BuiltPrompt.templateVersion` flows into every call record and cache key, so template edits invalidate cached calls. The runner's own mechanical message templates (repair, nudge, finalize — below) carry a single `RUNNER_MESSAGE_VERSION` constant folded into the cache key the same way.
 
 ### Submit-Tool Schemas
 
@@ -875,9 +874,9 @@ Lens registry:
 
 Prompt builder and projection:
 
-- `projection_stage_maps`: for one skill with all five sections, the stage 7 projection contains Checks + False Positives + Examples only; stage 9 contains False Positives + Safe Patterns only; stage 10 performs no projection.
+- `projection_stage_maps`: Stage 7 review and conversion and Stage 10 composition omit skill text. Stage 9 projects only `False Positives` and `Safe Patterns` for compatible skills from the originating packet’s lenses.
 - `bundled_examples_optional_owner_matrix`: bundled language skills omit Examples and every numbered check has the five owner fields; distinct core Examples remain.
-- `bundled_projection_budgets_and_stage9_self_containment`: every bundled skill and canonical language-plus-core composite is untruncated at Stages 7/9, and rendered Stage-9 sections contain no known dangling cross-reference.
+- `bundled_projection_budgets_and_stage9_self_containment`: every bundled skill and canonical language-plus-core composite is untruncated at Stage 9, and rendered Stage-9 sections contain no known dangling cross-reference.
 - `projection_per_skill_cap_4000`: an oversized skill truncates at a section boundary with the truncation marker, `truncatedChars` set, and a `skill_projection_truncated` telemetry event.
 - `projection_total_cap_12000_omits_tail`: four 4000-char skills project three; the fourth is `omitted: true` with telemetry; remainders below the minimum-fragment threshold never produce fragments.
 - `projection_dedupes_shared_skill`: a skill mapped from two selected lenses projects once.

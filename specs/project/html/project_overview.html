@@ -141,20 +141,11 @@ review code at a top-tier staff engineer level, with a focus on finding
 bugs, logical errors, poor architectural patterns, performance issues,
 and other meaningful problems. The review output should avoid fluff and
 nitpicks.</p>
-<p>The system will include bundled skills and user-facing review lenses.
-A skill is the review knowledge unit: a Markdown file of concrete
-checks, false-positive rules, safe patterns, optional distinct examples,
-and severity guidance tied to impact; the harness owns prompts, tools,
-and output schemas. Language checks should name the observable failure,
-materiality, unsafe and contract-preserving safe cases, and mitigation
-inline; a redundant <code># Examples</code> ritual adds no value. A lens
-is the review perspective exposed to users, such as Go correctness,
-TypeScript correctness, security, API design, performance, architecture,
-database, concurrency, or tests. A lens may map to one or more skills.
-Skills should not be mostly persona; the best skills encode concrete
-checks rather than character description. Developers can add their own
-repo-local Markdown skills to give the reviewer additional expertise,
-with executable skill packages as a possible future extension.</p>
+<p>A lens is a review perspective, such as API compatibility or tests. A
+lens can map to more than one skill. Bundled and custom Markdown skills
+register lenses and supply <code>False Positives</code> and
+<code>Safe Patterns</code> to the verifier. Stage 7 uses built-in
+instructions. The harness owns prompts, tools, and output schemas.</p>
 <p>codegenie should be built in TypeScript and run as a CLI.</p>
 <p>codegenie should focus on reviewing any git repository. It should
 also support referencing a GitHub pull request by PR number, but GitLab
