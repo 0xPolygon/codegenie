@@ -246,6 +246,26 @@ describe("project rules", () => {
     }
   );
 
+  it.each([true, false])("supplies an applicable block even when another citation is out of scope (strip invalid: %s)", async stripInvalid => {
+    const input = fixture();
+    const citations = { "pkg/web/b.ts": stripInvalid ? `${nestedQuote} ${rootQuote}` : `${rootQuote} ${nestedQuote}` };
+    const run = await runFixture(input, { citations, verifier: async (candidate, request) => {
+      if (candidate.path !== "pkg/web/b.ts") {
+        return { verdict: "reject", reason: "Fixture is testing the web candidate only.", requiredEvidencePresent: false, falsePositiveRisk: "low" };
+      }
+      const block = readBlock(request.prompt, "project-rules");
+      expect(block).toContain("Keep the exported name stable.");
+      expect(block).not.toContain("pkg/api/CLAUDE.md");
+      return stripInvalid
+        ? { ...keep(), verdict: "revise", findingUpdates: { verification: rootQuote } }
+        : keep();
+    } });
+    const published = [...run.result.findings, ...run.result.summaryOnlyFindings].find(finding => finding.path === "pkg/web/b.ts");
+    if (stripInvalid) expect(published?.verification).toBe(rootQuote);
+    else expect(published).toBeUndefined();
+    expect(run.events.filter(event => event.message === "project_rule_scope_rejected")).toHaveLength(stripInvalid ? 0 : 1);
+  });
+
   it("allows a verifier to read and cite a rule past the cut", async () => {
     const input = fixture();
     writeRepoFile(input.repo, "AGENTS.md", `${"Document the existing public name.\n".repeat(375)}Keep the exported name stable.\n`);

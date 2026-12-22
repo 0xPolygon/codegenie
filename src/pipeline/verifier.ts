@@ -1,4 +1,4 @@
-import { citedProjectRulePaths, parseRuleCitation, type ProjectRules } from "../repo/project-rules.js";
+import { citedProjectRulePaths, type ProjectRules } from "../repo/project-rules.js";
 import { reviewDiagnostic, unresolvedToolDiagnostic } from "../util/review-health.js";
 import { assessFinalSuggestions, suggestionAssessment } from "./suggestion-assessment.js";
 import { selectVerifierSourceEvidence } from "./source-evidence.js";
@@ -635,8 +635,9 @@ async function verifyCandidate(
       ...(language !== undefined ? { language } : {})
     }
   });
-  const citation = parseRuleCitation(projectRuleClaims(candidate));
-  const ruleBlock = citation ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined;
+  const citedPaths = citedProjectRulePaths(projectRuleClaims(candidate));
+  const ruleBlock = citedPaths.length > 0 ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined;
+  const applicableBlock = ruleBlock && citedPaths.some(path => ruleBlock.paths.includes(path)) ? ruleBlock : undefined;
   const prompt = opts.promptBuilder.buildVerifierPrompt({
     candidate,
     originContext: verificationOriginContext(packet),
@@ -644,9 +645,7 @@ async function verifyCandidate(
     hunksText: findingDiffContext(opts.diff, [candidate.anchor?.path ?? candidate.path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
     ...(packet?.intentSignals !== undefined ? { intentSignals: packet.intentSignals } : {}),
     skills,
-    ...(citation ? (ruleBlock?.paths.includes(citation.path)
-      ? { projectRules: ruleBlock.text }
-      : { ruleCitationDoesNotApply: true }) : {})
+    ...(applicableBlock ? { projectRules: applicableBlock.text } : citedPaths.length > 0 ? { ruleCitationDoesNotApply: true } : {})
   });
   let toolResults: import("../llm/llm-runner.js").LlmToolResultSummary[] = [];
   const submitted = await runVerifierStructured(candidate, packet, prompt, tools, config, { ...opts, onToolResults: results => { toolResults = results; } }, workerId, telemetry, runtimeStats);
