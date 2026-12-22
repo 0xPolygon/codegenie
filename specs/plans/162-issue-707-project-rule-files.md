@@ -48,10 +48,10 @@ Stored candidates, no model call. "Built" is the trigger on `b6dc06a9`, run with
 - `block = opts.projectRules.blockFor(candidate.anchor?.path ?? candidate.path)`, as built.
 - **No name:** today's prompt.
 - **A name, and a block exists:** the `project-rules` block and the first paragraph below.
-- **Out of scope.** A name is in scope when a path in `block.paths` equals it or ends with `/` plus it, so a bare `CLAUDE.md` is in scope when `pkg/api/CLAUDE.md` applies. If any name is not in scope, or there is no block, the second paragraph is added. Both paragraphs can appear together.
+- **Out of scope.** A name written with a directory is in scope only when it equals a path in `block.paths`. A bare `AGENTS.md` or `CLAUDE.md` is in scope when a path in `block.paths` equals it or ends with `/` plus it. So a bare `CLAUDE.md` is in scope when `pkg/api/CLAUDE.md` applies, and `api/CLAUDE.md` is not: it can be a different file at head. If any name is not in scope, or there is no block, the second paragraph is added. Both paragraphs can appear together.
 - Both paragraphs are fixed text. Nothing from the candidate is copied outside the fence.
 - **Duplicates.** The trigger reads the cluster representative, which already carries its duplicates' evidence (verifier.ts:1969 on `b6dc06a9`). Clustering is not changed.
-- **Event.** One Stage 9 `info` event `project_rules_delivered` for each verifier prompt that gets the block or the second paragraph: `file`, `workerId`, and `data: { candidateId, paths: block?.paths ?? [], outOfScope: boolean }`. It replaces `project_rule_scope_rejected`. Stage 1 could not show from telemetry which verifier call had the rules; this event is how the seeded check now proves it.
+- **Event.** One Stage 9 `info` event `project_rules_delivered` for each verifier prompt that gets the block or the second paragraph: `file`, `workerId`, and `data: { candidateId, paths: block?.paths ?? [], outOfScope: boolean }`. It replaces `project_rule_scope_rejected`. Stage 1 could not show from telemetry which verifier call had the rules; this event joins a published finding to its verifier call. `paths` lists every rule file that applies, shown or not, so it shows scope and not that a rule's words arrived.
 
 First paragraph, `VERIFIER_PROJECT_RULES`, after `TEST_COVERAGE_GUIDANCE`:
 
@@ -59,7 +59,7 @@ First paragraph, `VERIFIER_PROJECT_RULES`, after `TEST_COVERAGE_GUIDANCE`:
 
 Second paragraph, `VERIFIER_PROJECT_RULE_OUT_OF_SCOPE`:
 
-> This candidate names a project rule file that does not apply to the file it is anchored in: a rule file applies only to its own directory and everything below it. A rule from that file cannot support a claim that this code breaks a project rule. If the candidate makes that claim, keep it only for a defect it proves without the rule, and take the rule claim out of the finding. If the candidate only mentions the file as evidence for something else, judge it as you would without this paragraph.
+> At least one project rule file this candidate names does not apply to the file it is anchored in: a rule file applies only to its own directory and everything below it. A rule from a file outside that scope cannot support a claim that this code breaks a project rule. Disregard only rule claims that rely on such a file: keep the candidate for whatever it proves without them, and take those claims out of the finding. If the candidate only mentions the file as evidence for something else, judge it as you would without this paragraph.
 
 ### Why the check after the verdict goes
 
@@ -85,7 +85,7 @@ The name trigger alone. The conversion prompt is not touched.
 - **src/repo/project-rules.ts**: delete `RULE_CITATION`, `TRAILING_LINE`, `parseRuleCitations` and `parseRuleCitation`. Add `export function namedRuleFiles(text: string): string[]`, which returns the distinct names in the text.
 - **src/pipeline/verifier.ts**, `verifyCandidate`:
   - `projectRuleClaims` becomes `ruleFileMentionText(candidate)`, joining the fields listed above.
-  - Lines 638 to 641: `named = opts.projectRules ? namedRuleFiles(ruleFileMentionText(candidate)) : []`; `ruleBlock = named.length > 0 ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined`; `outOfScope = named.some(name => !ruleBlock?.paths.some(path => path === name || path.endsWith("/" + name)))`.
+  - Lines 638 to 641: `named = opts.projectRules ? namedRuleFiles(ruleFileMentionText(candidate)) : []`; `ruleBlock = named.length > 0 ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined`; `outOfScope = named.some(name => !ruleBlock?.paths.some(path => path === name || (!name.includes("/") && path.endsWith("/" + name))))`.
   - Prompt input: `projectRules: ruleBlock.text` when `ruleBlock` is defined, and `ruleFileOutOfScope: true` when `outOfScope`. Emit the event when `named.length > 0`.
   - Delete the block after the verdict (lines 680 to 698) and the parser import.
 - **src/skills/prompt-builder.ts**: the two paragraphs above; `ruleCitationDoesNotApply` is renamed `ruleFileOutOfScope`; the Stage 9 version becomes `p9.37` with its ledger line reworded. Stage 7 stays `p7.38`.
@@ -103,7 +103,7 @@ Unchanged: the loader, `blockFor`, the Stage 7 prompt, the conversion prompt, cl
    On `b6dc06a9` this test fails with 0 of 28.
 2. **Names** (replaces the citation format table). Named: `AGENTS.md`; `CLAUDE.md` in backticks; `./AGENTS.md` as `AGENTS.md`; `pkg/api/CLAUDE.md`; `(AGENTS.md:12)`; `AGENTS.md.` at a sentence end. Not named: `agents.md`, `MY_AGENTS.md`, `AGENTS.md.bak`, `AGENTS.mdx`, `/abs/AGENTS.md`, `https://example.com/x/AGENTS.md`.
 3. **Fields.** A name only in `suggestedFix`, or only as the finding's own `path`: the prompt equals the run with no rule file. A name only in an `evidence.relatedCode` path: the block is delivered.
-4. **Scope.** A `pkg/web` finding that names `pkg/api/CLAUDE.md`: the block holds the root file only, and the second paragraph is present. A `pkg/api` finding that names a bare `CLAUDE.md`, with only `pkg/api/CLAUDE.md` and root `AGENTS.md` in the repository: block, no second paragraph. A repository whose only rule file is `pkg/api/CLAUDE.md` and a `src/` finding that names it: no block, the second paragraph only.
+4. **Scope.** A `pkg/web` finding that names `pkg/api/CLAUDE.md`: the block holds the root file only, and the second paragraph is present. A `pkg/api` finding that names a bare `CLAUDE.md`, with only `pkg/api/CLAUDE.md` and root `AGENTS.md` in the repository: block, no second paragraph. The same finding naming `api/CLAUDE.md`: block and the second paragraph. A repository whose only rule file is `pkg/api/CLAUDE.md` and a `src/` finding that names it: no block, the second paragraph only.
 5. **No rule file loaded.** A finding that names `AGENTS.md` gets today's prompt.
 6. **Removed:** the citation format table, the three moved-finding cases and every `project_rule_scope_rejected` assertion. A finding the fake verifier moves is published as returned.
 7. The cut-file test stays, triggered by the name. Build steps 1, 2, 4, 5 and 6 are unchanged.
@@ -111,14 +111,15 @@ Unchanged: the loader, `blockFor`, the Stage 7 prompt, the conversion prompt, cl
 ### Gate changes
 
 - **Stage 0 and the freeze are redone** on the new head. Stage 0 gains test 1 above.
-- **Seeded rows A, B and F** pass when all three hold: the breach is published; the published finding names the right rule file (`AGENTS.md` for A and F, `pkg/api/CLAUDE.md` for B, and the matching files in the second set); and there is a `project_rules_delivered` event for that finding's candidate whose `paths` include that file. The exact `Rule (...)` form is not a pass condition.
+- **Seeded rows A, B and F** pass when all three hold: the breach is published; the published finding names the right rule file (`AGENTS.md` for A and F, `pkg/api/CLAUDE.md` for B, and the matching files in the second set); and the rule's own words reached the verifier call for that finding. The `project_rules_delivered` event for the finding's candidate picks out the call. The seeded rule's words must then be inside the `project-rules` block of that call's saved prompt or, for a rule past the cut, in a head read of the rule file returned to that call. The debug trace already saves both. A cut marker or a path in the event is not enough. The exact `Rule (...)` form is not a pass condition.
 - **Rows C, D, E, G and H** are unchanged. Row E also reports whether its verifier call received the block, and its published severity beside the control's.
 - **Two seeded sets.** The first set stays as a regression check. A second set with different rules and code is written by `lead-dev-3` and is not shown to `lead-dev` or `architect` until the build is frozen. Both sets run in Stage 1 on DeepSeek and in Stage 3 on Opus, under the plan's draw rules, and a blocking row blocks in either set.
 - `lead-dev-3` signs the changed evaluator before any new run.
 - **The first Stage 1 result stays recorded as a fail.** It also fails the new conditions: no verifier call received the rules, and row H was published in one draw.
 - **Grading.** Graders still read every published finding in B that names a rule file and label it a rule claim or an incidental mention. A rule claim is valid when the rule it relies on is in a rule file that applies to the finding's file at head and the change caused the breach or made it worse. The exact form is not required. A rule claim that rests on a rule file outside its scope is invalid, and is also counted by itself in the report.
 - **The gate report** replaces the `project_rule_scope_rejected` count with three: verifier prompts that got the block, prompts that got the second paragraph, and the graders' out-of-scope count.
-- Margins, stages, models and the $25 stops are unchanged. The second seeded set adds well under $1 on DeepSeek (Stage 1 billed $0.29 for four runs), so the forecast stays at about $43.
+- Margins, stages, models and the $25 stops are unchanged.
+- **Cost.** On DeepSeek the second seeded set adds well under $1 (Stage 1 billed $0.29 for four runs). On Opus, Stage 3 at the plan's $0.61 a packet is now (30 + 7 + p) × $0.61, where p is the second set's packet count: $26.84 if p is 7, which is over the $25 stop. The stop is kept. `lead-dev-3` gives operator p as a number before the freeze. If the forecast is over $25, operator decides before the freeze. Recommended: Opus then runs the second set only, (30 + p) × $0.61, which is $22.57 at 7 packets, and DeepSeek runs both. The total is then still about $43.
 
 ### Risks this adds
 
@@ -349,7 +350,7 @@ Models and routes are the pinned ones: DeepSeek 1214 high, then Opus 5.5 high. S
 | 0 | $0 | |
 | 1 DeepSeek seeded check with control | under $1 | |
 | 2 DeepSeek, 31 PRs, two arms, plus scoring | $19 | $25 with stage 1 |
-| 3 Opus: seeded check (7 packets, one draw) and 15 packets in two arms | $23 | $25 |
+| 3 Opus: seeded check (7 packets, one draw) and 15 packets in two arms; *see the cost line in Amendment 1* | $23 | $25 |
 | **Total** | **about $43** | |
 
 - DeepSeek: the stored run cost $9.24 for these 31 pull requests, $4.84 of it in Stage 7 review calls. The rule text adds 11 to 12 million input tokens to their 179 million. At the stored run's 87% cache rate that is about $0.14; it is $0.92 if nothing is cached.
