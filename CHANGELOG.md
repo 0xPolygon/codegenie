@@ -1,22 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
+
+Codegenie removes the model planning stage and gives every review packet the full investigation budget. The default review token limit rises from 32 million to 48 million, with 15% reserved for verification and composition.
+
+**Reviews cost more.** Stages 7–9 cost about 15–19% more in our paired runs. In one run of the public benchmark, recall reached 46.0%, up from 37.4% on the previous build. That comparison covers all changes between the tested builds. [Public benchmark #629](https://github.com/0xPolygon/codegenie/issues/629)
 
 ### Changed
 
-- Removed the Stage 5 planner model call. The review plan is now deterministic: every kept hunk is planned at deep coverage. The declared intent is the PR or commit title. [#686](https://github.com/0xPolygon/codegenie/issues/686)
-- Every packet now gets the review depth that only `deep` packets had: a target of 6 investigation rounds and 160,000 result characters before `budgetBoost`, and repository tools. A packet whose changes sit in a single symbol can also get more of that symbol's source. Mechanical packets are no longer reviewed without tools. Configured file priority still decides the review order. [#700](https://github.com/0xPolygon/codegenie/issues/700)
-- Raised the default review token ceiling (`review.maxBudgetTokens`) from 32 million to 48 million, so large reviews at the new depth have room to finish verification. 15% is still reserved for verification and composition. [#700](https://github.com/0xPolygon/codegenie/issues/700)
+- Every packet has repository tools, a target of 6 investigation rounds with a hard limit of 12, and budgets of 160,000 result characters and 4,000 discovery characters before `budgetBoost`. This includes packets with mechanical changes. Configured file priority still controls review order. A packet's context can include more source when its changes share an enclosing symbol. [#700](https://github.com/0xPolygon/codegenie/issues/700)
+- Codegenie derives review intent from the PR or commit title. The new token default changes the review cache key, so the first review at that default recomputes model outputs. [PR #705](https://github.com/0xPolygon/codegenie/pull/705)
 - Every enabled custom lens is now assigned to every file it fits. The planner used to choose among them. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 - When no enabled lens fits a file, the fallback to the default lenses is recorded in telemetry and no longer appears in the report. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 - `llm.stages.plan` and a `plan` entry in `--stage-models` or the Action's `stage-models` are accepted and ignored with one warning. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 
+### Added
+
+- Added a maintainers' tool-evaluation harness with public cases and offline checks for delivered repository evidence. [PR #698](https://github.com/0xPolygon/codegenie/pull/698)
+
 ### Fixed
 
+- `read_change` returns the change overview with a note when a tool call requests function context without choosing a file or hunk. [#682](https://github.com/0xPolygon/codegenie/issues/682)
 - Verified findings no longer carry stand-ins such as `x` or `placeholder` as a title, failure mode, impact or verification. The original finding's text is used instead, or, for a finding promoted from an open question, the verifier is asked for real text. [#683](https://github.com/0xPolygon/codegenie/issues/683)
 
 ### Removed
 
+- Retired the experimental six-tool surface. Codegenie uses the standard tools and warns that the old `review.toolSurface` setting is ignored. [PR #698](https://github.com/0xPolygon/codegenie/pull/698)
 - The `runStats.plannerCoverage` field in JSON output and the "Planner coverage" line in the Markdown report. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 
 ## 0.16.0

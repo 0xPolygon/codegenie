@@ -202,7 +202,7 @@ Pipeline stages are identified by the numeric stage ids from the functional spec
 
 ```ts
 // 1 input resolution, 2 diff parsing and filtering, 3 classification, 4 symbol extraction,
-// 5 planning, 6 packet construction, 7 lens review,
+// 5 deterministic review preparation, 6 packet construction, 7 lens review,
 // 8 unused (targeted system follow-up, deleted in #114),
 // 9 verification, 10 composition, 11 publishing
 // Logging and telemetry additionally use stage 0 for pre-pipeline events
@@ -210,7 +210,7 @@ Pipeline stages are identified by the numeric stage ids from the functional spec
 type ReviewStage = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 9 | 10 | 11
 ```
 
-Stage ids are stable for telemetry and evals. Mentally the pipeline is six phases: Inventory (1-4), Plan (5), Review (6-7), Verify (9), Compose (10), Publish (11). Stage 8 (targeted system follow-up) was deleted in #114; the other ids are unchanged.
+Stage ids are stable for telemetry and evals. Mentally the pipeline is six phases: Inventory (1-4), Deterministic Preparation (5), Review (6-7), Verify (9), Compose (10), Publish (11). Stage 8 (targeted system follow-up) was deleted in #114; the other ids are unchanged.
 
 ### Review Input
 
@@ -433,7 +433,7 @@ File classification is deterministic, narrow, and auditable by default. It uses 
 
 The core classifier must not ship with hardcoded business/domain risk keyword lists. Labels and criticality come from explicit project configuration, while reviewers and skills may reason about risk from the diff, symbols, static signals, and configured labels.
 
-### Review Planning
+### Deterministic Review Preparation
 
 ```ts
 type DiffUnderstanding = {
@@ -474,7 +474,7 @@ type HunkCoverageDecision = {
 
 The packet builder is the sole owner of packet identity and physical grouping. Packet scheduling order is derived from effective coverage level and configured priority, and all packets may run concurrently because v1 packets never span files and workers are context-isolated.
 
-Stage 5 makes no model call. `deterministicPlan(dossier, lenses)` plans every kept hunk:
+Code constructs the dossier and calls `deterministicPlan(dossier, lenses)` locally before building packets. It assigns each kept hunk:
 
 - Coverage is `deep` for every hunk.
 - Lenses are all enabled core lenses, the file's language lens, and every enabled custom lens that is language-neutral, lists no languages, or lists the file's language. Custom lenses have no later selection step.

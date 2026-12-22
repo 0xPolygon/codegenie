@@ -210,7 +210,7 @@ codegenie should use a staged review pipeline:
 10. Deduplicate, rank, and compose final output.
 11. Optionally post verified inline comments and a PR summary through GitHub.
 
-Stage ids are stable for telemetry and evals. Mentally, the pipeline is six phases: Inventory (stages 1-4), Plan (5), Review (6-7), Verify (9), Compose (10), Publish (11). Stage 8 was deleted in #114.
+Stage ids are stable for telemetry and evals. Mentally, the pipeline is six phases: Inventory (stages 1-4), Deterministic Preparation (5), Review (6-7), Verify (9), Compose (10), Publish (11). Stage 8 was deleted in #114.
 
 The unit of candidate review is the changed hunk or file. The unit of understanding is the affected system.
 
@@ -331,9 +331,9 @@ Each static signal should include:
 
 The LLM decides whether a signal matters in the context of the PR. A static signal without reviewer and verifier evidence is not a candidate finding.
 
-## Stage 5: Deterministic Review Plan
+## Deterministic Review Preparation
 
-Stage 5 makes no model call. Code builds a compact dossier and derives the review plan from it. It produces no findings.
+Code builds a compact dossier and derives the review plan from it before packet construction. Both steps run locally.
 
 The dossier holds PR metadata, commit messages, the requester's description, intent signals, changed file inventory, file processing facts, configured labels/priorities, hunk ranges, `HunkSymbolFacts`, changed symbol summaries, touched tests, static signals, and available lenses.
 
@@ -452,7 +452,7 @@ Each packet should include:
 - Changed line numbers.
 - Deterministic enclosing symbol metadata when available.
 - Rendered enclosing-symbol source, file outline, and likely tests when available.
-- Configured labels and advisory hunk-scoped attention notes from Stage 5.
+- Configured labels and deterministic hunk-scoped attention notes.
 - Bounded related changed context when the changed-symbol graph mechanically links another changed hunk/symbol.
 
 Review packets should be compact. They should not contain the whole repository or large unrelated file dumps.
@@ -602,6 +602,7 @@ Callers should not need to know which backend answered a tool call. Tool results
 Minimum required v1 tools:
 
 - `read_range(path, startLine, endLine, source?)`.
+- `read_change(path?, hunkId?, context?, cursor?)` lists changed files and hunks or reads a selected diff. A request for function context without a selector returns the overview with a note.
 - `read_file_outline(path, source?)`.
 - `read_symbol(path, symbolName | line, source?)`.
 - `find_definition(symbolName, pathGlob?, source?)`.
