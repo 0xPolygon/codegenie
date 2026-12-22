@@ -311,7 +311,7 @@ processingMode = "skip"
 ```
 
 - **Telemetry is off by default.** Repo config may only set `telemetry.enabled`; user-level `~/.codegenie/config.toml` can also set run directory, log level, and retention.
-- **Skills travel with the repo.** Teams can version project-specific review expertise as Markdown skills in `.codegenie/skills/` — concrete checks, false-positive rules, and safe patterns.
+- **Repository skills guide verification.** Put project-specific false-positive rules and safe patterns in Markdown skills under `.codegenie/skills/`. The verifier uses applicable skills when it checks candidate findings.
 - **Budgets are dispatch controls, not mid-call interrupts.** `review.maxTime` defaults to 45 minutes and may be set in repo or user config; `--max-time <minutes>` is the final per-run override. Crossing a soft cap lets in-flight work finish, records the overrun, and stops dispatching non-essential work.
 
 - **Review depth.** Every packet gets repository tools and a target of 6 investigation rounds, with a hard limit of 12 at the default `budgetBoost`. The default review token limit is 48 million, including the 15% reserve for verification and composition.
@@ -404,7 +404,7 @@ Autonomy still lives where it earns its keep — *inside* the stages, where revi
 
 **Focused context beats big context.** A model handed a 100k-token diff reviews everything a little and nothing well. Small dense packets plus targeted tools invert that.
 
-**Skills are checks, not personas.** A skill is a Markdown file of concrete checks, false-positive rules, safe patterns, and examples. Stage 7 receives Checks and Examples. Stage 9 receives False Positives and Safe Patterns. Stage 7's lean instructions ask each reviewer to compare old and new behavior on every assigned hunk and report each concrete defect the change introduces or makes reachable.
+**Skill guidance is verifier-only.** Stage 7 uses its built-in review instructions and compares old and new behavior on every assigned hunk. Stage 9 receives `False Positives` and `Safe Patterns` from bundled and custom skills selected by the originating packet’s lenses and language. `Checks` and `Examples` are accepted in skill files and currently unused by the pipeline.
 
 **Built to be evaluated.** With telemetry enabled, every run writes typed artifacts — plan, packets, candidates, verdicts, selections, budgets, per-call cost. `codegenie eval` replays real repos against expected findings and scores misses *by loss stage*. The eval suite, the skills, and the telemetry are the compounding assets — models swap underneath them.
 

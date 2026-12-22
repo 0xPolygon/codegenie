@@ -1022,11 +1022,9 @@ Execution</h2>
 selected lenses against planned review packets and produces structured
 candidate findings, follow-up hints, and uncertainties. It must not
 publish comments directly.</p>
-<p>V1 should run one composite review task per packet. If a packet has
-multiple selected lenses, those lenses should be included in one model
-task rather than running one model call per lens. This keeps cost and
-latency bounded while still letting language, core correctness, tests,
-and project-specific guidance work together.</p>
+<p>Stage 7 runs one composite review task per packet, with a review pass
+followed by structured conversion. The packet carries lens IDs for
+attribution and Stage 9 guidance selection.</p>
 <p>Packet reviews should run in a parallelizable sub-agent-like worker
 system owned by codegenie. The orchestration ideas can be informed by Pi
 subagent patterns such as focused child tasks, fresh or forked context,
@@ -1039,7 +1037,7 @@ telemetry, tool permissions, and result validation.</p>
 <ul>
 <li>A stable worker id.</li>
 <li>One review packet.</li>
-<li>Selected lenses and projected skill guidance.</li>
+<li>Packet lens IDs and built-in review instructions.</li>
 <li>A bounded read-only tool budget.</li>
 <li>A structured output schema.</li>
 <li>Isolated prompt context so workers do not share mutable conversation
@@ -1078,10 +1076,8 @@ resource-management code.</li>
 <p>Tool use should remain bounded by the packet coverage and tool
 budget. Reviewers should inspect surrounding code to prove, narrow, or
 reject a concrete concern, not to conduct a broad exploratory audit.</p>
-<p>Skill and lens prompt content should be projected and capped for the
-review stage. codegenie should include only the guidance relevant to
-candidate generation rather than pasting entire large skill files into
-every packet prompt.</p>
+<p>Stage 7 uses its built-in instructions for candidate generation. It
+does not project sections from skill files.</p>
 <p>Stage 7 uses lean instructions that ask reviewers to compare old and
 new behavior on every hunk and report each concrete defect the change
 introduces or makes reachable. Tool continuations receive budget
@@ -1148,14 +1144,12 @@ verifier by default. Verification may be disabled only through explicit
 configuration for faster local experimentation, not as the default v1
 behavior.</p>
 <p>The verifier receives one candidate at a time, its originating packet
-context, the relevant changed hunks, cited evidence, and the False
-Positives/Safe Patterns guidance from the exact ordered skill IDs
-recorded in the candidate’s provenance. The IDs come from the Stage 7
-prompt projection, including the provenance carried into promoted hints
-and uncertainties. Stage 9 drops unknown or language-incompatible IDs
-and never substitutes current primary-lens membership. An authoritative
-empty list emits no skill guidance. The verifier uses read-only tools to
-prove, narrow, or reject the candidate.</p>
+context, the relevant changed hunks, and cited evidence. It projects
+<code>False Positives</code> and <code>Safe Patterns</code> from skills
+mapped to the originating packet’s lenses, in lens order, filtered by
+the packet’s language. Candidate skill IDs record provenance only. When
+the originating packet is unavailable, the verifier receives no skill
+guidance.</p>
 <p>The verifier may inspect surrounding code, but only to validate the
 candidate’s specific claim. It should not expand into a new review pass
 or introduce unrelated findings.</p>
@@ -1502,9 +1496,11 @@ configuration or per run.</p>
 <h2 id="skills-and-lenses">Skills And Lenses</h2>
 <p>V1 skills and user-provided extensions should be Markdown files
 only.</p>
-<p>A skill defines review guidance, concrete checks, examples,
-false-positive rules, safe patterns, and output constraints. Skills
-should not be mostly persona text.</p>
+<p>A skill is a Markdown file that declares lenses and supplies verifier
+guidance in <code>False Positives</code> and <code>Safe Patterns</code>.
+The loader also accepts <code>Purpose</code>, <code>Checks</code>, and
+<code>Examples</code>; these sections are not projected into review
+prompts.</p>
 <p>A lens is the user-facing review perspective. A lens may map to one
 or more skills.</p>
 <p>Bundled v1 lenses should include:</p>

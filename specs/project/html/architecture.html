@@ -1653,13 +1653,12 @@ summaries and source snippets, not raw AST dumps.</p>
 <span id="cb22-15"><a href="#cb22-15" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb22-16"><a href="#cb22-16" aria-hidden="true" tabindex="-1"></a><span class="fu"># Safe Patterns</span></span>
 <span id="cb22-17"><a href="#cb22-17" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a><span class="fu"># Examples (optional)</span></span></code></pre></div>
-<p><code>Examples</code> is a supported optional section for distinct
-worked cases, not a required ritual. A narrowly owned check may instead
-carry its unsafe and safe examples inline; bundled language skills use
-that owner-matrix form and omit a redundant Examples section. Core
-skills may retain Examples when they add scenarios not already encoded
-by the checks.</p>
+<span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a><span class="fu"># Examples</span></span></code></pre></div>
+<p>See the <a
+href="components/skills_llm_telemetry.md#skill-file-format">custom skill
+example</a>. The live pipeline projects only
+<code>False Positives</code> and <code>Safe Patterns</code>, at
+verification.</p>
 <p>Bundled v1 lenses:</p>
 <ul>
 <li><code>core/code-review</code> (absorbs logic-bug and architecture
@@ -1873,8 +1872,8 @@ parent-controlled synthesis.</p>
 <p>Worker runner responsibilities:</p>
 <ul>
 <li>Schedule packet workers with bounded concurrency.</li>
-<li>Give each worker one packet, selected lenses, projected skill
-guidance, and a tool budget.</li>
+<li>Give each worker a packet or candidate, a fresh prompt context, and
+a tool budget.</li>
 <li>Isolate worker prompt context from other packet workers.</li>
 <li>Attach worker id, packet id, stage, and run id to every log,
 telemetry event, tool call, model call, and result artifact.</li>
@@ -1885,23 +1884,19 @@ mutate the repository.</li>
 </ul>
 <p>Lens execution rules:</p>
 <ul>
-<li>Run one composite model task per scheduled packet, with the selected
-lenses projected into that task.</li>
+<li>Run one Stage 7 review task per scheduled packet, followed by
+structured conversion. The packet’s lens IDs inform attribution and
+Stage 9 skill selection.</li>
 <li>Do not run one model call per lens by default.</li>
-<li>Project and cap skill prompt sections so large skill files do not
-dominate prompts. Packet review receives Checks, False Positives, and
-optional Examples; verification receives False Positives and Safe
-Patterns; the composer receives none. A per-skill projection cap and a
-total skill-content cap per prompt apply, with truncation recorded in
-telemetry. Defaults: 4000 chars per skill projection, 12000 chars total
-per prompt.</li>
-<li>Derive every produced item’s ordered skill provenance from its
-actual prompt projection. Direct Stage-7 findings store it in
-<code>producedBy.skillIds</code>; Stage-7 hints and uncertainties store
-it in <code>projectedSkillIds</code>, and promotions inherit the
-selected source item’s list. Stage 9 resolves only those recorded ids,
-drops unknown or language-incompatible ids, and never infers guidance
-from <code>lensId</code>.</li>
+<li>Stage 7 uses built-in instructions. Stage 9 projects the selected
+skills’ <code>False Positives</code> and <code>Safe Patterns</code>;
+Stage 10 projects no skill text. Stage 9 caps the projection at 4,000
+characters per skill and 12,000 total, with truncation recorded in
+telemetry.</li>
+<li>Stage 7 records empty <code>producedBy.skillIds</code> and
+<code>projectedSkillIds</code> because it projects no skills. Stage 9
+resolves skills from the originating packet’s lenses and filters them
+for its language.</li>
 <li>Give every packet the same execution profile
 (<code>investigate</code>): the full read-only tool suite and one tool
 budget.</li>
@@ -2126,14 +2121,12 @@ only.</li>
 </ul>
 <p>LLM verification is enabled by default and runs one candidate at a
 time with bounded concurrency. The verifier receives the candidate,
-originating packet context, relevant changed hunk(s), cited evidence,
-the False Positives/Safe Patterns guidance selected only by the
-producing item’s recorded skill ids, and read-only semantic tools.
-Unknown or language-incompatible ids are dropped; primary-lens
-membership is never a fallback. It may inspect surrounding code only to
-validate the candidate’s specific claim. It must verify, revise, or
-reject the candidate; it must not search for new issues or introduce
-unrelated findings.</p>
+originating packet context, relevant changed hunks, cited evidence, and
+read-only tools. When an originating packet is available, the verifier
+also receives <code>False Positives</code> and
+<code>Safe Patterns</code> from its language-compatible lens skills. It
+may inspect surrounding code to verify, revise, or reject the specific
+claim. Searching for new issues belongs to Stage 7.</p>
 <p>Verifier pre-clustering is not final deduplication. It may avoid
 repeated checks for identical or near-identical candidate copies, but
 semantic deduplication, same-root-cause grouping, comment-cap handling,
