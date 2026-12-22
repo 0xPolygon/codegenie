@@ -105,12 +105,19 @@ function rulePathsFor(path: string): string[] {
 
 function buildBlock(files: ProjectRuleFile[]): ProjectRuleBlock {
   const paths = files.map(file => file.path);
+  const headers = files.map(file => `File: ${file.path}\n`);
+  const texts = files.map(file => file.text.replace(/\r?\n$/u, ""));
+  const separators = (files.length - 1) * 2;
+  const fullLength = headers.reduce((length, header, index) => length + header.length + texts[index]!.length, separators);
+  if (fullLength <= TOTAL_SKILL_CAP && files.every(file => !file.cutAtLoad)) {
+    return { text: headers.map((header, index) => header + texts[index]).join("\n\n"), paths, cutPaths: [] };
+  }
   const cutPaths: string[] = [];
   const parts: string[] = [];
   let remaining = TOTAL_SKILL_CAP;
   for (const [index, file] of files.entries()) {
-    const header = `File: ${file.path}\n`;
-    const text = file.text.replace(/\r?\n$/u, "");
+    const header = headers[index]!;
+    const text = texts[index]!;
     const whole = header + text;
     const tail = paths.slice(index + 1);
     const reserve = tail.length ? omittedMarker(tail, remaining).length + 2 : 0;
@@ -155,13 +162,19 @@ function omittedMarker(paths: string[], available: number): string {
   return "[More project rule files are not shown; list and read them from line 1 with the repository read tools]";
 }
 
-const RULE_CITATION = /\bRule \(([^\r\n]+?)\): "([^"\r\n]+)"/gu;
+// Accept presentation differences while preserving the cited words. Only the
+// repository's canonical relative paths can match the scoped file list.
+const RULE_CITATION = /(?:\*\*)?\bRule\b(?:\*\*)?[ \t]+\(([^\r\n]+?)\)[ \t]*:(?:\*\*)?\s*(?:"((?:\\["\\]|\\(?!["\\])|[^"\\])+)"|“([^”]+)”)/gu;
+const TRAILING_LINE = /:\d+(?::\d+)?$/u;
 
-export function parseRuleCitation(text: string): { path: string; quote: string } | undefined {
-  const match = text.matchAll(RULE_CITATION).next().value;
-  return match ? { path: match[1]!, quote: match[2]! } : undefined;
+export function parseRuleCitations(text: string): Array<{ path: string; quote: string }> {
+  return [...text.matchAll(RULE_CITATION)].map(match => ({
+    path: match[1]!.trim().replace(TRAILING_LINE, "").replace(/^(`+)(.*?)\1$/u, "$2").trim()
+      .replace(TRAILING_LINE, "").replace(/^(?:\.\/)+/u, ""),
+    quote: match[2] ?? match[3]!
+  }));
 }
 
-export function citedProjectRulePaths(text: string): string[] {
-  return [...text.matchAll(RULE_CITATION)].map(match => match[1]!);
+export function parseRuleCitation(text: string): { path: string; quote: string } | undefined {
+  return parseRuleCitations(text)[0];
 }

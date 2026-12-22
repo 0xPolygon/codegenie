@@ -1,4 +1,4 @@
-import { citedProjectRulePaths, type ProjectRules } from "../repo/project-rules.js";
+import { parseRuleCitations, type ProjectRules } from "../repo/project-rules.js";
 import { reviewDiagnostic, unresolvedToolDiagnostic } from "../util/review-health.js";
 import { assessFinalSuggestions, suggestionAssessment } from "./suggestion-assessment.js";
 import { selectVerifierSourceEvidence } from "./source-evidence.js";
@@ -635,9 +635,10 @@ async function verifyCandidate(
       ...(language !== undefined ? { language } : {})
     }
   });
-  const citedPaths = citedProjectRulePaths(projectRuleClaims(candidate));
-  const ruleBlock = citedPaths.length > 0 ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined;
-  const applicableBlock = ruleBlock && citedPaths.some(path => ruleBlock.paths.includes(path)) ? ruleBlock : undefined;
+  const citations = parseRuleCitations(projectRuleClaims(candidate));
+  const ruleBlock = citations.length > 0 ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined;
+  const includeRules = citations.some(citation => ruleBlock?.paths.includes(citation.path));
+  const hasOutOfScopeCitation = citations.some(citation => !ruleBlock?.paths.includes(citation.path));
   const prompt = opts.promptBuilder.buildVerifierPrompt({
     candidate,
     originContext: verificationOriginContext(packet),
@@ -645,7 +646,8 @@ async function verifyCandidate(
     hunksText: findingDiffContext(opts.diff, [candidate.anchor?.path ?? candidate.path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
     ...(packet?.intentSignals !== undefined ? { intentSignals: packet.intentSignals } : {}),
     skills,
-    ...(applicableBlock ? { projectRules: applicableBlock.text } : citedPaths.length > 0 ? { ruleCitationDoesNotApply: true } : {})
+    ...(includeRules && ruleBlock ? { projectRules: ruleBlock.text } : {}),
+    ...(hasOutOfScopeCitation ? { ruleCitationDoesNotApply: true } : {})
   });
   let toolResults: import("../llm/llm-runner.js").LlmToolResultSummary[] = [];
   const submitted = await runVerifierStructured(candidate, packet, prompt, tools, config, { ...opts, onToolResults: results => { toolResults = results; } }, workerId, telemetry, runtimeStats);
@@ -676,16 +678,16 @@ async function verifyCandidate(
     ...(normalized.intentEvidence !== undefined ? { intentEvidence: normalized.intentEvidence } : {})
   };
   if (verdict.verdict === "keep" || verdict.verdict === "revise") {
-    const rulePaths = citedProjectRulePaths(projectRuleClaims(verdict.finalFinding ?? candidate));
-    if (rulePaths.length > 0) {
+    const finalCitations = parseRuleCitations(projectRuleClaims(verdict.finalFinding ?? candidate));
+    if (finalCitations.length > 0) {
       const final = applyVerificationVerdict(candidate, verdict);
       const path = final.anchor?.path ?? final.path;
       const applies = opts.projectRules?.blockFor(path)?.paths;
-      const rejectedPath = rulePaths.find(rulePath => !applies?.includes(rulePath));
-      if (rejectedPath !== undefined) {
+      const rejected = finalCitations.find(citation => !applies?.includes(citation.path));
+      if (rejected !== undefined) {
         telemetry.event({
           stage: 9, level: "info", message: "project_rule_scope_rejected", file: path, workerId,
-          data: { candidateId: candidate.id, rulePath: rejectedPath }
+          data: { candidateId: candidate.id, rulePath: rejected.path }
         });
         return {
           candidateId: candidate.id, verdict: "reject", reason: "project rule does not apply to the final location",

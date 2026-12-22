@@ -7,7 +7,7 @@ import { createGitClient } from "../src/git/git-client.js";
 import { createFakeRunner } from "../src/llm/fake-runner.js";
 import type { LlmRunner, LlmStructuredRequest } from "../src/llm/llm-runner.js";
 import { runReview } from "../src/pipeline/review-runner.js";
-import { loadProjectRules, parseRuleCitation } from "../src/repo/project-rules.js";
+import { loadProjectRules, parseRuleCitation, parseRuleCitations } from "../src/repo/project-rules.js";
 import { SourceResolver } from "../src/repo/source-resolver.js";
 import { TOTAL_SKILL_CAP } from "../src/skills/prompt-builder.js";
 import { canonicalArtifactPath } from "../src/telemetry/run-artifacts.js";
@@ -116,6 +116,32 @@ afterEach(() => {
 });
 
 describe("project rules", () => {
+  it.each([
+    [rootQuote, "Keep the exported name stable."],
+    ['Rule (`AGENTS.md`): "Keep the exported name stable."', "Keep the exported name stable."],
+    ['Rule (./AGENTS.md): "Keep the exported name stable."', "Keep the exported name stable."],
+    ['Rule (AGENTS.md:2): "Keep the exported name stable."', "Keep the exported name stable."],
+    ['**Rule** (AGENTS.md): "Keep the exported name stable."', "Keep the exported name stable."],
+    ['Rule (AGENTS.md): "Keep the exported\nname stable."', "Keep the exported\nname stable."],
+    ["Rule (AGENTS.md): “Keep the exported name stable.”", "Keep the exported name stable."]
+  ])("normalizes citation formatting without changing the rule words: %s", (citation, quote) => {
+    expect(parseRuleCitation(citation)).toEqual({ path: "AGENTS.md", quote });
+    expect(parseRuleCitations(`${citation} ${nestedQuote}`).map(entry => entry.path)).toEqual(["AGENTS.md", "pkg/api/CLAUDE.md"]);
+  });
+
+  it("keeps all applicable text when it fits even if an omission marker would be larger", async () => {
+    const repo = createRepo();
+    writeRepoFile(repo, "AGENTS.md", `Rule start.\n${"x".repeat(11_940)}\n`);
+    writeRepoFile(repo, "CLAUDE.md", "Short rule.\n");
+    const head = commitAll(repo, "rules");
+    const resolver = await SourceResolver.create({ mode: "commit_range", repoRoot: repo, rawDiff: "", commits: [], endCommit: head });
+    const rules = await loadProjectRules(resolver, ["file.ts"], nullTelemetry());
+    const block = rules!.blockFor("file.ts")!;
+    expect(block.cutPaths).toEqual([]);
+    expect(block.text).toContain("File: CLAUDE.md\nShort rule.");
+    expect(block.text.length).toBeLessThanOrEqual(TOTAL_SKILL_CAP);
+  });
+
   it("loads scoped regular files in order from the pinned head, bounding and reporting the prefix", async () => {
     const repo = createRepo();
     writeRepoFile(repo, "AGENTS.md", "base-only text\n");
@@ -248,7 +274,8 @@ describe("project rules", () => {
 
   it.each([true, false])("supplies an applicable block even when another citation is out of scope (strip invalid: %s)", async stripInvalid => {
     const input = fixture();
-    const citations = { "pkg/web/b.ts": stripInvalid ? `${nestedQuote} ${rootQuote}` : `${rootQuote} ${nestedQuote}` };
+    const decoratedNested = '**Rule** (`./pkg/api/CLAUDE.md:1`): “Keep the API name stable.”';
+    const citations = { "pkg/web/b.ts": stripInvalid ? `${decoratedNested} ${rootQuote}` : `${rootQuote} ${decoratedNested}` };
     const run = await runFixture(input, { citations, verifier: async (candidate, request) => {
       if (candidate.path !== "pkg/web/b.ts") {
         return { verdict: "reject", reason: "Fixture is testing the web candidate only.", requiredEvidencePresent: false, falsePositiveRisk: "low" };
@@ -256,6 +283,7 @@ describe("project rules", () => {
       const block = readBlock(request.prompt, "project-rules");
       expect(block).toContain("Keep the exported name stable.");
       expect(block).not.toContain("pkg/api/CLAUDE.md");
+      expect(request.prompt).toContain("cites a project rule from a file that does not apply");
       return stripInvalid
         ? { ...keep(), verdict: "revise", findingUpdates: { verification: rootQuote } }
         : keep();
