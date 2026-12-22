@@ -68,6 +68,22 @@ function resolveBundledGrammarWasm(grammarId: GrammarId): string {
   return existsSync(bundled) ? bundled : require.resolve(`${packageName}/${file}`);
 }
 
+// web-tree-sitter keeps the WASM bindings at module scope. Concurrent cold
+// initializations can replace the bindings while an earlier review uses them.
+let defaultInitialization: Promise<void> | undefined;
+
+function initializeDefaultParser(): Promise<void> {
+  defaultInitialization ??= Parser.init({
+    locateFile: (filename: string) => filename.endsWith(".wasm")
+      ? require.resolve("web-tree-sitter/web-tree-sitter.wasm")
+      : filename
+  }).catch((error: unknown) => {
+    defaultInitialization = undefined;
+    throw error;
+  });
+  return defaultInitialization;
+}
+
 export class TreeSitterService {
   private readonly telemetry: TelemetryRecorder | undefined;
   private initPromise: Promise<void> | undefined;
@@ -214,11 +230,7 @@ export class TreeSitterService {
   }
 
   private async init(): Promise<void> {
-    this.initPromise ??= this.opts.initialize?.() ?? Parser.init({
-      locateFile: (filename: string) => filename.endsWith(".wasm")
-        ? require.resolve("web-tree-sitter/web-tree-sitter.wasm")
-        : filename
-    });
+    this.initPromise ??= this.opts.initialize?.() ?? initializeDefaultParser();
     await this.initPromise;
   }
 
