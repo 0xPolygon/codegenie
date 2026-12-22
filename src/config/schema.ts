@@ -226,10 +226,10 @@ export const defaultConfig: CodegenieConfig = {
     perPassTimeoutMs: 8 * 60 * 1000,
     budgetBoost: 1,
     // Primary coverage budget (plan 90), measured in tokens. Per-packet
-    // investigation limits govern normal reviews; the 32M ceiling prevents
-    // large PRs from stopping early as partial (27.2M early-stage admission,
-    // 4.8M reserved for verification and composition).
-    maxBudgetTokens: 32_000_000
+    // investigation limits govern normal reviews; the 48M ceiling prevents
+    // large PRs from stopping early as partial (40.8M early-stage admission,
+    // 7.2M reserved for verification and composition).
+    maxBudgetTokens: 48_000_000
   },
   github: {
     summaryWhenNoFindings: false,
