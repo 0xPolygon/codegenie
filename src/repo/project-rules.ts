@@ -165,7 +165,7 @@ function omittedMarker(paths: string[], available: number): string {
 // Accept presentation differences while preserving the cited words. Only the
 // repository's canonical relative paths can match the scoped file list.
 const RULE_CITATION = /(?:\*\*)?\bRule\b(?:\*\*)?[ \t]+\(([^\r\n]+?)\)[ \t]*:(?:\*\*)?\s*(?:"((?:\\["\\]|\\(?!["\\])|[^"\\])+)"|“([^”]+)”)/gu;
-const TRAILING_LINE = /:\d+(?::\d+)?$/u;
+const TRAILING_LINE = /(?::\d+(?:[-–]\d+|:\d+)?|,[ \t]*lines?[ \t]+\d+(?:[-–]\d+)?)$/iu;
 
 export function parseRuleCitations(text: string): Array<{ path: string; quote: string }> {
   return [...text.matchAll(RULE_CITATION)].map(match => ({

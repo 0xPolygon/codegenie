@@ -121,6 +121,8 @@ describe("project rules", () => {
     ['Rule (`AGENTS.md`): "Keep the exported name stable."', "Keep the exported name stable."],
     ['Rule (./AGENTS.md): "Keep the exported name stable."', "Keep the exported name stable."],
     ['Rule (AGENTS.md:2): "Keep the exported name stable."', "Keep the exported name stable."],
+    ['Rule (AGENTS.md:12-14): "Keep the exported name stable."', "Keep the exported name stable."],
+    ['Rule (AGENTS.md, line 12): "Keep the exported name stable."', "Keep the exported name stable."],
     ['**Rule** (AGENTS.md): "Keep the exported name stable."', "Keep the exported name stable."],
     ['Rule (AGENTS.md): "Keep the exported\nname stable."', "Keep the exported\nname stable."],
     ["Rule (AGENTS.md): “Keep the exported name stable.”", "Keep the exported name stable."]
