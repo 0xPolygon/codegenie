@@ -22,6 +22,7 @@ Codegenie removes the model planning stage and gives every review packet the ful
 
 - `read_change` returns the change overview with a note when a tool call requests function context without choosing a file or hunk. [#682](https://github.com/0xPolygon/codegenie/issues/682)
 - Verified findings no longer carry stand-ins such as `x` or `placeholder` as a title, failure mode, impact or verification. The original finding's text is used instead, or, for a finding promoted from an open question, the verifier is asked for real text. [#683](https://github.com/0xPolygon/codegenie/issues/683)
+- Programs that run reviews concurrently in one process no longer risk degraded code parsing from a Tree-sitter startup race. The CLI and GitHub Action were unaffected. [#714](https://github.com/0xPolygon/codegenie/issues/714)
 
 ### Removed
 
