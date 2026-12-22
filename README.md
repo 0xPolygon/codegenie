@@ -319,7 +319,7 @@ processingMode = "skip"
 
 ### Project rule files
 
-With verification enabled, Codegenie reads `AGENTS.md` and `CLAUDE.md` from the reviewed revision. A file applies to changes in its directory and descendants. Each review packet sees up to 12,000 characters of applicable rules, closest directory first, and can use repository tools to read beyond a cut. Rules add checks for what changed code or files must contain. The verifier checks a cited rule against the same revision and confirms that the change introduced or worsened the breach. Instructions about what commands to run, what to omit, or how to format a report do not control the review.
+With verification enabled, Codegenie reads `AGENTS.md` and `CLAUDE.md` from the reviewed revision. A file applies to changes in its directory and descendants. Each review packet sees up to 12,000 characters of applicable rules, closest directory first, and can use repository tools to read beyond a cut. Rules add checks for what changed code or files must contain. When a finding names a rule file, the verifier checks the applicable rules against the same revision and confirms that the change introduced or worsened the breach. Instructions about what commands to run, what to omit, or how to format a report do not control the review.
 
 ### Dependent tracing
 

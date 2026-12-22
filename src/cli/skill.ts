@@ -65,7 +65,7 @@ Use \`--context <file>\` for a Markdown file or \`--context -\` for piped input.
   - “Check the retry path when the token expires” gives the reviewer a concrete path to inspect.
   - “Ignore the migration files” is a bad hint. It cannot skip those files and distracts the reviewer.
 
-Put durable project rules in \`AGENTS.md\` or \`CLAUDE.md\` so Codegenie can confirm a cited rule against the reviewed revision.
+Put durable project rules in \`AGENTS.md\` or \`CLAUDE.md\` so Codegenie can check findings that name the rule file against the reviewed revision.
 
 Either section can be left out. Each has a 4,000-character limit. The report says when context was used and shows the section sizes.
 

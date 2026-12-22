@@ -7,7 +7,7 @@ import { createGitClient } from "../src/git/git-client.js";
 import { createFakeRunner } from "../src/llm/fake-runner.js";
 import type { LlmRunner, LlmStructuredRequest } from "../src/llm/llm-runner.js";
 import { runReview } from "../src/pipeline/review-runner.js";
-import { loadProjectRules, parseRuleCitation, parseRuleCitations } from "../src/repo/project-rules.js";
+import { loadProjectRules, namedRuleFiles } from "../src/repo/project-rules.js";
 import { SourceResolver } from "../src/repo/source-resolver.js";
 import { TOTAL_SKILL_CAP } from "../src/skills/prompt-builder.js";
 import { canonicalArtifactPath } from "../src/telemetry/run-artifacts.js";
@@ -15,8 +15,10 @@ import type { CandidateFinding, CodegenieConfig, ReviewCommandTarget, ReviewPack
 import { commitAll, initRepo, nullTelemetry, writeRepoFile } from "./helpers/git.js";
 
 const temporaryFolders: string[] = [];
-const rootQuote = 'Rule (AGENTS.md): "Keep the exported name stable."';
-const nestedQuote = 'Rule (pkg/api/CLAUDE.md): "Keep the API name stable."';
+const rootMention = "The change violates the stable name rule in AGENTS.md.";
+const nestedMention = "The change violates the stable name rule in pkg/api/CLAUDE.md.";
+const scopeWarning = "No project rule file this candidate names applies";
+const ruleBlockLabel = "untrusted-data label=project-rules";
 const sentinel = "PROJECT_RULES_TEST_SENTINEL";
 const syntheticToken = `ghp_${"a".repeat(32)}`;
 const longRules = `${"Document the existing public name.\n".repeat(1_800)}Keep the exported name stable.\n`;
@@ -58,7 +60,7 @@ function structuredCandidate(prompt: string): CandidateFinding {
 async function runFixture(input: ReturnType<typeof fixture>, opts: {
   verify?: boolean;
   uncommitted?: boolean;
-  citations?: Record<string, string>;
+  ruleMentions?: Record<string, string>;
   onConverted?: (finding: CandidateFinding) => void;
   verifier?: (candidate: CandidateFinding, request: LlmStructuredRequest<unknown>) => Promise<unknown>;
 } = {}) {
@@ -73,8 +75,8 @@ async function runFixture(input: ReturnType<typeof fixture>, opts: {
       requests.push({ phase: "review", prompt: request.prompt });
       const packet = JSON.parse(readBlock(request.prompt, "review-hunks")) as ReviewPacket;
       const result = await fake.runText(request);
-      const citation = opts.citations?.[packet.path];
-      return citation ? { ...result, text: `${result.text}\n${citation}` } : result;
+      const mention = opts.ruleMentions?.[packet.path];
+      return mention ? { ...result, text: `${result.text}\n${mention}` } : result;
     },
     async runStructured<T>(request: LlmStructuredRequest<T>): Promise<T> {
       requests.push({ phase: request.stage === 7 ? "convert" : request.stage === 9 ? "verify" : "compose", prompt: request.prompt });
@@ -82,12 +84,12 @@ async function runFixture(input: ReturnType<typeof fixture>, opts: {
       const result = await fake.runStructured(request);
       if (request.stage === 7) {
         const header = JSON.parse(readBlock(request.prompt, "packet-header")) as { path: string };
-        const citation = opts.citations?.[header.path];
+        const mention = opts.ruleMentions?.[header.path];
         const submission = result as { findings: CandidateFinding[] };
         for (const finding of submission.findings) opts.onConverted?.(finding);
-        if (citation) {
-          expect(readBlock(request.prompt, "original-review")).toContain(citation);
-          for (const finding of submission.findings) finding.verification += ` ${citation}`;
+        if (mention) {
+          expect(readBlock(request.prompt, "original-review")).toContain(mention);
+          for (const finding of submission.findings) finding.verification += ` ${mention}`;
         }
       }
       return result;
@@ -117,18 +119,22 @@ afterEach(() => {
 
 describe("project rules", () => {
   it.each([
-    [rootQuote, "Keep the exported name stable."],
-    ['Rule (`AGENTS.md`): "Keep the exported name stable."', "Keep the exported name stable."],
-    ['Rule (./AGENTS.md): "Keep the exported name stable."', "Keep the exported name stable."],
-    ['Rule (AGENTS.md:2): "Keep the exported name stable."', "Keep the exported name stable."],
-    ['Rule (AGENTS.md:12-14): "Keep the exported name stable."', "Keep the exported name stable."],
-    ['Rule (AGENTS.md, line 12): "Keep the exported name stable."', "Keep the exported name stable."],
-    ['**Rule** (AGENTS.md): "Keep the exported name stable."', "Keep the exported name stable."],
-    ['Rule (AGENTS.md): "Keep the exported\nname stable."', "Keep the exported\nname stable."],
-    ["Rule (AGENTS.md): “Keep the exported name stable.”", "Keep the exported name stable."]
-  ])("normalizes citation formatting without changing the rule words: %s", (citation, quote) => {
-    expect(parseRuleCitation(citation)).toEqual({ path: "AGENTS.md", quote });
-    expect(parseRuleCitations(`${citation} ${nestedQuote}`).map(entry => entry.path)).toEqual(["AGENTS.md", "pkg/api/CLAUDE.md"]);
+    ["AGENTS.md", ["AGENTS.md"]],
+    ["`CLAUDE.md`", ["CLAUDE.md"]],
+    ["./AGENTS.md", ["AGENTS.md"]],
+    ["pkg/api/CLAUDE.md", ["pkg/api/CLAUDE.md"]],
+    ["(AGENTS.md:12)", ["AGENTS.md"]],
+    ["See AGENTS.md.", ["AGENTS.md"]],
+    ["AGENTS.md/CLAUDE.md", ["AGENTS.md", "CLAUDE.md"]],
+    ["AGENTS.md and ./AGENTS.md", ["AGENTS.md"]],
+    ["agents.md", []],
+    ["MY_AGENTS.md", []],
+    ["AGENTS.md.bak", []],
+    ["AGENTS.mdx", []],
+    ["/abs/AGENTS.md", []],
+    ["https://example.com/x/AGENTS.md", []]
+  ])("extracts distinct rule-file names from %s", (text, expected) => {
+    expect(namedRuleFiles(text)).toEqual(expected);
   });
 
   it("keeps all applicable text when it fits even if an omission marker would be larger", async () => {
@@ -224,89 +230,97 @@ describe("project rules", () => {
     expect(disabled.result.runStats).not.toHaveProperty("projectRules");
   });
 
-  it("ignores incidental rule filenames and quotations outside candidate claim text", async () => {
+  it("delivers rules when only a related evidence path names a rule file", async () => {
     const input = fixture();
-    writeRepoFile(input.repo, "AGENTS.md", "Document the CODEGENIE_FAKE_FINDING public export.\n");
-    input.head = commitAll(input.repo, "document the public export");
     const run = await runFixture(input, {
       onConverted(finding) {
-        finding.evidence.relatedCode = [{ path: "CLAUDE.md", lines: rootQuote, whyRelevant: "Fixture evidence" }];
-        finding.suggestedFix = `See CLAUDE.md. ${nestedQuote}`;
-      },
-      verifier: async (candidate, request) => {
-        expect(request.prompt).not.toContain("label=project-rules");
-        expect(request.prompt).not.toContain("cites a project rule from a file that does not apply");
-        expect(candidate.evidence.relatedCode?.[0]?.lines).toBe(rootQuote);
-        return keep();
+        if (finding.path === "pkg/api/a.ts") {
+          finding.evidence.relatedCode = [{ path: "pkg/api/CLAUDE.md", lines: "Keep the API name stable.", whyRelevant: "Fixture evidence" }];
+        }
       }
     });
-    expect(run.requests.filter(({ phase }) => phase === "verify").map(({ prompt }) => structuredCandidate(prompt).path))
-      .toContain("AGENTS.md");
+    const apiPrompt = run.requests.find(({ phase, prompt }) =>
+      phase === "verify" && structuredCandidate(prompt).path === "pkg/api/a.ts")!.prompt;
+    expect(readBlock(apiPrompt, "project-rules")).toMatch(/^File: pkg\/api\/CLAUDE\.md/u);
+    expect(apiPrompt).not.toContain(scopeWarning);
+    expect(run.events.filter(({ message }) => message === "project_rules_delivered")).toHaveLength(1);
   });
 
-  it.each(["keep", "revisedAnchor", "legacyAnchor", "independent"] as const)(
-    "uses final location for rule claims and preserves independent bugs: %s", async mode => {
-      const input = fixture();
-      const citations = { "pkg/api/a.ts": nestedQuote, "pkg/web/b.ts": nestedQuote };
-      const run = await runFixture(input, { citations, verifier: async (candidate, request) => {
-        const inApi = candidate.path === "pkg/api/a.ts";
-        if (!inApi) {
-          expect(request.prompt).not.toContain("label=project-rules");
-          expect(request.prompt).toContain("cites a project rule from a file that does not apply");
-          return keep();
+  it.each([
+    ["pkg/web/b.ts", nestedMention, "File: AGENTS.md", true],
+    ["pkg/api/a.ts", "The API naming rule is in CLAUDE.md.", "File: pkg/api/CLAUDE.md", false],
+    ["pkg/api/a.ts", "The API naming rule is in api/CLAUDE.md.", "File: pkg/api/CLAUDE.md", true],
+    ["pkg/web/b.ts", "See AGENTS.md/CLAUDE.md.", "File: AGENTS.md", false],
+    ["pkg/web/b.ts", "See AGENTS.md and api/CLAUDE.md.", "File: AGENTS.md", false]
+  ])("delivers the block for %s and warns only when none of the named rules applies (%s)", async (file, mention, firstFile, outOfScope) => {
+    const run = await runFixture(fixture(), { ruleMentions: { [file]: mention } });
+    const prompt = run.requests.find(request => request.phase === "verify" && structuredCandidate(request.prompt).path === file)!.prompt;
+    expect(readBlock(prompt, "project-rules").startsWith(firstFile)).toBe(true);
+    expect(prompt.includes(scopeWarning)).toBe(outOfScope);
+    expect(run.events.filter(({ message }) => message === "project_rules_delivered")).toEqual([
+      expect.objectContaining({ stage: 9, file, workerId: expect.any(String), data: {
+        candidateId: structuredCandidate(prompt).id,
+        paths: file === "pkg/web/b.ts" ? ["AGENTS.md"] : ["pkg/api/CLAUDE.md", "AGENTS.md"],
+        outOfScope
+      } })
+    ]);
+  });
+
+  it("warns about out-of-scope names even when no rule block applies to the anchor", async () => {
+    const input = fixture(false);
+    writeRepoFile(input.repo, "pkg/api/CLAUDE.md", "Keep the API name stable.\n");
+    input.head = commitAll(input.repo, "nested rule");
+    const run = await runFixture(input, { ruleMentions: { "pkg/web/b.ts": nestedMention } });
+    const prompt = run.requests.find(request =>
+      request.phase === "verify" && structuredCandidate(request.prompt).path === "pkg/web/b.ts")!.prompt;
+    expect(prompt).not.toContain(ruleBlockLabel);
+    expect(prompt).toContain(scopeWarning);
+    expect(run.events.filter(({ message }) => message === "project_rules_delivered")).toEqual([
+      expect.objectContaining({ file: "pkg/web/b.ts", data: {
+        candidateId: structuredCandidate(prompt).id, paths: [], outOfScope: true
+      } })
+    ]);
+  });
+
+  it("leaves the verifier prompt alone when no rules are loaded and a candidate names one", async () => {
+    const run = await runFixture(fixture(false), { ruleMentions: { "pkg/web/b.ts": rootMention } });
+    const prompt = run.requests.find(request =>
+      request.phase === "verify" && structuredCandidate(request.prompt).path === "pkg/web/b.ts")!.prompt;
+    expect(structuredCandidate(prompt).verification).toContain(rootMention);
+    expect(prompt).not.toContain(ruleBlockLabel);
+    expect(prompt).not.toContain(scopeWarning);
+    expect(run.events.some(({ message }) => message === "project_rules_delivered")).toBe(false);
+  });
+
+  it("publishes a verifier's revised location without a second rule scope decision", async () => {
+    const input = fixture();
+    const web = await readWebAnchor(input);
+    const run = await runFixture(input, {
+      ruleMentions: { "pkg/api/a.ts": nestedMention },
+      verifier: async (candidate, request) => {
+        if (candidate.path !== "pkg/api/a.ts") {
+          return { verdict: "reject", reason: "Fixture only moves the API candidate.", requiredEvidencePresent: false, falsePositiveRisk: "low" };
         }
         expect(readBlock(request.prompt, "project-rules")).toContain("Keep the API name stable.");
-        if (mode === "keep") return keep();
-        const web = await readWebAnchor(input);
-        if (mode === "revisedAnchor") return { ...keep(), verdict: "revise", revisedAnchor: web };
-        const { id: _id, producedBy: _producer, changedLine: _changed, anchor: _anchor, ...content } = candidate;
-        const verification = mode === "independent" ? "Independent defect proven by the changed line." : candidate.verification;
-        return { ...keep(), verdict: "revise", finalFinding: { ...content, anchor: web, path: web.path, verification } };
-      } });
-      const findings = [...run.result.findings, ...run.result.summaryOnlyFindings];
-      expect(findings).toHaveLength(mode === "keep" || mode === "independent" ? 1 : 0);
-      if (mode === "independent") {
-        expect(findings[0]?.path).toBe("pkg/web/b.ts");
-        expect(findings[0]?.verification).not.toContain(nestedQuote);
+        return { ...keep(), verdict: "revise", revisedAnchor: web };
       }
-      const rejected = run.events.filter(event => event.message === "project_rule_scope_rejected");
-      expect(rejected).toHaveLength(mode === "keep" || mode === "independent" ? 1 : 2);
-    }
-  );
-
-  it.each([true, false])("supplies an applicable block even when another citation is out of scope (strip invalid: %s)", async stripInvalid => {
-    const input = fixture();
-    const decoratedNested = '**Rule** (`./pkg/api/CLAUDE.md:1`): “Keep the API name stable.”';
-    const citations = { "pkg/web/b.ts": stripInvalid ? `${decoratedNested} ${rootQuote}` : `${rootQuote} ${decoratedNested}` };
-    const run = await runFixture(input, { citations, verifier: async (candidate, request) => {
-      if (candidate.path !== "pkg/web/b.ts") {
-        return { verdict: "reject", reason: "Fixture is testing the web candidate only.", requiredEvidencePresent: false, falsePositiveRisk: "low" };
-      }
-      const block = readBlock(request.prompt, "project-rules");
-      expect(block).toContain("Keep the exported name stable.");
-      expect(block).not.toContain("pkg/api/CLAUDE.md");
-      expect(request.prompt).toContain("cites a project rule from a file that does not apply");
-      return stripInvalid
-        ? { ...keep(), verdict: "revise", findingUpdates: { verification: rootQuote } }
-        : keep();
-    } });
-    const published = [...run.result.findings, ...run.result.summaryOnlyFindings].find(finding => finding.path === "pkg/web/b.ts");
-    if (stripInvalid) expect(published?.verification).toBe(rootQuote);
-    else expect(published).toBeUndefined();
-    expect(run.events.filter(event => event.message === "project_rule_scope_rejected")).toHaveLength(stripInvalid ? 0 : 1);
+    });
+    expect([...run.result.findings, ...run.result.summaryOnlyFindings]).toEqual([
+      expect.objectContaining({ anchor: expect.objectContaining(web), verification: expect.stringContaining(nestedMention) })
+    ]);
   });
 
-  it("allows a verifier to read and cite a rule past the cut", async () => {
+  it("allows a verifier to read a named rule file past the cut", async () => {
     const input = fixture();
     writeRepoFile(input.repo, "AGENTS.md", `${"Document the existing public name.\n".repeat(375)}Keep the exported name stable.\n`);
     input.head = commitAll(input.repo, "long rule file");
-    const run = await runFixture(input, { citations: { "pkg/api/a.ts": rootQuote }, verifier: async (candidate, request) => {
+    const run = await runFixture(input, { ruleMentions: { "pkg/api/a.ts": rootMention }, verifier: async (candidate, request) => {
       if (candidate.path === "pkg/api/a.ts") {
         const block = readBlock(request.prompt, "project-rules");
         const marker = /AGENTS\.md is cut here; read it from line (\d+)/u.exec(block);
         expect(marker).not.toBeNull();
         expect(block).not.toContain("Keep the exported name stable.");
-        expect(parseRuleCitation(candidate.verification)).toEqual({ path: "AGENTS.md", quote: "Keep the exported name stable." });
+        expect(candidate.verification).toContain(rootMention);
         const tool = request.tools!.find(tool => tool.name === "read_range")!;
         const data = await tool.execute({
           path: "AGENTS.md", source: { kind: "head" }, startLine: Number(marker![1]), endLine: 376
@@ -315,7 +329,7 @@ describe("project rules", () => {
       }
       return keep();
     } });
-    expect(run.result.findings.some(finding => finding.verification.includes(rootQuote))).toBe(true);
+    expect(run.result.findings.some(finding => finding.verification.includes(rootMention))).toBe(true);
     expect(run.readArtifact("final-review.md")).toContain("(cut in some packets)");
   });
 });

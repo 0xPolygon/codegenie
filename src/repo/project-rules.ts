@@ -162,19 +162,9 @@ function omittedMarker(paths: string[], available: number): string {
   return "[More project rule files are not shown; list and read them from line 1 with the repository read tools]";
 }
 
-// Accept presentation differences while preserving the cited words. Only the
-// repository's canonical relative paths can match the scoped file list.
-const RULE_CITATION = /(?:\*\*)?\bRule\b(?:\*\*)?[ \t]+\(([^\r\n]+?)\)[ \t]*:(?:\*\*)?\s*(?:"((?:\\["\\]|\\(?!["\\])|[^"\\])+)"|“([^”]+)”)/gu;
-const TRAILING_LINE = /(?::\d+(?:[-–]\d+|:\d+)?|,[ \t]*lines?[ \t]+\d+(?:[-–]\d+)?)$/iu;
+// Recognize repo-relative names without matching URL or absolute-path suffixes.
+const RULE_FILE_NAME = /(?<![\w.@-]|(?<!(?:AGENTS|CLAUDE)\.md)\/)((?:(?!(?:AGENTS|CLAUDE)\.md\/)[\w.@-]+\/)*(?:AGENTS|CLAUDE)\.md)(?![\w-]|\.\w)/gu;
 
-export function parseRuleCitations(text: string): Array<{ path: string; quote: string }> {
-  return [...text.matchAll(RULE_CITATION)].map(match => ({
-    path: match[1]!.trim().replace(TRAILING_LINE, "").replace(/^(`+)(.*?)\1$/u, "$2").trim()
-      .replace(TRAILING_LINE, "").replace(/^(?:\.\/)+/u, ""),
-    quote: match[2] ?? match[3]!
-  }));
-}
-
-export function parseRuleCitation(text: string): { path: string; quote: string } | undefined {
-  return parseRuleCitations(text)[0];
+export function namedRuleFiles(text: string): string[] {
+  return [...new Set([...text.matchAll(RULE_FILE_NAME)].map(match => match[1]!.replace(/^(?:\.\/)+/u, "")))];
 }

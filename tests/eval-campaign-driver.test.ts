@@ -383,7 +383,7 @@ describe('campaign driver', () => {
       const calls: Array<Record<string, unknown>> = [
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'review', templateVersion: stage7ReviewTemplate },
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'convert', templateVersion: stage7ConvertTemplate },
-        { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.36' },
+        { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.37' },
         { ...expected, stage: 10, kind: 'initial', templateVersion: 'p10.30' }
       ];
       if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' });

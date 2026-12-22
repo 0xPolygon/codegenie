@@ -1,4 +1,4 @@
-import { parseRuleCitations, type ProjectRules } from "../repo/project-rules.js";
+import { namedRuleFiles, type ProjectRules } from "../repo/project-rules.js";
 import { reviewDiagnostic, unresolvedToolDiagnostic } from "../util/review-health.js";
 import { assessFinalSuggestions, suggestionAssessment } from "./suggestion-assessment.js";
 import { selectVerifierSourceEvidence } from "./source-evidence.js";
@@ -635,20 +635,28 @@ async function verifyCandidate(
       ...(language !== undefined ? { language } : {})
     }
   });
-  const citations = parseRuleCitations(projectRuleClaims(candidate));
-  const ruleBlock = citations.length > 0 ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined;
-  const includeRules = citations.some(citation => ruleBlock?.paths.includes(citation.path));
-  const hasOutOfScopeCitation = citations.some(citation => !ruleBlock?.paths.includes(citation.path));
+  const path = candidate.anchor?.path ?? candidate.path;
+  const named = opts.projectRules ? namedRuleFiles(ruleFileMentionText(candidate)) : [];
+  const ruleBlock = named.length > 0 ? opts.projectRules?.blockFor(path) : undefined;
+  const outOfScope = named.length > 0 && !named.some(name =>
+    ruleBlock?.paths.some(rulePath => rulePath === name || (!name.includes("/") && rulePath.endsWith(`/${name}`)))
+  );
   const prompt = opts.promptBuilder.buildVerifierPrompt({
     candidate,
     originContext: verificationOriginContext(packet),
     collectedSourceEvidence: selectVerifierSourceEvidence(candidate, packetResults),
-    hunksText: findingDiffContext(opts.diff, [candidate.anchor?.path ?? candidate.path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
+    hunksText: findingDiffContext(opts.diff, [path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
     ...(packet?.intentSignals !== undefined ? { intentSignals: packet.intentSignals } : {}),
     skills,
-    ...(includeRules && ruleBlock ? { projectRules: ruleBlock.text } : {}),
-    ...(hasOutOfScopeCitation ? { ruleCitationDoesNotApply: true } : {})
+    ...(ruleBlock ? { projectRules: ruleBlock.text } : {}),
+    ...(outOfScope ? { ruleFileOutOfScope: true } : {})
   });
+  if (named.length > 0) {
+    telemetry.event({
+      stage: 9, level: "info", message: "project_rules_delivered", file: path, workerId,
+      data: { candidateId: candidate.id, paths: ruleBlock?.paths ?? [], outOfScope }
+    });
+  }
   let toolResults: import("../llm/llm-runner.js").LlmToolResultSummary[] = [];
   const submitted = await runVerifierStructured(candidate, packet, prompt, tools, config, { ...opts, onToolResults: results => { toolResults = results; } }, workerId, telemetry, runtimeStats);
   const normalized = normalizeSubmittedVerdict(candidate, submitted, telemetry);
@@ -677,25 +685,6 @@ async function verifyCandidate(
     ...(normalized.behaviorChange !== undefined ? { behaviorChange: normalized.behaviorChange } : {}),
     ...(normalized.intentEvidence !== undefined ? { intentEvidence: normalized.intentEvidence } : {})
   };
-  if (verdict.verdict === "keep" || verdict.verdict === "revise") {
-    const finalCitations = parseRuleCitations(projectRuleClaims(verdict.finalFinding ?? candidate));
-    if (finalCitations.length > 0) {
-      const final = applyVerificationVerdict(candidate, verdict);
-      const path = final.anchor?.path ?? final.path;
-      const applies = opts.projectRules?.blockFor(path)?.paths;
-      const rejected = finalCitations.find(citation => !applies?.includes(citation.path));
-      if (rejected !== undefined) {
-        telemetry.event({
-          stage: 9, level: "info", message: "project_rule_scope_rejected", file: path, workerId,
-          data: { candidateId: candidate.id, rulePath: rejected.path }
-        });
-        return {
-          candidateId: candidate.id, verdict: "reject", reason: "project rule does not apply to the final location",
-          requiredEvidencePresent: false, falsePositiveRisk: "high"
-        };
-      }
-    }
-  }
   if (verdict.unresolvedConcern && !verdict.diagnostic) {
     const diagnostic = unresolvedToolDiagnostic(9, toolResults, candidate.id);
     if (diagnostic) verdict.diagnostic = diagnostic;
@@ -736,8 +725,15 @@ async function verifyCandidate(
   return verdict;
 }
 
-function projectRuleClaims(candidate: CandidateFinding): string {
-  return [candidate.title, candidate.failureMode, candidate.whyThisMatters, candidate.verification].join("\n");
+function ruleFileMentionText(candidate: CandidateFinding): string {
+  return [
+    candidate.title,
+    candidate.failureMode,
+    candidate.whyThisMatters,
+    candidate.verification,
+    candidate.evidence.changedCode,
+    ...(candidate.evidence.relatedCode ?? []).flatMap(({ path, lines, whyRelevant }) => [path, lines, whyRelevant])
+  ].join("\n");
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2, critical: 3 };
