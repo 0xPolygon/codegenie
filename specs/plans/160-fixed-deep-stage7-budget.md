@@ -2,6 +2,51 @@
 
 Ticket #700. Parent: Plan 159 (#686). Base for the build: `peter/plan-159-fixed-budget` at `8ce87014` (the three Plan 159 commits rebased onto master `96d6ba5`).
 
+## Amendment 1: small Opus check (operator 5386, 5389)
+
+This amendment adds one run after the DeepSeek comparison. It changes nothing in the sections below.
+
+**Why.** The DeepSeek paired draw passed every line of the pass rule (joint sheet `4212034f`). Stage 9, one draw per arm: 41 known bugs against master's 40, 6 important against 5, 11 unsupported against 10, and $3.82 against $3.21 for Stages 7 to 9. That is level with master, not better: 8 known bugs won and 7 lost. A change has to hold on both models, so Opus is next.
+
+**What runs.**
+- Opus 5.5 at high effort on its pinned route: OpenRouter restricted to Amazon Bedrock with fallbacks off, as in every settled Opus call of Plan 152.
+- Arm A is master `96d6ba53` and arm B is `c8348fcc`, the builds of the DeepSeek draw. One paired draw, both arms fresh. No stored control is reused.
+- 16 files of the private 8-PR set: every file that owns or reported an Opus important or guard target in the frozen target sheet, and nothing else. That is the subset of Plan 159's Amendment 3 without its whole-PR files. The list is frozen in the private proposal file, SHA-256 `1593f56d1dca0ef149b4deb942a76371bfb0e30d808dc5fad45d3a647e656e05`.
+- 33 packets. Master gives 14 of them the deep treatment, 18 two rounds and 1 one round. B makes all 33 deep, so 19 are upgraded.
+- Stage 9 only. No PR is whole, so nothing is composed.
+- In reach: 54 of Opus's 85 known bugs (those with an owner or reporter file in the subset), all 10 important and all 6 guards.
+
+**Pass rule.** Set by operator before any result exists (5389). Stage 9 counts on the 16 files:
+
+| | B passes when it has |
+|---|---|
+| Known bugs (of 54) | at least A minus 4, and at least 19 |
+| Important (of 10) | at least A minus 2, and at least 3 |
+| Unsupported findings | at most A plus 3 |
+
+- A known bug counts when a valid finding from one of the 16 files matches one of the 54 targets. A valid match to any other target counts under all valid only. Unsupported uses the same verdicts as the DeepSeek draw.
+- Any miss goes to operator. There is no automatic second draw. A pass does not merge anything by itself. Any further Opus spend needs the owner's approval through operator.
+- Reported beside the rule, not gating: guards (of 6) and all valid findings. For the 19 upgraded packets separately: unsupported findings, rounds used, how each review ended, and measured tokens and Stage 7 cost per packet against the forecast's 218,600 tokens and $0.3417. Stalled calls and partial units per arm.
+
+**Where the numbers come from.** The allowances are operator's judgement, not a measured spread.
+- One complete stored Opus master run covers all 16 files: Plan 152's master arm, with 23 known bugs, 5 important, 2 guards, 31 valid and 1 unsupported. The floors are that run less the allowance.
+- Plan 154's master arm covers 10 of the 16. On those 10 the two runs found 19 and 21 known bugs, 4 and 4 important, and no unsupported findings. The net gap is 2, but they swapped 10 known bugs: 4 only in one run, 6 only in the other, 15 in both.
+- One gap on part of the subset is thin evidence. The rule cannot tell a loss of up to 4 known bugs from noise, and an arm equal to master could still miss a line. That is why a miss goes to operator and does not close the plan.
+
+**Grading.** The blind two-grader contract of the DeepSeek draw. `architect-2` and `reviewer` grade an export that carries no arm, build or packet budget, each locks alone, then both sign one joint hash. Nobody sends them counts or opens the run's output for them before that. Scoring uses the private custody file and the frozen target sheet (`c4640138`).
+
+**What this subset cannot show.**
+- It has no packet that had no tools in master. The full Opus set has 12.
+- It has 19 of the 132 packets B upgrades. What the deep treatment does to formerly light packets, in unsupported findings and in cost, is reported and not settled.
+- 14 of its 33 packets are already deep in master: 42%, against 16% of the full set. It leans toward packets where only the planner's notes change.
+- It was chosen from where past findings were, so its counts do not estimate the whole set.
+- Opus tokens per PR stay a projection, because the subset holds 3 of the largest PR's 32 files. The projection for that PR is 17.95M tokens, 28.66M under stress, against the 32M default. DeepSeek measured 32.52M there in B, so the default limit rises with the change either way.
+- It says nothing about published output, and one draw cannot show a small loss or gain.
+
+**Cost.** Forecast $47.71 for both arms at Plan 152's receipts, $60.75 under stress. Three Opus slots, a billed stop at $65 and a cap of $80 including holds. The owner sees the cost before any paid call, and operator gives the GO.
+
+**Sign-off.** `lead-dev` and `architect-2` sign one hash of this file. Operator merges it.
+
 ## Decision
 
 Remove the Stage 5 planner and give every packet the Stage 7 treatment master gives its deepest packets: coverage `deep`, profile `investigate`, 6 investigation rounds as the soft target and 12 as the hard limit, 160,000 result characters and 4,000 discovery characters. Depth becomes a constant. No new setting, no per-file rule, no intermediate number.
