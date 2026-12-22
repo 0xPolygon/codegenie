@@ -4,7 +4,8 @@
 
 ### Changed
 
-- Removed the Stage 5 planner model call. The review plan is now deterministic: every kept hunk is planned, at deep coverage in files configured `critical` or `high` priority and at normal coverage elsewhere. The declared intent is the PR or commit title. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- Removed the Stage 5 planner model call. The review plan is now deterministic: every kept hunk is planned at deep coverage. The declared intent is the PR or commit title. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- Every packet now gets the review depth that only `deep` packets had: a target of 6 investigation rounds and 160,000 result characters before `budgetBoost`, repository tools, and the larger enclosing-symbol context. Mechanical packets are no longer reviewed without tools. Configured file priority still decides the review order. [#700](https://github.com/0xPolygon/codegenie/issues/700)
 - Every enabled custom lens is now assigned to every file it fits. The planner used to choose among them. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 - When no enabled lens fits a file, the fallback to the default lenses is recorded in telemetry and no longer appears in the report. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 - `llm.stages.plan` and a `plan` entry in `--stage-models` or the Action's `stage-models` are accepted and ignored with one warning. [#686](https://github.com/0xPolygon/codegenie/issues/686)

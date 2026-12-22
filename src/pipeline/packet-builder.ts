@@ -8,9 +8,7 @@ import { withRepositoryToolCallContext } from "../repo/repository-index.js";
 import { packetDiffLine as packetLine, renderNumberedDiffLine } from "../repo/numbered-diff.js";
 import { MAX_PATCH_CHARS, packPacketPatch } from "./packet-patch.js";
 import { packetSource, packetTextRanges, CONTEXT_CUT_MARKER, joinPacketText, packetText, truncatePacketText, type PacketText } from "./packet-text.js";
-import { changedModuleBinding } from "./module-binding-change.js";
 import { buildTestCoverageDelta } from "../repo/test-coverage-delta.js";
-import { coverageEscalationReason } from "./coverage-escalation.js";
 import { deterministicDeclaredIntent } from "./planner.js";
 import type {
   CodegenieConfig,
@@ -29,7 +27,6 @@ import type {
   RepositoryToolsHost,
   ReviewPacket,
   ReviewPlan,
-  ReviewProfile,
   ReviewPriority,
   SearchResult,
   SourceSelector,
@@ -109,8 +106,6 @@ type RelatedContextTarget = {
 };
 
 type PacketBuildMetrics = {
-  relatedContextBudgetNudges: number;
-  relatedContextBudgetNudgeSources: Set<string>;
   packetContextTruncations: number;
 };
 
@@ -122,6 +117,12 @@ type RelationshipAttentionCandidate = {
   index: number;
 };
 
+// Every packet gets the same review depth (Plan 160). The runner's hard round limit is 2x this target.
+export const PACKET_TOOL_BUDGET: ToolBudget = {
+  maxInvestigationRounds: 6,
+  maxResultChars: 160_000,
+  maxDiscoveryResultChars: 4_000
+};
 const MAX_HUNKS_PER_PACKET = 5;
 const MAX_LENSES_PER_PACKET = 6;
 const MAX_CONTEXT_CHARS = 8_000;
@@ -154,8 +155,6 @@ export async function buildReviewPackets(
   const packets: ReviewPacket[] = [];
   const symbolContextMetrics = emptySymbolContextMetrics();
   const packetBuildMetrics: PacketBuildMetrics = {
-    relatedContextBudgetNudges: 0,
-    relatedContextBudgetNudgeSources: new Set(),
     packetContextTruncations: 0
   };
   const plannedByFile = new Map<string, PlannedHunk[]>();
@@ -236,10 +235,7 @@ export async function buildReviewPackets(
     message: "stage_completed",
     data: {
       packets: packets.length,
-      symbolContext: symbolContextMetrics,
-      relatedContextBudgetNudges: packetBuildMetrics.relatedContextBudgetNudges,
-      relatedContextBudgetNudgeRatio: packets.length === 0 ? 0 : packetBuildMetrics.relatedContextBudgetNudges / packets.length,
-      relatedContextBudgetNudgeSources: [...packetBuildMetrics.relatedContextBudgetNudgeSources].sort()
+      symbolContext: symbolContextMetrics
     }
   });
   return packets;
@@ -318,7 +314,7 @@ async function buildPacket(
   );
   const kind = packetKind(group, planned, first.file);
   const packetId = sha256Hex(`${first.file.path}\n${[...hunkIds].sort().join("\n")}\n${kind}`);
-  const plannedCoverage = maxCoverage(decisions.map((decision) => decision.coverage));
+  const coverage = maxCoverage(decisions.map((decision) => decision.coverage));
   const reviewPriority = maxReviewPriority(planned.map((entry) => entry.facts.reviewPriority));
   const symbolFacts = planned.flatMap((entry) => entry.symbolFacts);
   const patchWindows = planned.map((entry, index) =>
@@ -327,20 +323,6 @@ async function buildPacket(
   const packetHunks = patchWindows.map(window => window.hunk);
   const patchChars = patchWindows.reduce((sum, window) => sum + window.decisionChars, 0);
   const testCoverageDelta = buildTestCoverageDelta(first.file, planned.map((entry) => entry.hunk), first.facts, symbolFacts);
-  // Decide the coverage floor (plan 92 E1) before context, profile, lenses and
-  // tool budget, so an escalated packet is built as the deep packet it is.
-  const escalationReason = plannedCoverage === "deep" ? undefined : coverageEscalationReason(testCoverageDelta);
-  const coverage = escalationReason === undefined ? plannedCoverage : "deep";
-  if (escalationReason !== undefined) {
-    telemetry.event({
-      stage: 6,
-      level: "info",
-      message: "coverage_escalated",
-      packetId,
-      file: first.file.path,
-      data: { rule: "test_coverage_delta", from: plannedCoverage, reason: escalationReason }
-    });
-  }
   const relatedChangedContext = await buildRelatedChangedContext(planned, relationshipGraph, repoIndex, telemetry);
   const attentionNoteTexts = relationshipAttentionNotes(relatedChangedContext);
   const attentionNotes = attentionNoteTexts.map(note => note.text);
@@ -380,58 +362,6 @@ async function buildPacket(
       data: { maxContextChars: MAX_CONTEXT_CHARS, ...retreatMetric(renderedContext.content) }
     });
   }
-  const strongRelatedContext = hasStrongRelatedChangedContext(planned, relatedChangedContext);
-  const hasRelatedChangedContext = relatedChangedContext.length > 0;
-  const hasOmittedChangedLines = packetHunks.some(hunk => (hunk.omittedChangedLineCount ?? 0) > 0);
-  const baseReviewProfile = packetReviewProfile({
-    coverage,
-    reviewPriority,
-    planned,
-    hasRelatedChangedContext,
-    hasOmittedChangedLines,
-    strongRelatedContext: false
-  });
-  const initialProfile = packetReviewProfile({
-    coverage,
-    reviewPriority,
-    planned,
-    hasRelatedChangedContext,
-    hasOmittedChangedLines,
-    strongRelatedContext
-  });
-  const moduleBinding = initialProfile === "simple"
-    ? changedModuleBinding(planned.map(entry => entry.hunk), first.facts.language) : undefined;
-  const reviewProfile = moduleBinding ? "standard" : initialProfile;
-  if (moduleBinding) {
-    telemetry.event({
-      stage: 6,
-      level: "debug",
-      message: "packet_module_binding_tools_enabled",
-      packetId,
-      file: first.file.path,
-      data: moduleBinding
-    });
-  }
-  if (strongRelatedContext && baseReviewProfile !== "investigate" && reviewProfile === "investigate") {
-    const relationshipSources = cleanStrings(relatedChangedContext.flatMap((context) => context.relationshipSource ?? []));
-    packetBuildMetrics.relatedContextBudgetNudges += 1;
-    for (const source of relationshipSources) {
-      packetBuildMetrics.relatedContextBudgetNudgeSources.add(source);
-    }
-    telemetry.event({
-      stage: 6,
-      level: "info",
-      message: "related_context_budget_nudged",
-      file: first.file.path,
-      data: {
-        coverage,
-        baseReviewProfile,
-        reviewProfile,
-        relatedContextCount: relatedChangedContext.length,
-        relationshipSources
-      }
-    });
-  }
   const lenses = routedPacketLenses({
     lenses: decisions.flatMap((decision) => decision.lenses),
     language: first.facts.language,
@@ -442,19 +372,16 @@ async function buildPacket(
     attentionNotes: decisionAttentionNotes,
     coverage,
     reviewPriority,
-    reviewProfile,
     telemetry
   });
   // #175: count only context the reviewer lost and cannot recover. A designed
-  // symbol slice keeps the changed lines and leaves the rest to review tools,
-  // except in the simple profile, which has none.
+  // symbol slice keeps the changed lines and leaves the rest to review tools.
   const contextLoss = [
     ...context.contextLoss,
     truncationReason,
     contextDropReason,
     contextTruncationReason,
-    group.degradationReason,
-    context.symbolSliced === true && reviewProfile === "simple" ? "enclosing symbol source sliced with no review tools" : undefined
+    group.degradationReason
   ].filter((reason): reason is string => reason !== undefined && reason.length > 0);
   const summary = truncatePacketText(packetText(reviewContext?.prSummary ?? "Review local diff."), 500, "");
   recordBoundaryRetreat(telemetry, "prSummary", summary, { packetId });
@@ -474,8 +401,7 @@ async function buildPacket(
     language: first.facts.language,
     reviewPriority,
     coverage,
-    ...(escalationReason !== undefined ? { coverageEscalation: { rule: "test_coverage_delta" as const, reason: escalationReason } } : {}),
-    reviewProfile,
+    reviewProfile: "investigate",
     lenses,
     hunks: packetHunks,
     symbolFacts,
@@ -494,7 +420,7 @@ async function buildPacket(
     labels: first.facts.labels,
     attentionNotes,
     relatedChangedContext,
-    toolBudget: scaleToolBudget(toolBudget(coverage, reviewProfile), config.review.budgetBoost),
+    toolBudget: scaleToolBudget(PACKET_TOOL_BUDGET, config.review.budgetBoost),
     ...(reviewContext?.intentText !== undefined ? { intentText: reviewContext.intentText } : {}),
     ...(reviewContext?.reviewerHints !== undefined ? { reviewerHints: reviewContext.reviewerHints } : {}),
     ...(reviewContext?.intentSignals !== undefined ? { intentSignals: reviewContext.intentSignals } : {}),
@@ -608,28 +534,6 @@ function relationshipAttentionStrengthRank(strength: RelatedChangedContext["rela
 
 function relationshipAttentionSourceRank(source: RelatedChangedContext["relationshipSource"] | undefined): number {
   return source === undefined ? 2 : { symbol_mention: 0, same_symbol: 1 }[source];
-}
-
-function hasStrongRelatedChangedContext(
-  planned: PlannedHunk[],
-  relatedChangedContext: RelatedChangedContext[]
-): boolean {
-  if (relatedChangedContext.length === 0) {
-    return false;
-  }
-  const primarySymbols = new Set(cleanStrings(planned.flatMap((entry) => primarySymbolName(entry) ?? [])));
-  return relatedChangedContext.some((context) => {
-    if (context.sourceKind !== "source" || context.relationshipStrength !== "strong") {
-      return false;
-    }
-    if (context.relationshipSource !== "symbol_mention") {
-      return false;
-    }
-    if (context.hunkId === undefined || planned.some((entry) => entry.hunk.id === context.hunkId)) {
-      return false;
-    }
-    return context.symbol !== undefined && !primarySymbols.has(context.symbol);
-  });
 }
 
 async function buildHunkRelationshipGraph(
@@ -1254,7 +1158,7 @@ function effectiveDecision(
   const decision = planned.decision;
   if (!decision || decision.coverage === "skip") {
     return {
-      coverage: "normal",
+      coverage: "deep",
       lenses: defaultLensesForLanguage(planned.facts, enabledLenses),
       reason: decision ? "planner_skip_overridden" : "default_coverage"
     };
@@ -1421,7 +1325,6 @@ type PacketContextBuildResult = {
   degradation?: string;
   /** Real context loss only; a designed symbol slice is not loss (#175). */
   contextLoss: string[];
-  symbolSliced?: boolean;
 };
 
 type SymbolSourceContext = {
@@ -1537,8 +1440,7 @@ async function buildContext(
       packetSymbols: result.packetSymbols ?? (result.primarySymbol !== undefined ? [result.primarySymbol] : []),
       ...(degradation.length > 0 ? { degradation } : {}),
       contextLoss: [fallbackSourceDelivered ? undefined : result.degradation, symbolSource.loss]
-        .filter((reason): reason is string => reason !== undefined && reason.length > 0),
-      ...(symbolSource.quality === "sliced" ? { symbolSliced: true } : {})
+        .filter((reason): reason is string => reason !== undefined && reason.length > 0)
     };
   } catch (error) {
     symbolContextMetrics.outlineOnly += 1;
@@ -2319,19 +2221,10 @@ function routedPacketLenses(input: {
   attentionNotes: string[];
   coverage: Exclude<CoverageLevel, "skip">;
   reviewPriority: ReviewPriority;
-  reviewProfile: ReviewProfile;
   telemetry: TelemetryRecorder;
 }): string[] {
   const initial = boundedLensUnion(input.lenses, input.language, input.file.path, input.telemetry);
-  const kept = initial.filter((lens) => {
-    if (lens === "core/tests") {
-      return shouldKeepTestsLens(input);
-    }
-    if (lens === "core/code-review") {
-      return shouldKeepCodeReviewLens(input);
-    }
-    return true;
-  });
+  const kept = initial.filter((lens) => lens !== "core/tests" || shouldKeepTestsLens(input));
   if (kept.length === 0) {
     return initial.slice(0, 1);
   }
@@ -2342,7 +2235,7 @@ function routedPacketLenses(input: {
       level: "info",
       message: "packet_lenses_pruned",
       file: input.file.path,
-      data: { kept, dropped, reviewProfile: input.reviewProfile }
+      data: { kept, dropped }
     });
   }
   return kept;
@@ -2370,27 +2263,6 @@ function shouldKeepTestsLens(input: {
     input.coverage === "deep" &&
     !isMechanicalPacket(input.planned);
   return importantUntestedBehavior || input.reviewPriority === "critical";
-}
-
-function shouldKeepCodeReviewLens(input: {
-  file: DiffFile;
-  facts: FileFacts;
-  planned: PlannedHunk[];
-  attentionNotes: string[];
-  coverage: Exclude<CoverageLevel, "skip">;
-  reviewPriority: ReviewPriority;
-  reviewProfile: ReviewProfile;
-}): boolean {
-  if (input.facts.testStatus === "test" || input.file.status === "deleted") {
-    return true;
-  }
-  if (input.reviewPriority === "critical" || input.reviewPriority === "high" || input.coverage === "deep") {
-    return true;
-  }
-  if (input.attentionNotes.length > 0) {
-    return true;
-  }
-  return !isMechanicalPacket(input.planned) && input.reviewProfile !== "simple";
 }
 
 function boundedLensUnion(lenses: string[], language: string, filePath: string, telemetry: TelemetryRecorder): string[] {
@@ -2457,49 +2329,6 @@ function defaultLensesForLanguage(facts: FileFacts, enabled: string[]): string[]
 function maxReviewPriority(priorities: ReviewPriority[]): ReviewPriority {
   const order: Record<ReviewPriority, number> = { critical: 0, high: 1, normal: 2, low: 3 };
   return [...priorities].sort((a, b) => order[a] - order[b])[0] ?? "normal";
-}
-
-export function toolBudget(coverage: Exclude<CoverageLevel, "skip">, profile: ReviewProfile): ToolBudget {
-  if (profile === "simple") {
-    return { maxInvestigationRounds: 0, maxResultChars: 0 };
-  }
-  const baseByProfile = profile === "investigate"
-    ? {
-        light: { maxInvestigationRounds: 2, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
-        normal: { maxInvestigationRounds: 2, maxResultChars: 96_000, maxDiscoveryResultChars: 4_000 },
-        deep: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
-      }
-    : {
-        light: { maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
-        normal: { maxInvestigationRounds: 2, maxResultChars: 80_000, maxDiscoveryResultChars: 4_000 },
-        deep: { maxInvestigationRounds: 3, maxResultChars: 120_000, maxDiscoveryResultChars: 4_000 }
-      };
-  return baseByProfile[coverage];
-}
-
-function packetReviewProfile(input: {
-  coverage: Exclude<CoverageLevel, "skip">;
-  reviewPriority: ReviewPriority;
-  planned: PlannedHunk[];
-  hasRelatedChangedContext: boolean;
-  hasOmittedChangedLines: boolean;
-  strongRelatedContext: boolean;
-}): ReviewProfile {
-  if (
-    input.coverage === "deep" ||
-    input.reviewPriority === "critical" ||
-    input.reviewPriority === "high" ||
-    input.strongRelatedContext
-  ) {
-    return "investigate";
-  }
-  if (
-    input.coverage === "light" ||
-    isMechanicalPacket(input.planned)
-  ) {
-    return input.hasRelatedChangedContext || input.hasOmittedChangedLines ? "standard" : "simple";
-  }
-  return "standard";
 }
 
 function isMechanicalPacket(planned: PlannedHunk[]): boolean {

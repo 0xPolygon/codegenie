@@ -532,13 +532,6 @@ export type PacketHunk = {
   plannerFallbackReason?: string;
 };
 
-// Plan 92 layer 2: a deterministic structural escalator raised this packet's
-// coverage floor (recorded for provenance and attention telemetry).
-export type CoverageEscalation = {
-  rule: "test_coverage_delta";
-  reason: string;
-};
-
 export type CoverageLevel = "deep" | "normal" | "light" | "skip";
 export type PacketKind = "hunk" | "coalesced-hunks" | "file-diff" | "whole-file";
 export type ReviewProfile = "simple" | "standard" | "investigate";
@@ -615,7 +608,6 @@ export type ReviewPacket = {
   id: string;
   dispatchRank: [number, number];
   kind: PacketKind;
-  coverageEscalation?: CoverageEscalation;
   prSummary: string;
   intentText?: string;
   reviewerHints?: string;

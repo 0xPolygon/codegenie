@@ -64,9 +64,7 @@ export function buildAttentionRecords(input: {
       packetId: packet.id,
       path: packet.path,
       coverage: packet.coverage,
-      coverageSource: packet.coverageEscalation !== undefined
-        ? (`escalated:${packet.coverageEscalation.rule}` as const)
-        : "deterministic_default",
+      coverageSource: "deterministic_default",
       directCandidates: result?.findings.length ?? 0,
       promotedCandidates: promotedByPacket.get(packet.id) ?? 0,
       hintsEmitted: result?.followUpHints.length ?? 0,

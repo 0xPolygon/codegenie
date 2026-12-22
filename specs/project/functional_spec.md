@@ -214,7 +214,7 @@ Stage ids are stable for telemetry and evals. Mentally, the pipeline is six phas
 
 The unit of candidate review is the changed hunk or file. The unit of understanding is the affected system.
 
-The deterministic plan sets coverage from configured file priority and assigns the lenses that fit each file. Stage 6 prunes low-value lenses per packet, so a hunk does not run every lens by default.
+The deterministic plan gives every hunk deep coverage and assigns the lenses that fit each file. Stage 6 prunes low-value lenses per packet, so a hunk does not run every lens by default.
 
 The v1 pipeline should remain useful even when syntax intelligence is incomplete. Basic diff parsing, file filtering, file classification, seed context, selected lenses, structured findings, verification, deduplication, and telemetry are required. Tree-sitter changed-symbol extraction for Go, TypeScript/TSX, JavaScript, Rust, Python, and Solidity should improve packet quality, but parser gaps should degrade gracefully rather than block review.
 
@@ -340,14 +340,14 @@ The dossier holds PR metadata, commit messages, the requester's description, int
 The plan contains:
 
 - **Declared intent:** the PR title, or the first commit title when there is no PR. Later stages also receive the dossier's intent signals.
-- **One coverage decision per hunk:** `deep` in files configured `critical` or `high` priority, and `normal` elsewhere.
+- **One coverage decision per hunk:** always `deep`. Configured file priority decides the review order, not the depth.
 - **Lenses:** all enabled core lenses, the file's language lens, and every enabled custom lens that is language-neutral, lists no languages, or lists the file's language.
 
 The deterministic file filter owns exclusions. Every hunk in a kept file is planned and eligible for packet review. When no enabled lens fits a file, Stage 6 falls back to the core and language lenses and records the reason in telemetry.
 
 Findings claiming the implementation contradicts its declared intent must cite both the intent evidence and the changed-code behavior.
 
-Budgets follow each packet's coverage and profile; there is no run-level depth (#129). Deterministic file exclusions always apply.
+Every packet gets the same tool budget, scaled only by `review.budgetBoost`; there is no run-level depth (#129). Deterministic file exclusions always apply.
 
 ## Large Review Handling
 
@@ -421,7 +421,7 @@ Review packet construction is deterministic in v1. It must not call the LLM and 
 
 Default packet construction should be hunk-first. Coalesce only nearby hunks in the same file or same enclosing symbol. Use file/whole-file packets for single-hunk files, small added files, small configured files, or explicit `processingMode = "whole-file"` rules.
 
-The packet builder assembles the plan; it does not make primary risk decisions. If a reviewable hunk has no plan entry (possible only in older saved plans), the packet builder quietly applies deterministic `normal` coverage with default core/language lenses. A legacy `skip` decision is treated as `normal` coverage. The coverage report marks unfinished eligible hunks as incomplete.
+The packet builder assembles the plan; it does not make primary risk decisions. If a reviewable hunk has no plan entry (possible only in older saved plans), the packet builder quietly applies `deep` coverage with default core/language lenses. A legacy `skip` decision is treated as `deep` coverage. The coverage report marks unfinished eligible hunks as incomplete.
 
 When deterministic related changed context is attached, the packet carries one short `attentionNotes` entry per related item, so caller/callee/output topology is visible to Stage 7. These notes are advisory, not review obligations.
 
@@ -443,7 +443,7 @@ Each packet should include:
 - The declared intent of the change, fenced as data.
 - File path and language.
 - Packet kind: `hunk`, `coalesced-hunks`, `file-diff`, or `whole-file`.
-- Coverage: `light`, `normal`, or `deep`.
+- Coverage: `deep` (`light` and `normal` appear only in older saved plans).
 - Selected lenses.
 - One or more hunks with unified diff content.
 - Absolute new-file line numbers for changed lines.
@@ -479,15 +479,9 @@ Each packet worker should have:
 - Isolated prompt context so workers do not share mutable conversation state.
 - Telemetry and logs tied to the worker id, packet id, stage, and run id.
 
-Execution should be coverage-aware:
+Every packet, including mechanical and import-only ones, runs with the `investigate` profile: the full read-only tool suite and the same tool budget.
 
-- `simple`: one structured call with no repository tools, used for light packets or obvious mechanical changes.
-- `standard`: real read-only tool access with focused review instructions and a reduced normal-mode tool budget.
-- `investigate`: real read-only tool access, larger budget, and more focused investigation rounds for deep/high-risk packets.
-
-Standard and investigate packet reviewers may use the same read-only tool suite. The difference is budget, investigation depth, and prompting, not capability. Simple packets receive no repository tools and should return no findings unless the issue is clear from packet text.
-
-Stage 6 should deterministically prune low-value lenses before Stage 7. The language lens remains the broad default for supported languages. `core/tests` should be kept for test files, deleted tests, static test signals, hunk-scoped attention notes, or important untested behavior; it should not be attached to every routine source packet. `core/code-review` should be kept for real source behavior/design risk, but mechanical import-only packets should usually be language-only/simple unless a configured priority, deep coverage, or hunk-scoped attention note promotes them.
+Stage 6 should deterministically prune low-value lenses before Stage 7. The language lens remains the broad default for supported languages. `core/tests` should be kept for test files, deleted tests, static test signals, hunk-scoped attention notes, or changed source behavior with no likely test; it should not be attached to mechanical packets. `core/code-review` is always kept.
 
 Reviewer workers should submit an empty finding list when the packet evidence is insufficient. They should use tools only to support, narrow, or reject a concrete changed-code concern, not for broad repository exploration. If Stage 6 attached related changed context, a no-findings result should account for why that related caller/callee/output context does not change the packet's observable behavior.
 

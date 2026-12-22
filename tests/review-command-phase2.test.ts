@@ -78,7 +78,7 @@ describe("review command pipeline", () => {
       records: [
         {
           path: "app.ts",
-          coverage: "normal",
+          coverage: "deep",
           status: "reviewed"
         }
       ]

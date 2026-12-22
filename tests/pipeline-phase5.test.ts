@@ -9,17 +9,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_TRACE_DEPENDENTS, defaultConfig } from "../src/config/schema.js";
-import type { ForcedFinalizeReason, LlmInvalidSubmitRecovery, LlmRunner, LlmStructuredRequest, PiAiAdapter, PiAssistantMessage, PiToolCall } from "../src/llm/llm-runner.js";
+import type { ForcedFinalizeReason, LlmInvalidSubmitRecovery, LlmRunner, LlmStructuredRequest, LlmTextRequest, PiAiAdapter, PiAssistantMessage, PiToolCall } from "../src/llm/llm-runner.js";
 import { parseDiff } from "../src/git/diff-parser.js";
 import { maybePublishToGitHub } from "../src/github/publisher.js";
 import { createPiRunner } from "../src/llm/pi-runner.js";
 import { createFakeRunner } from "../src/llm/fake-runner.js";
 import { SubmitPacketReviewSchema } from "../src/llm/schemas.js";
-import { buildReviewPackets, packetDispatchRank, packetReviewContextFromDossier, toolBudget } from "../src/pipeline/packet-builder.js";
+import { buildReviewPackets, packetDispatchRank, packetReviewContextFromDossier } from "../src/pipeline/packet-builder.js";
 import { clearRegisteredSecretsForTests, registerSecret } from "../src/telemetry/redaction.js";
 import { runLensPackets } from "../src/pipeline/lens-runner.js";
 import { buildPlannerDossier, deterministicPlan } from "../src/pipeline/planner.js";
-import { coverageEscalationReason } from "../src/pipeline/coverage-escalation.js";
 import { dedupeRankAndComposeReview, refreshReviewHealth, reviewRetainedOnCompositionFailure } from "../src/pipeline/composer.js";
 import { applySeverityPolicy, capSeverityForBehaviorChange, guaranteeSeverity, hasCriticalOrHighGuarantee } from "../src/pipeline/severity-policy.js";
 import { aggregateRunCoverage, BudgetLedger, reviewCacheFingerprint, runReview } from "../src/pipeline/review-runner.js";
@@ -40,7 +39,6 @@ import { buildTestCoverageDelta, testCoverageRewriteSignals } from "../src/repo/
 import type {
   CandidateFinding,
   CodegenieConfig,
-  CoverageLevel,
   DiffFile,
   FileFacts,
   GitHubClient,
@@ -462,11 +460,11 @@ describe("phase 5 pipeline regressions", () => {
     });
   });
 
-  it("plans deep review from classification without escalating every file", () => {
+  it("plans deep review for every hunk whatever the file's priority (Plan 160)", () => {
     const dossier = fakeDossier(["auth.ts", "routine.ts"]);
     dossier.files[0]!.reviewPriority = "critical";
     const plan = deterministicPlan(dossier, []);
-    expect(plan.coverage.map(entry => entry.coverage)).toEqual(["deep", "normal"]);
+    expect(plan.coverage.map(entry => entry.coverage)).toEqual(["deep", "deep"]);
     expect(plan.diffUnderstanding).toEqual({ declaredIntent: "Review local diff." });
   });
 
@@ -2108,7 +2106,7 @@ describe("phase 5 pipeline regressions", () => {
     ]);
   });
 
-  it("gives normal packets investigate budget for strong related changed source context", async () => {
+  it("links strong related changed source context", async () => {
     const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
     const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
     const helperFile: DiffFile = {
@@ -2225,9 +2223,6 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     const helperPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-helper"));
-    expect(helperPacket?.coverage).toBe("normal");
-    expect(helperPacket?.reviewProfile).toBe("investigate");
-    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 2, maxResultChars: 96_000, maxDiscoveryResultChars: 4_000 });
     expect(helperPacket?.relatedChangedContext).toEqual([
       expect.objectContaining({
         hunkId: "h-caller",
@@ -2236,14 +2231,9 @@ describe("phase 5 pipeline regressions", () => {
         sourceKind: "source"
       })
     ]);
-    expect(events).toContainEqual(expect.objectContaining({
-      stage: 6,
-      message: "related_context_budget_nudged",
-      file: "helper.ts"
-    }));
   });
 
-  it("keeps weaker related changed source context above simple review profile", async () => {
+  it("keeps weaker related changed source context", async () => {
     const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false };
     const helperFile: DiffFile = {
       path: "helper.ts",
@@ -2355,9 +2345,6 @@ describe("phase 5 pipeline regressions", () => {
     );
 
     const helperPacket = packets.find((packet) => packet.hunks.some((hunk) => hunk.hunkId === "h-helper"));
-    expect(helperPacket?.coverage).toBe("light");
-    expect(helperPacket?.reviewProfile).toBe("standard");
-    expect(helperPacket?.toolBudget).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 });
     expect(helperPacket?.relatedChangedContext).toEqual([
       expect.objectContaining({
         hunkId: "h-caller",
@@ -2821,13 +2808,12 @@ describe("phase 5 pipeline regressions", () => {
   });
 
   it.each([
-    { name: "designed slice", truncated: false, excerpts: "all", changed: [12, 300], coverage: "normal" as const, loss: undefined },
-    { name: "capped symbol read with exact excerpts", truncated: true, excerpts: "all", changed: [12], coverage: "normal" as const, loss: undefined },
-    { name: "excerpts unavailable", truncated: true, excerpts: "none", changed: [12], coverage: "normal" as const, loss: "enclosing symbol excerpts unavailable" },
-    { name: "one of two excerpts unread", truncated: false, excerpts: "first", changed: [12, 300], coverage: "normal" as const, loss: "enclosing symbol excerpts incomplete: 1 of 2 unread" },
-    { name: "fifth excerpt range past the cap", truncated: false, excerpts: "all", changed: [12, 80, 160, 240, 320], coverage: "normal" as const, loss: "enclosing symbol excerpts incomplete: 1 of 5 unread" },
-    { name: "slice with no review tools", truncated: false, excerpts: "all", changed: [12], coverage: "light" as const, loss: "enclosing symbol source sliced with no review tools" }
-  ])("separates designed symbol slicing from real context loss without changing the prompt (#175): $name", async ({ truncated, excerpts, changed, coverage, loss }) => {
+    { name: "designed slice", truncated: false, excerpts: "all", changed: [12, 300], loss: undefined },
+    { name: "capped symbol read with exact excerpts", truncated: true, excerpts: "all", changed: [12], loss: undefined },
+    { name: "excerpts unavailable", truncated: true, excerpts: "none", changed: [12], loss: "enclosing symbol excerpts unavailable" },
+    { name: "one of two excerpts unread", truncated: false, excerpts: "first", changed: [12, 300], loss: "enclosing symbol excerpts incomplete: 1 of 2 unread" },
+    { name: "fifth excerpt range past the cap", truncated: false, excerpts: "all", changed: [12, 80, 160, 240, 320], loss: "enclosing symbol excerpts incomplete: 1 of 5 unread" }
+  ])("separates designed symbol slicing from real context loss without changing the prompt (#175): $name", async ({ truncated, excerpts, changed, loss }) => {
     const meta = { backend: "tree-sitter" as const, precision: "syntactic" as const, degraded: false, ...(truncated ? { truncated: true } : {}) };
     const longSource = `export function changed() {\n${"  doWork();\n".repeat(400)}}`;
     const tools = {
@@ -2848,11 +2834,9 @@ describe("phase 5 pipeline regressions", () => {
       symbolFacts: [{ path: "app.ts", hunkId: "h1", enclosingSymbol: "changed", symbolKind: "function", symbolRange: [10, 420],
         changedLines: changed, changedLinesSide: "new", source: "tree-sitter", confidence: "syntactic" }]
     };
-    const plan = { ...fakePlan(), coverage: [{ ...fakePlan().coverage[0]!, coverage }] };
-    const packets = await buildReviewPackets(plan, [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")], repoIndex,
+    const packets = await buildReviewPackets(fakePlan(), [fakeDiffFile("app.ts")], [fakeFacts("app.ts", "per-hunk")], repoIndex,
       nullTelemetry(), { config: config(), enabledLenses: ["core/code-review"] });
     const packet = packets[0]!;
-    expect(packet.reviewProfile).toBe(coverage === "light" ? "simple" : "standard");
     expect(packet.contextQuality).toBe("sliced");
     // The model still sees the existing degraded marker; only the internal loss signal is new.
     expect(packet.degraded?.reason).toContain("enclosing symbol source truncated");
@@ -4077,51 +4061,58 @@ describe("phase 5 pipeline regressions", () => {
     expect(packets.find((packet) => packet.path === "src/app.test.ts")?.lenses).toEqual(["lang/typescript", "core/code-review", "core/tests"]);
   });
 
-  it("gives isolated import changes a standard tool budget with the language lens", async () => {
-    const file = fakeDiffFile("src/imports.ts", "import { quote } from './quote';");
-    const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test intent" },
-      coverage: [{
-        hunkId: "h1",
-        path: "src/imports.ts",
-        coverage: "normal",
-        lenses: ["lang/typescript", "core/code-review", "core/tests"],
-        reason: "import update"
-      }]
-    };
-
-    const packets = await buildReviewPackets(
+  it("reviews a mechanical one-line packet with the full depth, tools and prompt (Plan 160)", async () => {
+    const lenses = ["lang/typescript", "core/code-review", "core/tests"];
+    const dossier = fakeDossier(["src/setup.ts"]);
+    const plan = deterministicPlan(dossier, lenses.map((id) => ({
+      id, title: id, description: id, skillIds: [], enabled: true, enabledByDefault: true, source: "built-in" as const,
+      languages: id === "lang/typescript" ? ["typescript"] : []
+    })));
+    const [packet] = await buildReviewPackets(
       plan,
-      [file],
-      [fakeFacts("src/imports.ts", "per-hunk")],
+      [fakeDiffFile("src/setup.ts", 'require("./register");')],
+      [fakeFacts("src/setup.ts", "per-hunk")],
       fakeRepositoryIndex(),
       nullTelemetry(),
-      { config: config(), enabledLenses: ["lang/typescript", "core/code-review", "core/tests"] }
+      { config: config(), enabledLenses: lenses }
     );
 
-    expect(packets[0]).toMatchObject({
-      reviewProfile: "standard",
-      lenses: ["lang/typescript"],
-      toolBudget: { maxInvestigationRounds: 2, maxResultChars: 80_000, maxDiscoveryResultChars: 4_000 }
+    expect(packet).toMatchObject({
+      coverage: "deep",
+      reviewProfile: "investigate",
+      reviewPriority: "normal",
+      lenses: ["lang/typescript", "core/code-review"],
+      toolBudget: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
     });
+
+    const requests: LlmTextRequest[] = [];
+    await runLensPackets([packet!], fakeTools(), config(), nullTelemetry(), {
+      runner: {
+        runText: async (request) => {
+          requests.push(request);
+          return { text: "Reviewed.", investigationRounds: 0 };
+        },
+        runStructured: async <T>() =>
+          ({ reviewStatus: "no_findings", findings: [], noFindingReason: "Reviewed", uncertainties: [], followUpHints: [] }) as T
+      },
+      promptBuilder: createPromptBuilder(fakeLensRegistry()),
+      lensRegistry: fakeLensRegistry(),
+      diff: fakeDiff()
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.toolBudget).toEqual(packet!.toolBudget);
+    expect(requests[0]!.tools?.map((tool) => tool.name)).toEqual(expect.arrayContaining(["read_change", "read_diff_blocks", "read_range", "search_files"]));
+    expect(requests[0]!.prompt).toContain("Use the repository read tools if helpful");
+    expect(requests[0]!.prompt).toContain('"coverage": "deep"');
+    expect(requests[0]!.prompt).toContain('"reviewProfile": "investigate"');
   });
 
-  it("derives packet tool budgets from coverage and profile, scaled only by budget boost (#129)", async () => {
-    expect(toolBudget("light", "investigate")).toEqual({
-      maxInvestigationRounds: 2, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000
-    });
-    // The single review mode keeps the budgets the plan 128 campaign measured
-    // as "normal" depth; no depth scale or rounding remains.
-    expect(toolBudget("light", "standard")).toEqual({ maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 });
-    const budgetFor = async (coverage: Exclude<CoverageLevel, "skip">, budgetBoost = 1) => {
-      const plan = {
-        ...fakePlan(),
-        coverage: [{ ...fakePlan().coverage[0]!, coverage }]
-      };
+  it("gives every packet the same tool budget, scaled only by budget boost (Plan 160)", async () => {
+    const budgetFor = async (reviewPriority: FileFacts["reviewPriority"], budgetBoost = 1) => {
       const packets = await buildReviewPackets(
-        plan,
+        fakePlan(),
         [fakeDiffFile("app.ts")],
-        [fakeFacts("app.ts", "per-hunk")],
+        [{ ...fakeFacts("app.ts", "per-hunk"), reviewPriority }],
         fakeRepositoryIndex(),
         nullTelemetry(),
         { config: { ...config(), review: { ...config().review, budgetBoost } }, enabledLenses: ["core/code-review"] }
@@ -4129,49 +4120,17 @@ describe("phase 5 pipeline regressions", () => {
       return packets[0]?.toolBudget;
     };
 
-    await expect(budgetFor("deep")).resolves.toEqual({
-      maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000
-    });
-    await expect(budgetFor("deep", 1.5)).resolves.toEqual({
+    for (const reviewPriority of ["low", "normal", "critical"] as const) {
+      await expect(budgetFor(reviewPriority)).resolves.toEqual({
+        maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000
+      });
+    }
+    await expect(budgetFor("normal", 1.5)).resolves.toEqual({
       maxInvestigationRounds: 9, maxResultChars: 240_000, maxDiscoveryResultChars: 6_000
     });
-    await expect(budgetFor("normal", 1.5)).resolves.toEqual({
-      maxInvestigationRounds: 3,
-      maxResultChars: 120_000,
-      maxDiscoveryResultChars: 6_000
-    });
   });
 
-  it("keeps unrelated simple packets on the no-tool profile in a large change", async () => {
-    const files = Array.from({ length: 100 }, (_, index) => fakeDiffFile(`src/module-${index}.ts`, `"step ${index}"`));
-    const plan: ReviewPlan = {
-      diffUnderstanding: { declaredIntent: "test intent" },
-      coverage: files.map((file) => ({
-        hunkId: file.hunks[0]!.id,
-        path: file.path,
-        coverage: "normal" as const,
-        lenses: ["lang/typescript", "core/code-review", "core/tests"],
-        surroundingContextHints: [],
-        reason: "bulk label update"
-      }))
-    };
-
-    const packets = await buildReviewPackets(
-      plan,
-      files,
-      files.map((file) => fakeFacts(file.path, "per-hunk")),
-      fakeRepositoryIndex(),
-      nullTelemetry(),
-      { config: config(), enabledLenses: ["lang/typescript", "core/code-review", "core/tests"] }
-    );
-
-    expect(packets).toHaveLength(100);
-    expect(packets.every((packet) => packet.reviewProfile === "simple")).toBe(true);
-    expect(packets.reduce((sum, packet) => sum + packet.toolBudget.maxInvestigationRounds, 0)).toBe(0);
-    expect(new Set(packets.flatMap((packet) => packet.lenses))).toEqual(new Set(["lang/typescript"]));
-  });
-
-  it("reports a partially delivered changed row and makes a simple packet recoverable", async () => {
+  it("reports a partially delivered changed row and keeps it recoverable", async () => {
     const content = 'import "' + "x".repeat(20_000) + '";';
     const events: TelemetryEvent[] = [];
     const packets = await buildReviewPackets(
@@ -4197,7 +4156,6 @@ describe("phase 5 pipeline regressions", () => {
     expect(hunk.contentWithLineNumbers.length).toBeLessThanOrEqual(12_000);
     expect(packet.degraded?.reason).toContain("patch truncated");
     expect(packet.contextLoss).toContainEqual(expect.stringContaining("1 changed rows missing or partial"));
-    expect(packet.reviewProfile).toBe("standard");
     expect(packet.toolBudget.maxInvestigationRounds).toBeGreaterThan(0);
     expect(events).toContainEqual(expect.objectContaining({
       message: "packet_hunk_truncated", data: expect.objectContaining({
@@ -5859,56 +5817,6 @@ describe("phase 5 pipeline regressions", () => {
     ]);
   });
 
-  it.each(["light", "normal"] as const)("builds an escalated %s packet with the deep profile, lenses and tool budget (#59)", async (plannedCoverage) => {
-    const file = genericTestRewriteFile();
-    const facts = { ...fakeFacts(file.path, "per-hunk"), testStatus: "test" as const };
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const packets = await buildReviewPackets(
-      {
-        ...fakePlan(file.path),
-        coverage: [{ hunkId: "h1", path: file.path, coverage: plannedCoverage, lenses: ["core/tests"], reason: "test rewrite" }]
-      },
-      [file],
-      [facts],
-      fakeRepositoryIndex(),
-      { ...nullTelemetry(), event: (event) => events.push(event) },
-      { config: config(), enabledLenses: ["core/tests"] }
-    );
-
-    const packet = packets[0] as ReviewPacket;
-    expect(packet).toMatchObject({ coverage: "deep", reviewProfile: "investigate", coverageEscalation: { rule: "test_coverage_delta" } });
-    expect(packet.toolBudget).toEqual(toolBudget("deep", "investigate"));
-    expect(events).toContainEqual(expect.objectContaining({
-      message: "coverage_escalated",
-      packetId: packet.id,
-      data: expect.objectContaining({ from: plannedCoverage })
-    }));
-  });
-
-  it("does not escalate a planned-deep packet whose deleted tests leave surviving references (#59)", async () => {
-    const file = genericTestRewriteFile();
-    const facts = { ...fakeFacts(file.path, "per-hunk"), testStatus: "test" as const };
-    const events: Array<Omit<TelemetryEvent, "runId" | "eventId" | "timestamp">> = [];
-    const packets = await buildReviewPackets(
-      {
-        ...fakePlan(file.path),
-        coverage: [{ hunkId: "h1", path: file.path, coverage: "deep", lenses: ["core/tests"], reason: "test rewrite" }]
-      },
-      [file],
-      [facts],
-      fakeRepositoryIndex(),
-      { ...nullTelemetry(), event: (event) => events.push(event) },
-      { config: config(), enabledLenses: ["core/tests"] }
-    );
-
-    const packet = packets[0] as ReviewPacket;
-    // The delta would qualify for the deep floor, but the packet is already deep.
-    expect(coverageEscalationReason(packet.testCoverageDelta)).toBeDefined();
-    expect(packet.coverage).toBe("deep");
-    expect(packet.coverageEscalation).toBeUndefined();
-    expect(events.some((event) => event.message === "coverage_escalated")).toBe(false);
-  });
-
   it("threads test coverage delta and boundary rewrite signals into packets and prompts", async () => {
     const file = genericTestRewriteFile();
     const facts = { ...fakeFacts(file.path, "per-hunk"), testStatus: "test" as const };
@@ -7049,7 +6957,7 @@ describe("phase 5 pipeline regressions", () => {
       skippedHunks: 0,
       excludedHunks: 0,
       failedHunks: 1,
-      coverageByLevel: { deep: 0, normal: 1, light: 0, skip: 0 },
+      coverageByLevel: { deep: 1, normal: 0, light: 0, skip: 0 },
       unreviewedHunksByPath: [{ path: "app.ts", hunks: 1, reason: "no review packet was built" }],
       partial: true
     });

@@ -2,7 +2,6 @@ import type { LensDescriptor } from "../skills/lens-registry.js";
 import type { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
 import { buildIntentSignals } from "./intent-signals.js";
 import type {
-  CoverageLevel,
   DiffFile,
   DiffLine,
   FileFacts,
@@ -160,10 +159,9 @@ export async function buildPlannerDossier(
   return dossier;
 }
 
-// The review plan is deterministic (Plan 159): every kept hunk is planned, deep in
-// files configured critical or high priority and normal elsewhere.
+// The review plan is deterministic (Plans 159 and 160): every kept hunk is planned
+// at deep coverage.
 export function deterministicPlan(dossier: PlannerDossier, lenses: LensDescriptor[]): ReviewPlan {
-  const priorityByPath = new Map(dossier.files.map(file => [file.path, file.reviewPriority]));
   return {
     diffUnderstanding: { declaredIntent: deterministicDeclaredIntent(dossier) },
     ...(dossier.intentSignals !== undefined ? { intentSignals: dossier.intentSignals } : {}),
@@ -171,7 +169,7 @@ export function deterministicPlan(dossier: PlannerDossier, lenses: LensDescripto
       file.hunkIds.map((hunkId) => ({
         hunkId,
         path: file.path,
-        coverage: (["critical", "high"].includes(priorityByPath.get(file.path) ?? "normal") ? "deep" : "normal") as CoverageLevel,
+        coverage: "deep" as const,
         lenses: defaultLensesForFile(file.language, lenses),
         reason: "deterministic_default"
       }))

@@ -7,7 +7,7 @@
  *     [--family <name>] [--cases <dir>] [--k 3] [--out <dir>] [--dry-run] [--cap <usd>]
  *
  * Uses compiled dist/ directly (RepositoryIndex, buildRepositoryToolDefinitions({ stage: 7 }),
- * createPiRunner / LlmRunner.runText, toolBudget("normal", "standard")), captures post-packing
+ * createPiRunner / LlmRunner.runText, Stage 7 packet budget), captures post-packing
  * LlmToolResultSummary via request.onToolResults bound to exact packed tool results, and meters
  * live spend through evals/runner/http1-meter.mjs via createRealPiAiAdapter + fetchForCall.
  */
@@ -301,7 +301,7 @@ export async function buildCaseEnvironment(caseDef, surface, dist, repoIndexCach
     : rawTools;
   const budget = stage === 9
     ? { ...STAGE9_VERIFIER_TOOL_BUDGET }
-    : pktBuilderMod.toolBudget('normal', 'standard');
+    : pktBuilderMod.PACKET_TOOL_BUDGET ?? pktBuilderMod.toolBudget('normal', 'standard'); // toolBudget: builds before Plan 160
   const surfaceDigest = sha256(JSON.stringify({
     surface,
     ...(!useBuiltSurfaceOnly && surface === 'current_lenient_read_change' ? { lenientContextNote: LENIENT_CONTEXT_NOTE } : {}),

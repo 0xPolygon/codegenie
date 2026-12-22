@@ -246,7 +246,7 @@ describe("phase 6 live review path", () => {
     expect(reviewed[0]).toMatchObject({ path: "z.ts", coverage: "deep" });
     expect(reviewed.map(packet => packet.path).sort()).toEqual(limited ? ["z.ts"] : ["a.ts", "m.ts", "z.ts"]);
     if (!limited) expect(reviewed).toContainEqual(expect.objectContaining({
-      path: "a.ts", coverage: "normal"
+      path: "a.ts", coverage: "deep"
     }));
     expect(result.coverage).toMatchObject({
       totalHunks: 5,
@@ -254,7 +254,7 @@ describe("phase 6 live review path", () => {
       skippedHunks: limited ? 4 : 2,
       excludedHunks: 2,
       failedHunks: 0,
-      coverageByLevel: { deep: 1, normal: 2, light: 0, skip: 2 },
+      coverageByLevel: { deep: 3, normal: 0, light: 0, skip: 2 },
       partial: limited,
       budgetStopped: limited
     });
@@ -272,7 +272,7 @@ describe("phase 6 live review path", () => {
     }
     const plan = JSON.parse(readFileSync(path.join(runArtifactDir, canonicalArtifactPath("review-plan.json")), "utf8")) as ReviewPlan;
     expect(plan.coverage).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: "a.ts", coverage: "normal" }),
+      expect.objectContaining({ path: "a.ts", coverage: "deep" }),
       expect.objectContaining({ path: "z.ts", coverage: "deep" })
     ]));
   });

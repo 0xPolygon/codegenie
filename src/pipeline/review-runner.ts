@@ -57,7 +57,6 @@ import { buildPlannerDossier, deterministicPlan } from "./planner.js";
 import { buildReviewPackets, packetReviewContextFromDossier } from "./packet-builder.js";
 import { runLensPackets } from "./lens-runner.js";
 import { aggregateAttentionEfficiency, buildAttentionRecords } from "./attention.js";
-import { applyCoverageEscalations } from "./coverage-escalation.js";
 import { promoteUncertaintiesForVerification } from "./uncertainty-promotion.js";
 import { verifyFindings } from "./verifier.js";
 import { dedupeRankAndComposeReview, refreshReviewHealth, reviewRetainedOnCompositionFailure } from "./composer.js";
@@ -285,16 +284,12 @@ export async function runReview(
     await run.telemetry.writeArtifact("review-plan.json", plan);
     run.telemetry.event({ stage: 5, level: "info", message: "stage_completed", data: { plannedHunks: plan.coverage.length } });
     throwIfHardAborted(run);
-    const packets = applyCoverageEscalations(
-      await buildReviewPackets(plan, kept, fileFacts, repoIndex, run.telemetry, {
-        config,
-        enabledLenses: services.lenses.filter((lens) => lens.enabled).map((lens) => lens.id),
-        reviewContext: packetReviewContextFromDossier(dossier, reviewContext?.hints),
-        signal: run.abort.signal
-      }),
-      plan,
-      run.telemetry
-    );
+    const packets = await buildReviewPackets(plan, kept, fileFacts, repoIndex, run.telemetry, {
+      config,
+      enabledLenses: services.lenses.filter((lens) => lens.enabled).map((lens) => lens.id),
+      reviewContext: packetReviewContextFromDossier(dossier, reviewContext?.hints),
+      signal: run.abort.signal
+    });
     run.telemetry.event({
       stage: 6,
       level: "info",
@@ -1187,7 +1182,7 @@ export function aggregateRunCoverage(
   const packetHunkIds = new Set(packets.flatMap((packet) => packet.hunks.map((hunk) => hunk.hunkId)));
   for (const decision of plan.coverage) {
     if (!packetHunkIds.has(decision.hunkId)) {
-      coverageByLevel[decision.coverage === "skip" ? "normal" : decision.coverage] += 1;
+      coverageByLevel[decision.coverage === "skip" ? "deep" : decision.coverage] += 1;
     }
   }
   const unaccountedHunks = Math.max(0, totalHunks - reviewedHunks - failedHunks - skippedHunks);
@@ -1399,7 +1394,7 @@ function buildCoverageRecords(
       const packet = packetByHunk.get(hunk.id);
       const result = packet ? resultByPacket.get(packet.id) : undefined;
       if (!packet) {
-        const coverage = !planDecision || planDecision.coverage === "skip" ? "normal" : planDecision.coverage;
+        const coverage = !planDecision || planDecision.coverage === "skip" ? "deep" : planDecision.coverage;
         records.push({ hunkId: hunk.id, path: file.path, coverage, source: "deterministic_default", status: "degraded", reason: "no review packet was built" });
         continue;
       }

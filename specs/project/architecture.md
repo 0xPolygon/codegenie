@@ -476,7 +476,7 @@ The packet builder is the sole owner of packet identity and physical grouping. P
 
 Stage 5 makes no model call. `deterministicPlan(dossier, lenses)` plans every kept hunk:
 
-- Coverage is `deep` in files configured `critical` or `high` priority and `normal` elsewhere.
+- Coverage is `deep` for every hunk.
 - Lenses are all enabled core lenses, the file's language lens, and every enabled custom lens that is language-neutral, lists no languages, or lists the file's language. Custom lenses have no later selection step.
 - `declaredIntent` is the PR title, or the first commit title when there is no PR.
 
@@ -530,7 +530,7 @@ type ReviewPacket = {
   isDeletedContent: boolean // true for deletion-only packets; reviewers and anchor validation must treat content as old-side
   language: string
   coverage: Exclude<CoverageLevel, "skip">
-  reviewProfile: ReviewProfile // execution/cost profile derived deterministically from coverage, priority, hints, and mechanical-change signals
+  reviewProfile: ReviewProfile // Stage 6 always sets "investigate"
   lenses: string[]
   hunks: PacketHunk[]
   symbolFacts: HunkSymbolFacts[]
@@ -596,7 +596,7 @@ type StructuredUncertainty = {
 
 Packet `followUpHints` and `uncertainties` flow to telemetry and to coverage/report notes. Unresolved hints remain human-attention notes rather than review tasks.
 
-Review packets are persisted to telemetry artifacts so evals can inspect what context the reviewer saw. Every packet contains one or more hunks. `ReviewPacket.kind` explains why those hunks are reviewed together, while `ReviewPacket.coverage` and `ReviewPacket.reviewProfile` control execution budget and prompting.
+Review packets are persisted to telemetry artifacts so evals can inspect what context the reviewer saw. Every packet contains one or more hunks. `ReviewPacket.kind` explains why those hunks are reviewed together, while `ReviewPacket.toolBudget` controls the execution budget.
 
 Packet construction algorithm:
 
@@ -610,7 +610,7 @@ Packet construction algorithm:
 8. Attach advisory hunk-scoped `attentionNotes` and bounded `relatedChangedContext` from mechanically related changed hunks/symbols. These may influence reviewer attention, but they are not findings, questions, or obligations.
 9. Enforce max hunks, patch chars, context chars, and skill/lens prompt caps. Split oversized packets back into smaller packets. When one hunk alone exceeds `maxPatchChars`, the packet carries a truncated patch window centered on changed lines, with `truncated: true`, omitted-line counts, and a coverage note; never split below hunk granularity, never synthesize sub-hunk ids. Quantified defaults: `maxPatchChars = 12000`, `maxContextChars = 8000`, `maxHunksPerPacket = 5`.
 10. Compute packet coverage as the max coverage of included hunks, ordered `deep > normal > light`.
-11. Compute packet lenses as the bounded union of included hunk lenses, keeping the primary language lens first, pruning low-value `core/tests` / `core/code-review` from routine source or mechanical packets when another lens remains, and capping the final list.
+11. Compute packet lenses as the bounded union of included hunk lenses, keeping the primary language lens first, pruning low-value `core/tests` when another lens remains, and capping the final list.
 
 ### Findings And Anchors
 
@@ -1314,11 +1314,7 @@ Lens execution rules:
 - Do not run one model call per lens by default.
 - Project and cap skill prompt sections so large skill files do not dominate prompts. Packet review receives Checks, False Positives, and optional Examples; verification receives False Positives and Safe Patterns; the composer receives none. A per-skill projection cap and a total skill-content cap per prompt apply, with truncation recorded in telemetry. Defaults: 4000 chars per skill projection, 12000 chars total per prompt.
 - Derive every produced item's ordered skill provenance from its actual prompt projection. Direct Stage-7 findings store it in `producedBy.skillIds`; Stage-7 hints and uncertainties store it in `projectedSkillIds`, and promotions inherit the selected source item's list. Stage 9 resolves only those recorded ids, drops unknown or language-incompatible ids, and never infers guidance from `lensId`.
-- Use coverage-aware execution profiles:
-  - `simple`: one structured call with no repository tools; used for light or obvious mechanical packets.
-  - `standard`: one structured/tool-capable task with focused review instructions and a reduced normal-mode tool budget.
-  - `investigate`: one structured/tool-capable task with a larger budget for deep coverage, high/critical priority, or strong related changed context.
-- Standard and investigate packet reviewers may use the same read-only tool suite. The difference is budget, investigation depth, and prompting, not capability. Simple packets receive no repository tools.
+- Give every packet the same execution profile (`investigate`): the full read-only tool suite and one tool budget.
 - The reviewer should submit immediately when packet context is sufficient. Tool calls are for concrete missing evidence, not broad exploration.
 - Packet reviewers should not review hunks in isolation. They should use packet context first, then bounded read-only tools to inspect relevant surrounding code: enclosing symbols, sibling patterns, call sites, tests, setup/cleanup, lifecycle, authorization, configuration, resource-management code, and existing patterns in the same file/package/component.
 - Validate packet review output before verification. Schema-invalid output, missing evidence, low-confidence candidates, and anchors outside changed hunks are recorded in telemetry and suppressed or downgraded before verifier scheduling; low-confidence critical/high-severity candidates are not suppressed — they proceed to verification.

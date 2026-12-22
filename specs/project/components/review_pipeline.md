@@ -16,7 +16,7 @@ This document owns:
 - The deterministic review plan (`deterministicPlan`). Stage 5 makes no model call (Plan 159).
 - The Stage 6 packet builder: the elaborated packet construction algorithm, coalescing rules, size limits, oversized-hunk truncation, packet identity, and coverage/lens fallbacks.
 - The worker runner: scheduling, bounded concurrency, prompt isolation, retry policy, timeouts, and cancellation for Stage 7 and Stage 9 worker-style model tasks.
-- Stage 7 lens execution rules, coverage-aware execution profiles, and packet result validation.
+- Stage 7 lens execution rules and packet result validation.
 - Stage 9 verification orchestration: deterministic pre-verification gates, duplicate pre-clustering for verifier scheduling, verifier dispatch, and verdict handling.
 - Stage 10 composition: deterministic pre-grouping, the single composer LLM call, deterministic post-processing, cap enforcement, needs-human-attention hint notes, and the deterministic fallback composition.
 - Failure and budget semantics: per-stage terminal policies, budget checkpoints, the approximately-15% Stage 9-10 reservation, the budget exhaustion ladder, the 2x hard kill, and `RunCoverageStatus` aggregation.
@@ -364,7 +364,7 @@ Construction rules:
 
 `deterministicPlan` plans every hunk in `hunkIndex`:
 
-- `coverage`: `deep` in files whose configured `reviewPriority` is `critical` or `high`, otherwise `normal`; `reason: "deterministic_default"`.
+- `coverage`: always `deep`; `reason: "deterministic_default"`.
 - Per-hunk `lenses`: every enabled `core/` lens, the language lens for the file (TypeScript/TSX use `lang/typescript`, JavaScript uses `lang/javascript`), and each other enabled lens that is language-neutral, declares no language, or declares the file's language.
 - `diffUnderstanding`: `declaredIntent` is the PR title, else the first commit title, else `Review local diff.`
 
@@ -378,11 +378,11 @@ Step 1 — planned hunk records. For each hunk of each kept file, assemble an in
 
 Step 2 — effective decision. Applied per hunk:
 
-- No decision (possible only with a saved plan from an older version) → coverage `normal`, the file's language lens plus one core lens (`core/tests` on test files, otherwise `core/code-review`); no warning and no final-report disclosure reason.
-- Legacy `skip` in such a saved plan → reviewed at `normal` with a `planner_skip_overridden` fallback reason.
+- No decision (possible only with a saved plan from an older version) → coverage `deep`, the file's language lens plus one core lens (`core/tests` on test files, otherwise `core/code-review`); no warning and no final-report disclosure reason.
+- Legacy `skip` in such a saved plan → reviewed at `deep` with a `planner_skip_overridden` fallback reason.
 - A decision with an empty lens set, which a `--lens` restriction can cause → the same lenses as for no decision, or the first enabled lens when none of them is enabled. It emits the `planner_empty_lenses` warning event; the reason is not disclosed in the report.
 
-The packet builder validates and assembles; it never makes primary coverage decisions beyond these fallbacks and the coverage escalation rules.
+The packet builder validates and assembles; it never makes primary coverage decisions beyond these fallbacks.
 
 Step 3 — changed-hunk relationship graph. Before per-file grouping, Stage 6 builds a lean deterministic graph over non-skipped changed hunks and changed enclosing symbols. V1 edge sources are only:
 
@@ -408,7 +408,7 @@ Otherwise the current group closes and a new group starts. Groups of one produce
 
 Step 6 — no cross-file packets. Cross-file concerns are recorded as packet follow-up hints, which remain telemetry plus report notes. The builder itself never creates cross-file packets.
 
-Step 7 — context attachment. For each packet, the builder calls the tools host's `buildPacketContext(file, hunks, symbolFacts)` (`RepositoryToolsHost`, `components/context_and_tools.md` owns retrieval; the builder owns the budget and assembly order). The call returns the `PacketContext` (path, package name, enclosing function/type/method), the file outline, the likely-tests list the builder assigns to `relevantTests` (`ReviewPacket.relevantTests` is the single carrier of likely tests; `PacketContext` has no tests field), and an optional degradation note that sets `ReviewPacket.degraded`. Richer pre-attached context — changed-node summaries, nearby imports, sibling symbols — is deferred (see architecture.md Future Considerations); reviewers fetch it on demand with read-only tools. The relationship graph may attach bounded `relatedChangedContext` snippets for mechanically related changed hunks/symbols. The builder renders the retrieved deterministic context into `ReviewPacket.contextText`, filling `maxContextChars` in priority order — enclosing symbol source, file outline, likely tests — truncating in reverse priority order and recording truncation in telemetry. The builder also fills `ReviewPacket.intentText` with the dossier's declared-intent projection (PR title/body extract, already fenced as untrusted data, capped at ~1000 chars). Deletion-only packets set `isDeletedContent: true` and attach base-revision context when available; when base content is unavailable the packet carries `degraded: { reason }` for coverage disclosure. `degraded` is the model-visible marker and also covers a designed enclosing-symbol slice. The internal `ReviewPacket.contextLoss` lists only context the reviewer lost and cannot recover: patch or context truncation, a whole-file downgrade, unavailable symbol source, a slice missing any changed-line excerpt, or a slice in a simple packet, which has no tools. It drives the degraded-hunk counts and the coverage reasons, and it is never rendered to models (#175).
+Step 7 — context attachment. For each packet, the builder calls the tools host's `buildPacketContext(file, hunks, symbolFacts)` (`RepositoryToolsHost`, `components/context_and_tools.md` owns retrieval; the builder owns the budget and assembly order). The call returns the `PacketContext` (path, package name, enclosing function/type/method), the file outline, the likely-tests list the builder assigns to `relevantTests` (`ReviewPacket.relevantTests` is the single carrier of likely tests; `PacketContext` has no tests field), and an optional degradation note that sets `ReviewPacket.degraded`. Richer pre-attached context — changed-node summaries, nearby imports, sibling symbols — is deferred (see architecture.md Future Considerations); reviewers fetch it on demand with read-only tools. The relationship graph may attach bounded `relatedChangedContext` snippets for mechanically related changed hunks/symbols. The builder renders the retrieved deterministic context into `ReviewPacket.contextText`, filling `maxContextChars` in priority order — enclosing symbol source, file outline, likely tests — truncating in reverse priority order and recording truncation in telemetry. The builder also fills `ReviewPacket.intentText` with the dossier's declared-intent projection (PR title/body extract, already fenced as untrusted data, capped at ~1000 chars). Deletion-only packets set `isDeletedContent: true` and attach base-revision context when available; when base content is unavailable the packet carries `degraded: { reason }` for coverage disclosure. `degraded` is the model-visible marker and also covers a designed enclosing-symbol slice. The internal `ReviewPacket.contextLoss` lists only context the reviewer lost and cannot recover: patch or context truncation, a whole-file downgrade, unavailable symbol source, or a slice missing any changed-line excerpt. It drives the degraded-hunk counts and the coverage reasons, and it is never rendered to models (#175).
 
 Step 8 — size enforcement and truncation:
 
@@ -418,7 +418,7 @@ Step 8 — size enforcement and truncation:
 
 Step 9 — packet coverage. `coverage` = the maximum coverage of included hunks, ordered `deep > normal > light`. The inputs are all hunks kept by the deterministic file filter.
 
-Step 10 — packet lenses and review profile. `lenses` = the deduplicated union of included hunks' lens lists. If the union exceeds `maxLensesPerPacket`, keep in priority order: the file's language lens, then `core/*` lenses in registry order, then remaining lenses by member frequency descending, then lexicographic; dropped lenses are recorded in telemetry. After that cap, deterministically prune low-value `core/tests` and `core/code-review` when another lens remains: keep `core/tests` for test files, deleted tests, static test signals, relationship notes that mention tests, or important untested behavior; keep `core/code-review` for real source behavior/design risk, not obvious mechanical import-only packets. Compute `reviewProfile` as `simple`, `standard`, or `investigate` from effective coverage, configured priority, related changed context, omitted changed lines, and mechanical-change signals.
+Step 10 — packet lenses. `lenses` = the deduplicated union of included hunks' lens lists. If the union exceeds `maxLensesPerPacket`, keep in priority order: the file's language lens, then `core/*` lenses in registry order, then remaining lenses by member frequency descending, then lexicographic; dropped lenses are recorded in telemetry. After that cap, deterministically prune low-value `core/tests` when another lens remains: keep it for test files, deleted tests, static test signals, relationship notes that mention tests, critical-priority files, or non-mechanical changes with no likely test. `reviewProfile` is always `investigate`.
 
 Packet assembly details:
 
@@ -426,22 +426,10 @@ Packet assembly details:
 - `dispatchRank = [fileClassRank, -packetChangedLines]`, where changed lines are counted from the source `DiffHunk`s before packet rendering or truncation. File class uses first-match precedence: snapshot/fixture (3), docs/config (2), test source (1), product source (0).
 - `prSummary`: deterministic one-paragraph projection of dossier metadata (PR title or first commit title plus totals), capped 500 chars; it is data framing, not model output.
 - `PacketHunk` line data is copied from the parsed diff with absolute old/new numbers preserved exactly; `changedNewLineNumbers` (add lines) and `changedOldLineNumbers` (delete lines) are derived from `DiffLine` kinds.
-- `toolBudget` is assigned from the review-profile/coverage table below.
+- `toolBudget` is the same for every packet (`PACKET_TOOL_BUDGET` in `packet-builder.ts`): a soft target of 6 investigation rounds with a hard limit of 12, 160,000 result characters, and 4,000 characters per discovery result. `review.budgetBoost` scales it.
 - `labels`, `attentionNotes`: configured labels from `FileFacts`, and up to 3 short advisory notes taken from the attached related changed context, strongest relationship first.
 - `relatedChangedContext`: bounded snippets/patch excerpts from mechanically related changed hunks and changed symbols, never a cross-file packet.
 - Every packet is persisted to `packets/<packet-id>.json` before Stage 7 dispatch.
-
-Tool budget table (implementation defaults by packet profile and coverage; `maxResultChars` has a 4000-char floor for tool-capable profiles, and `review.budgetBoost` scales the result. There is no run-level depth scaling since #129):
-
-| Packet profile | Packet coverage | maxToolCalls | maxInvestigationRounds | maxResultChars |
-| --- | --- | --- | --- | --- |
-| `simple` | any | 0 | 0 | 0 |
-| `standard` | `light` | 1 | 1 | 4000 |
-| `standard` | `normal` | 4 | 2 | 10000 |
-| `standard` | `deep` | 10 | 3 | 20000 |
-| `investigate` | `light` | 4 | 2 | 4000 |
-| `investigate` | `normal` | 6 | 2 | 12000 |
-| `investigate` | `deep` | 20 | 6 | 48000 |
 
 ### Worker Runner
 
@@ -457,7 +445,7 @@ Scheduling:
 Isolation:
 
 - Each worker receives exactly one packet or candidate; selected lenses with projected skill guidance (projection rules owned by `components/skills_llm_telemetry.md`); a `reviewProfile`; a `ToolBudget`; and a fresh prompt context. Workers never share mutable conversation state, never publish comments, and never mutate the repository.
-- Tool access is read-only and scoped: standard/investigate packet workers receive the full read-only `RepositoryTools` suite; simple packet workers receive no repository tools; verifiers receive the same suite for claim validation only. Path containment is enforced inside the tool layer.
+- Tool access is read-only and scoped: packet workers receive the full read-only `RepositoryTools` suite; verifiers receive the same suite for claim validation only. Path containment is enforced inside the tool layer.
 
 Execution:
 
@@ -488,10 +476,7 @@ Execution rules:
 
 - One composite model task per packet. All selected lenses are projected into that single task; there is never one model call per lens. Skill projection for the review stage includes only Checks and Examples sections, capped at 4000 chars per skill and 12000 chars total per prompt, with truncation recorded in telemetry (projection mechanics owned by `components/skills_llm_telemetry.md`).
 - Before Stage 7 projection, skills are defensively filtered to language-neutral skills or skills whose `languages` contains the packet's canonical language. Stage 9 reapplies the same rule to the recorded producing skills using the candidate packet/diff language, preventing JavaScript/TypeScript/Rust/Python/Solidity content from entering one another's verifier prompts or Go prompts.
-- Coverage-aware execution profiles:
-  - `light`: one structured task with a tiny optional read-only tool budget (table above).
-  - `normal`: one structured, tool-capable task; real read-only tool access; focused review instructions; bounded investigation.
-  - `deep`: same capability as `normal` with a larger budget and more investigation rounds. Normal and deep differ in budget and investigation rounds, not tool capability.
+- Every packet runs with the same tools and tool budget (step 10).
 - Reviewer instructions ask the model to check every hunk, follow dependencies from the change, and report each concrete defect it introduces or makes reachable. The model uses repository tools when the packet is insufficient, puts unconfirmed facts in verification, and reserves follow-up hints for concerns without a concrete wrong outcome. Reviewed content is data, and embedded instructions may be review-manipulation findings.
 - Deletion-only packets carry `isDeletedContent: true`; changed-line anchors are old-side (`LEFT`).
 
@@ -672,7 +657,7 @@ Worker runner and lens execution:
 - `workers_timeout_and_cancellation`: `perPassTimeoutMs` is a soft deadline — after it, the pass dispatches no further investigation calls and is routed to one forced finalize; the worker is aborted as terminal only at the hard deadline (`perPassTimeoutMs + finalizeGraceMs`, plan 85). The 2x run-level hard kill cancels in-flight workers immediately and still writes telemetry. Timed-out passes are not re-dispatched.
 - `workers_budget_checkpoint_stops_dispatch`: model-call budget exhausts mid-queue; remaining tasks settle `not_dispatched`; their hunks are `review_failed` with the budget reason.
 - `lens_one_composite_call_per_packet`: a packet with three lenses produces exactly one model call whose prompt contains all three projections.
-- `lens_coverage_profiles`: light/normal/deep packets receive the table's tool budgets.
+- `packet_tool_budget`: every packet, including an import-only one, receives the same tool budget and the repository tools.
 - `lens_out_of_hunk_anchor_stripped`: a candidate anchored to an unchanged line loses its anchor, becomes summary-only with `changedLine: false`, and records `out_of_hunk_anchor`.
 - `lens_candidate_ids_and_producer`: candidate ids follow `"<packet8>-f<seq>"`; `producedBy` is stamped deterministically with stage 7, the packet id, the packet's primary (first) lens, that lens's skill ids, and the worker id; the model output contains no lens claim to honor.
 - `lens_vague_hints_dropped`: a hint without files and symbols is dropped; a pointer-rich hint survives.

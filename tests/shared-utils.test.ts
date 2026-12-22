@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { stableJson, prettyStableJson } from "../src/util/json.js";
 import {
   isCompositionTestPath,
-  isCoverageEscalationTestPath,
   isDocsPath,
   isPacketReviewTestPath,
   isPromotionTestPath,
@@ -52,13 +51,6 @@ describe("shared utility helpers", () => {
     expect(isCompositionTestPath("pkg/service_test.go")).toBe(false);
     for (const testPath of ["test_widget.py", "widget_test.py", "tests/widget.rs", "widget_test.rs", "Vault.t.sol"]) {
       expect(isCompositionTestPath(testPath), testPath).toBe(true);
-    }
-
-    expect(isCoverageEscalationTestPath("pkg/service_test.go")).toBe(true);
-    expect(isCoverageEscalationTestPath("src/widget.spec.ts")).toBe(true);
-    expect(isCoverageEscalationTestPath("src/specs/widget.ts")).toBe(false);
-    for (const testPath of ["test_widget.py", "widget_test.py", "tests/widget.rs", "widget_test.rs", "Vault.t.sol"]) {
-      expect(isCoverageEscalationTestPath(testPath), testPath).toBe(true);
     }
 
     expect(isPacketReviewTestPath("src/specs/widget.ts")).toBe(true);
