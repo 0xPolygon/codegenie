@@ -45,8 +45,6 @@ DeepSeek submit calls expose only the submit tool and use `tool_choice: "auto"` 
 
 OpenRouter models with IDs starting with `z-ai/` use `only: ["together", "fireworks", "cloudflare"]`, `order: ["together", "fireworks", "cloudflare"]`, and `allow_fallbacks: false`. This routing override applies across stages, including repairs, and preserves the model's reasoning and tool-choice behavior. It does not add `require_parameters`.
 
-In our trails-api eval, pinning OpenRouter to DeepSeek's own upstream together with the automatic submit-tool compatibility setting produced significantly better completion and performance: DeepSeek V4.1 Flash at `max` finished run 79 in **8m23s**, reviewed all **10/10 hunks**, found the expected bug, and passed with **zero timeouts**. Before these changes, run 77 took **42m19s** and failed completeness with seven unreviewed hunks. Composition dropped from almost six minutes (including a timed-out attempt) to **20 seconds**. Recorded cost rose from about **$0.14 to $0.26**; timed-out calls in run 77 had incomplete usage reporting. This is one eval comparison, not a guarantee for every DeepSeek model or workload: run 79 also used the fallback planner with normal coverage rather than run 77's mostly deep coverage, and still needed schema repairs. The override targets the `deepseek/` model namespace on OpenRouter; it does not call DeepSeek's API directly or change other model families.
-
 The report prints to stdout as Markdown. A review with findings is a *successful* review: the exit code is `0` either way.
 
 ## Reviewing
@@ -70,10 +68,6 @@ Use `--staged` to review the next commit, or `--uncommitted` to review staged an
 `--uncommitted` reports the number of omitted untracked files and skips ignored files. Run `git add -N <path>` to include a new file without staging its contents. Git applies configured clean filters when capturing tracked working-tree files.
 
 First-class syntax context and default language guidance currently cover Go, TypeScript, JavaScript, Rust, Python, and Solidity. JavaScript has its own `lang/javascript` guidance for runtime semantics; `.js`, `.jsx`, `.mjs`, and `.cjs` share the proven ECMAScript adapter implementation without inheriting TypeScript-only checks. JavaScript CommonJS export inference, Flow/JSDoc semantic typing, unsupported proposal syntax, and framework/bundler semantics remain deferred. Solidity packets include contract-owned methods/types/events/errors/state values, source-only imports, overload-safe declaration identity, and deterministic default Foundry test links only when a nearest `foundry.toml` exists. File-level constants are not value symbols. Solidity storage-layout, generated-getter, ABI/export analysis, custom Foundry directories, and Hardhat TypeScript linking remain deferred; Solidity symbols intentionally leave `exported` unset. Python `.pyi` stubs/custom collection and Rust same-file/arbitrary integration-test discovery also remain deferred.
-
-Rust, Python, and Solidity form one language-inventory unit. Their three default-enabled skills intentionally change the global Stage-5 skill inventory, registry hash, and model-call cache identity. That single external measurement boundary occurred when the complete Phase 1-4 inventory reached `origin/next` at `eb20533`; measurements from before and after that revision are not comparable as the same cache/prompt regime. The later Phase-5 gate at `40b87b0` changes validation, packaging policy, fixtures, tests, and documentation but not the bundled-skill inventory or registry hash. A branch push is not an npm/tagged release: `master`, the latest tag, and npm `latest` remain at `v0.4.2` until an explicit release occurs.
-
-The dedicated JavaScript skill and narrowed TypeScript skill create a second intentional Stage-5 inventory/registry/cache boundary at the revision where this complete Phase-6 unit first becomes externally visible. Measurements across that landing are non-comparable prompt/cache regimes. A local implementation or branch push remains distinct from a master merge, tag, npm publication, or GitHub release.
 
 Common options:
 
@@ -119,7 +113,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}  # trusted base; PR head is fetched as review data
           fetch-depth: 0
-      - uses: 0xPolygon/codegenie@v0.16.0
+      - uses: 0xPolygon/codegenie@v0.17.0
         with:
           # Works with any model! DeepSeek V4.1 Flash 1214 at high is our recommended default.
           model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high"
@@ -140,7 +134,7 @@ The `model` input is one spec: `provider/model[:reasoning]` — any model in [mo
 List named models once. `model` stays the default for automatic reviews and a bare `codegenie review`. A collaborator can comment `codegenie review opus` to run that one review with the `opus` entry instead.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.16.0
+      - uses: 0xPolygon/codegenie@v0.17.0
         env:
           # one credential env var per provider in the list (see Credentials below)
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -166,7 +160,7 @@ The GitHub Action uses pi-ai's built-in catalog and Codegenie's bundled OpenRout
 
 ### Advanced: per-stage Action models
 
-Use `stage-models` with the Action's global `model` on a release that documents this input. Each of `review`, `verify`, and `compose` can set `model` (a `provider/model` ID) or `reasoning`. Omitted fields inherit the global choice independently. A `plan` entry is accepted and ignored with one warning, because the plan stage no longer calls a model.
+Use `stage-models` with the Action's global `model` on a release that documents this input. Each of `review`, `verify`, and `compose` can set `model` (a `provider/model` ID) or `reasoning`. Omitted fields inherit the global choice independently. A `plan` entry is accepted and ignored with one warning, because the model planning stage has been removed.
 
 ```yaml
         with:
@@ -194,7 +188,7 @@ Set the Action's `review-mode: approve` or put `reviewMode = "approve"` under `[
 **Setup.** Use a dedicated GitHub App installation token with Contents read and Pull requests write. Pass it to `github-token` and set `bot-login` to the App's exact login. Keep the credential in a trusted workflow or service and separate from PR-controlled code. For CLI runs with an installation token, provide its login in `CODEGENIE_GITHUB_LOGIN` so codegenie can read its own review history.
 
 ```yaml
-      - uses: 0xPolygon/codegenie@v0.16.0
+      - uses: 0xPolygon/codegenie@v0.17.0
         with:
           github-token: ${{ steps.review-app-token.outputs.token }}
           bot-login: my-review-app[bot]
@@ -320,16 +314,8 @@ processingMode = "skip"
 - **Skills travel with the repo.** Teams can version project-specific review expertise as Markdown skills in `.codegenie/skills/` — concrete checks, false-positive rules, and safe patterns.
 - **Budgets are dispatch controls, not mid-call interrupts.** `review.maxTime` defaults to 45 minutes and may be set in repo or user config; `--max-time <minutes>` is the final per-run override. Crossing a soft cap lets in-flight work finish, records the overrun, and stops dispatching non-essential work.
 
-### Experimental repository tools
-
-The default and recommended tool surface is `current`. To try the six-tool surface for review and verification, add the setting below to the `[review]` table in `codegenie.toml`.
-
-```toml
-[review]
-toolSurface = "six"
-```
-
-Set `toolSurface = "current"` or remove the setting to return to the default. In a small development comparison, the current surface published more required findings and used fewer calls and tokens.
+- **Review depth.** Every packet gets repository tools and a target of 6 investigation rounds, with a hard limit of 12 at the default `budgetBoost`. The default review token limit is 48 million, including the 15% reserve for verification and composition.
+- **Repository tools.** The experimental six-tool surface has been removed. Codegenie warns and ignores the old `review.toolSurface` setting.
 
 ### Dependent tracing
 
@@ -350,7 +336,7 @@ reasoning = "low"
 ```
 
 - Each field is optional and inherits the global setting when omitted.
-- `[llm.stages.plan]` still loads but is ignored with one warning. The plan stage no longer calls a model.
+- `[llm.stages.plan]` still loads but is ignored with one warning. The model planning stage has been removed.
 - A stage model must include the provider and cannot include a reasoning suffix.
 - These settings are user-scoped; repo configuration cannot set them.
 - Per-run CLI, environment or eval-case model and reasoning settings override matching fields for every stage, with a warning. Stored provider defaults remain fallbacks.

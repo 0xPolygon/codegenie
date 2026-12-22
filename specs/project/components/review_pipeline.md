@@ -13,7 +13,7 @@ This document owns:
 - `runReview` stage sequencing, data flow, and the run context that carries budget and coverage state across stages.
 - Orchestrating the Stage 2 detect/filter pass (kept files + `FileFilterDecision`s) and the Stage 3 classification of kept files, with the coverage-ledger writes and zero-work short-circuit owned here.
 - Planner dossier construction, including the `PlannerDossier` type (delegated to this document by `architecture.md`) and the untrusted-content projection rules the dossier must follow.
-- The deterministic review plan (`deterministicPlan`). Stage 5 makes no model call (Plan 159).
+- Deterministic review preparation (`buildPlannerDossier` and `deterministicPlan`).
 - The Stage 6 packet builder: the elaborated packet construction algorithm, coalescing rules, size limits, oversized-hunk truncation, packet identity, and coverage/lens fallbacks.
 - The worker runner: scheduling, bounded concurrency, prompt isolation, retry policy, timeouts, and cancellation for Stage 7 and Stage 9 worker-style model tasks.
 - Stage 7 lens execution rules and packet result validation.
@@ -80,7 +80,7 @@ The coverage ledger accumulates the per-hunk records serialized into `coverage.j
 Stage 2 filtering and Stage 3 classification are intentionally not implemented in `src/pipeline/*`. `runReview` calls `filterDiffFiles` and then `classifyChangedFiles` from `src/git/file-classifier.ts` (`components/repository_and_github.md`), and owns writing skip coverage, applying the zero-work short-circuit, and threading the decisions into downstream artifacts.
 
 ```ts
-// src/pipeline/planner.ts — Stage 5 dossier
+// src/pipeline/planner.ts — deterministic dossier
 async function buildPlannerDossier(
   resolved: ResolvedReviewInput,
   filtered: DiffFile[],
@@ -94,7 +94,7 @@ async function buildPlannerDossier(
 - Deterministic; never calls the LLM. The dossier is persisted as `planner-dossier.json`.
 
 ```ts
-// src/pipeline/planner.ts — Stage 5 review plan
+// src/pipeline/planner.ts — deterministic review plan
 function deterministicPlan(dossier: PlannerDossier, lenses: LensDescriptor[]): ReviewPlan
 ```
 
@@ -229,7 +229,7 @@ renderOutputs                     -> stdout                       [output render
 Sequencing rules:
 
 - Stages 1-4 are deterministic and strictly sequential, and the implementation order matches the stage numbering: parse → Stage 2 detect/filter → Stage 3 classification of kept files, per `architecture.md`.
-- The Stage 5 plan must be built before any packet review.
+- Build the deterministic review plan before constructing packets. Telemetry retains stage 5 and the `05-planner` artifact directory.
 - After Stage 6 completes and before any Stage 7 dispatch, the orchestrator calls the tools host's `bindPackets(packets)` (`RepositoryToolsHost`, `components/context_and_tools.md`) so `readDiffBlocks(packetId)` lookups resolve for stage 7-9 workers; path lookups work without binding.
 - Stage 7 packet workers run with bounded concurrency (`review.concurrency`); packets are independent by construction (never span files, isolated worker context), so all packets may run concurrently up to the limit.
 - Stage 9 verifier calls run with bounded concurrency after all Stage 7 workers have settled. Stage 8 (targeted system follow-up) was deleted in #114.
@@ -266,7 +266,7 @@ Stage 3 classification, Stage 4 index construction, the dossier, and all model s
 
 ### Planner Dossier
 
-The dossier is the compact deterministic artifact that Stage 5 builds the review plan from; Stage 6 takes the PR summary and declared intent from it. No model reads it directly. It is a projection of the complete inventory, never full review context, and it is the type `architecture.md` delegates to this document. Member records use the `Dossier` prefix, following the convention that type-name prefixes mark scope.
+The dossier is the compact deterministic input to the review plan. Stage 6 uses it for the PR summary and declared intent. No model reads it directly. It is a projection of the complete inventory, never full review context, and it is the type `architecture.md` delegates to this document. Member records use the `Dossier` prefix, following the convention that type-name prefixes mark scope.
 
 ```ts
 type PlannerDossier = {
@@ -633,7 +633,7 @@ Planner dossier and planning:
 - `dossier_full_fidelity`: per-hunk entries carry symbol facts, top-5 capped static signals, and 400-char excerpts; byte-identical JSON across two builds.
 - `dossier_untrusted_truncation`: oversized PR body and commit bodies truncate to their caps.
 - `dossier_policy_files_risk_signal`: a diff touching `codegenie.toml` and `.codegenie/skills/x.md` populates `policyFilesChanged` even when those files are filtered.
-- `deterministic_plan`: every kept hunk is planned; `deep` for critical- and high-priority files, `normal` otherwise; core, language and compatible custom lenses are assigned; no model call is made.
+- `deterministic_plan`: every kept hunk is planned; `deep` for every kept file, regardless of priority; core, language and compatible custom lenses are assigned; no model call is made.
 
 Packet builder:
 
@@ -646,7 +646,7 @@ Packet builder:
 - `packets_split_oversized_group`: a coalesced packet exceeding `maxPatchChars` splits back to per-hunk packets deterministically.
 - `packets_truncate_oversized_hunk`: a single 20k-char hunk yields one packet with a changed-line-centered window, `truncated: true` and the correct `omittedLineCount` on the `PacketHunk`, omission markers in `contentWithLineNumbers`, complete `changedNewLineNumbers`, a truncation coverage note, and no synthesized hunk ids.
 - `packets_deleted_file_old_side`: a deleted file yields a packet with `isDeletedContent: true`, old-side line numbers, base-revision context, and `degraded` set when base content is unavailable.
-- `packets_planner_fallbacks`: a hunk without coverage and a hunk with a legacy skip both produce `normal` packets. The legacy skip produces a recorded fallback reason.
+- `packets_planner_fallbacks`: a hunk without coverage and a hunk with a legacy skip both produce `deep` packets. The legacy skip produces a recorded fallback reason.
 - `packets_id_stability`: identical diff input across two runs produces identical packet ids; changing the kind or hunk set changes the id.
 
 Worker runner and lens execution:

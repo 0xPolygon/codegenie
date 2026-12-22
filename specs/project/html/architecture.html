@@ -449,16 +449,16 @@ the bare <code>Packet</code> prefix.</p>
 <p>Pipeline stages are identified by the numeric stage ids from the
 functional spec:</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 1 input resolution, 2 diff parsing and filtering, 3 classification, 4 symbol extraction,</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 5 planning, 6 packet construction, 7 lens review,</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 5 deterministic review preparation, 6 packet construction, 7 lens review,</span></span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 8 unused (targeted system follow-up, deleted in #114),</span></span>
 <span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="co">// 9 verification, 10 composition, 11 publishing</span></span>
 <span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="co">// Logging and telemetry additionally use stage 0 for pre-pipeline events</span></span>
 <span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="co">// (CLI parse, config load, input validation).</span></span>
 <span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> ReviewStage <span class="op">=</span> <span class="dv">1</span> <span class="op">|</span> <span class="dv">2</span> <span class="op">|</span> <span class="dv">3</span> <span class="op">|</span> <span class="dv">4</span> <span class="op">|</span> <span class="dv">5</span> <span class="op">|</span> <span class="dv">6</span> <span class="op">|</span> <span class="dv">7</span> <span class="op">|</span> <span class="dv">9</span> <span class="op">|</span> <span class="dv">10</span> <span class="op">|</span> <span class="dv">11</span></span></code></pre></div>
 <p>Stage ids are stable for telemetry and evals. Mentally the pipeline
-is six phases: Inventory (1-4), Plan (5), Review (6-7), Verify (9),
-Compose (10), Publish (11). Stage 8 (targeted system follow-up) was
-deleted in #114; the other ids are unchanged.</p>
+is six phases: Inventory (1-4), Deterministic Preparation (5), Review
+(6-7), Verify (9), Compose (10), Publish (11). Stage 8 (targeted system
+follow-up) was deleted in #114; the other ids are unchanged.</p>
 <h3 id="review-input">Review Input</h3>
 <div class="sourceCode" id="cb6"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> ReviewMode <span class="op">=</span> <span class="st">&quot;github_pr&quot;</span> <span class="op">|</span> <span class="st">&quot;branch&quot;</span> <span class="op">|</span> <span class="st">&quot;head&quot;</span> <span class="op">|</span> <span class="st">&quot;commit_range&quot;</span></span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -695,7 +695,8 @@ default classifier.</p>
 keyword lists. Labels and criticality come from explicit project
 configuration, while reviewers and skills may reason about risk from the
 diff, symbols, static signals, and configured labels.</p>
-<h3 id="review-planning">Review Planning</h3>
+<h3 id="deterministic-review-preparation">Deterministic Review
+Preparation</h3>
 <div class="sourceCode" id="cb9"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> DiffUnderstanding <span class="op">=</span> {</span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  declaredIntent<span class="op">:</span> <span class="dt">string</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>}</span>
@@ -735,13 +736,11 @@ grouping. Packet scheduling order is derived from effective coverage
 level and configured priority, and all packets may run concurrently
 because v1 packets never span files and workers are
 context-isolated.</p>
-<p>Stage 5 makes no model call.
-<code>deterministicPlan(dossier, lenses)</code> plans every kept
-hunk:</p>
+<p>Code constructs the dossier and calls
+<code>deterministicPlan(dossier, lenses)</code> locally before building
+packets. It assigns each kept hunk:</p>
 <ul>
-<li>Coverage is <code>deep</code> in files configured
-<code>critical</code> or <code>high</code> priority and
-<code>normal</code> elsewhere.</li>
+<li>Coverage is <code>deep</code> for every hunk.</li>
 <li>Lenses are all enabled core lenses, the file’s language lens, and
 every enabled custom lens that is language-neutral, lists no languages,
 or lists the file’s language. Custom lenses have no later selection
@@ -806,7 +805,7 @@ must report coverage counts.</p>
 <span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>  isDeletedContent<span class="op">:</span> <span class="dt">boolean</span> <span class="co">// true for deletion-only packets; reviewers and anchor validation must treat content as old-side</span></span>
 <span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>  language<span class="op">:</span> <span class="dt">string</span></span>
 <span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>  coverage<span class="op">:</span> <span class="bu">Exclude</span><span class="op">&lt;</span>CoverageLevel<span class="op">,</span> <span class="st">&quot;skip&quot;</span><span class="op">&gt;</span></span>
-<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>  reviewProfile<span class="op">:</span> ReviewProfile <span class="co">// execution/cost profile derived deterministically from coverage, priority, hints, and mechanical-change signals</span></span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>  reviewProfile<span class="op">:</span> ReviewProfile <span class="co">// Stage 6 always sets &quot;investigate&quot;</span></span>
 <span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>  lenses<span class="op">:</span> <span class="dt">string</span>[]</span>
 <span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a>  hunks<span class="op">:</span> PacketHunk[]</span>
 <span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a>  symbolFacts<span class="op">:</span> HunkSymbolFacts[]</span>
@@ -875,9 +874,8 @@ human-attention notes rather than review tasks.</p>
 <p>Review packets are persisted to telemetry artifacts so evals can
 inspect what context the reviewer saw. Every packet contains one or more
 hunks. <code>ReviewPacket.kind</code> explains why those hunks are
-reviewed together, while <code>ReviewPacket.coverage</code> and
-<code>ReviewPacket.reviewProfile</code> control execution budget and
-prompting.</p>
+reviewed together, while <code>ReviewPacket.toolBudget</code> controls
+the execution budget.</p>
 <p>Packet construction algorithm:</p>
 <ol type="1">
 <li>Build one planned hunk record per changed hunk from diff data, file
@@ -918,9 +916,8 @@ Quantified defaults: <code>maxPatchChars = 12000</code>,
 ordered <code>deep &gt; normal &gt; light</code>.</li>
 <li>Compute packet lenses as the bounded union of included hunk lenses,
 keeping the primary language lens first, pruning low-value
-<code>core/tests</code> / <code>core/code-review</code> from routine
-source or mechanical packets when another lens remains, and capping the
-final list.</li>
+<code>core/tests</code> when another lens remains, and capping the final
+list.</li>
 </ol>
 <h3 id="findings-and-anchors">Findings And Anchors</h3>
 <div class="sourceCode" id="cb11"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> Severity <span class="op">=</span> <span class="st">&quot;critical&quot;</span> <span class="op">|</span> <span class="st">&quot;high&quot;</span> <span class="op">|</span> <span class="st">&quot;medium&quot;</span> <span class="op">|</span> <span class="st">&quot;low&quot;</span></span>
@@ -1905,20 +1902,9 @@ it in <code>projectedSkillIds</code>, and promotions inherit the
 selected source item’s list. Stage 9 resolves only those recorded ids,
 drops unknown or language-incompatible ids, and never infers guidance
 from <code>lensId</code>.</li>
-<li>Use coverage-aware execution profiles:
-<ul>
-<li><code>simple</code>: one structured call with no repository tools;
-used for light or obvious mechanical packets.</li>
-<li><code>standard</code>: one structured/tool-capable task with focused
-review instructions and a reduced normal-mode tool budget.</li>
-<li><code>investigate</code>: one structured/tool-capable task with a
-larger budget for deep coverage, high/critical priority, or strong
-related changed context.</li>
-</ul></li>
-<li>Standard and investigate packet reviewers may use the same read-only
-tool suite. The difference is budget, investigation depth, and
-prompting, not capability. Simple packets receive no repository
-tools.</li>
+<li>Give every packet the same execution profile
+(<code>investigate</code>): the full read-only tool suite and one tool
+budget.</li>
 <li>The reviewer should submit immediately when packet context is
 sufficient. Tool calls are for concrete missing evidence, not broad
 exploration.</li>
@@ -2852,7 +2838,8 @@ Matched docs/specs rejoin the untrusted-input enumeration. Trigger:
 evals show intent-only alignment
 (<code>declaredIntent</code>/<code>inferredBehavior</code>) is
 insufficient to catch spec drift.</p>
-<h3 id="existing-pr-thread-planner-hints-and-overlap-recording">Existing-PR-thread
+<h3
+id="existing-pr-thread-planner-hints-and-overlap-recording">Existing-PR-thread
 planner hints and overlap recording</h3>
 <p>V1 fetches only codegenie’s own prior comments
 (<code>listOwnComments</code>) for rerun duplicate suppression; human

@@ -569,13 +569,14 @@ needed to avoid repeated verifier calls.</li>
 GitHub.</li>
 </ol>
 <p>Stage ids are stable for telemetry and evals. Mentally, the pipeline
-is six phases: Inventory (stages 1-4), Plan (5), Review (6-7), Verify
-(9), Compose (10), Publish (11). Stage 8 was deleted in #114.</p>
+is six phases: Inventory (stages 1-4), Deterministic Preparation (5),
+Review (6-7), Verify (9), Compose (10), Publish (11). Stage 8 was
+deleted in #114.</p>
 <p>The unit of candidate review is the changed hunk or file. The unit of
 understanding is the affected system.</p>
-<p>The deterministic plan sets coverage from configured file priority
-and assigns the lenses that fit each file. Stage 6 prunes low-value
-lenses per packet, so a hunk does not run every lens by default.</p>
+<p>The deterministic plan gives every hunk deep coverage and assigns the
+lenses that fit each file. Stage 6 prunes low-value lenses per packet,
+so a hunk does not run every lens by default.</p>
 <p>The v1 pipeline should remain useful even when syntax intelligence is
 incomplete. Basic diff parsing, file filtering, file classification,
 seed context, selected lenses, structured findings, verification,
@@ -784,10 +785,10 @@ Future Consideration.</p>
 <p>The LLM decides whether a signal matters in the context of the PR. A
 static signal without reviewer and verifier evidence is not a candidate
 finding.</p>
-<h2 id="stage-5-deterministic-review-plan">Stage 5: Deterministic Review
-Plan</h2>
-<p>Stage 5 makes no model call. Code builds a compact dossier and
-derives the review plan from it. It produces no findings.</p>
+<h2 id="deterministic-review-preparation">Deterministic Review
+Preparation</h2>
+<p>Code builds a compact dossier and derives the review plan from it
+before packet construction. Both steps run locally.</p>
 <p>The dossier holds PR metadata, commit messages, the requester’s
 description, intent signals, changed file inventory, file processing
 facts, configured labels/priorities, hunk ranges,
@@ -798,9 +799,9 @@ static signals, and available lenses.</p>
 <li><strong>Declared intent:</strong> the PR title, or the first commit
 title when there is no PR. Later stages also receive the dossier’s
 intent signals.</li>
-<li><strong>One coverage decision per hunk:</strong> <code>deep</code>
-in files configured <code>critical</code> or <code>high</code> priority,
-and <code>normal</code> elsewhere.</li>
+<li><strong>One coverage decision per hunk:</strong> always
+<code>deep</code>. Configured file priority decides the review order,
+not the depth.</li>
 <li><strong>Lenses:</strong> all enabled core lenses, the file’s
 language lens, and every enabled custom lens that is language-neutral,
 lists no languages, or lists the file’s language.</li>
@@ -811,8 +812,9 @@ fits a file, Stage 6 falls back to the core and language lenses and
 records the reason in telemetry.</p>
 <p>Findings claiming the implementation contradicts its declared intent
 must cite both the intent evidence and the changed-code behavior.</p>
-<p>Budgets follow each packet’s coverage and profile; there is no
-run-level depth (#129). Deterministic file exclusions always apply.</p>
+<p>Every packet gets the same tool budget, scaled only by
+<code>review.budgetBoost</code>; there is no run-level depth (#129).
+Deterministic file exclusions always apply.</p>
 <h2 id="large-review-handling">Large Review Handling</h2>
 <p>codegenie must handle large PRs and large commit ranges without
 trying to fit the entire diff into one model context.</p>
@@ -946,10 +948,10 @@ configured files, or explicit <code>processingMode = &quot;whole-file&quot;</cod
 rules.</p>
 <p>The packet builder assembles the plan; it does not make primary risk
 decisions. If a reviewable hunk has no plan entry (possible only in
-older saved plans), the packet builder quietly applies deterministic
-<code>normal</code> coverage with default core/language lenses. A legacy
-<code>skip</code> decision is treated as <code>normal</code> coverage.
-The coverage report marks unfinished eligible hunks as incomplete.</p>
+older saved plans), the packet builder quietly applies <code>deep</code>
+coverage with default core/language lenses. A legacy <code>skip</code>
+decision is treated as <code>deep</code> coverage. The coverage report
+marks unfinished eligible hunks as incomplete.</p>
 <p>When deterministic related changed context is attached, the packet
 carries one short <code>attentionNotes</code> entry per related item, so
 caller/callee/output topology is visible to Stage 7. These notes are
@@ -981,8 +983,8 @@ still forbidden.</p>
 <li>File path and language.</li>
 <li>Packet kind: <code>hunk</code>, <code>coalesced-hunks</code>,
 <code>file-diff</code>, or <code>whole-file</code>.</li>
-<li>Coverage: <code>light</code>, <code>normal</code>, or
-<code>deep</code>.</li>
+<li>Coverage: <code>deep</code> (<code>light</code> and
+<code>normal</code> appear only in older saved plans).</li>
 <li>Selected lenses.</li>
 <li>One or more hunks with unified diff content.</li>
 <li>Absolute new-file line numbers for changed lines.</li>
@@ -992,8 +994,8 @@ still forbidden.</p>
 <li>Deterministic enclosing symbol metadata when available.</li>
 <li>Rendered enclosing-symbol source, file outline, and likely tests
 when available.</li>
-<li>Configured labels and advisory hunk-scoped attention notes from
-Stage 5.</li>
+<li>Configured labels and deterministic hunk-scoped attention
+notes.</li>
 <li>Bounded related changed context when the changed-symbol graph
 mechanically links another changed hunk/symbol.</li>
 </ul>
@@ -1045,29 +1047,15 @@ state.</li>
 <li>Telemetry and logs tied to the worker id, packet id, stage, and run
 id.</li>
 </ul>
-<p>Execution should be coverage-aware:</p>
-<ul>
-<li><code>simple</code>: one structured call with no repository tools,
-used for light packets or obvious mechanical changes.</li>
-<li><code>standard</code>: real read-only tool access with focused
-review instructions and a reduced normal-mode tool budget.</li>
-<li><code>investigate</code>: real read-only tool access, larger budget,
-and more focused investigation rounds for deep/high-risk packets.</li>
-</ul>
-<p>Standard and investigate packet reviewers may use the same read-only
-tool suite. The difference is budget, investigation depth, and
-prompting, not capability. Simple packets receive no repository tools
-and should return no findings unless the issue is clear from packet
-text.</p>
+<p>Every packet, including mechanical and import-only ones, runs with
+the <code>investigate</code> profile: the full read-only tool suite and
+the same tool budget.</p>
 <p>Stage 6 should deterministically prune low-value lenses before Stage
 7. The language lens remains the broad default for supported languages.
 <code>core/tests</code> should be kept for test files, deleted tests,
-static test signals, hunk-scoped attention notes, or important untested
-behavior; it should not be attached to every routine source packet.
-<code>core/code-review</code> should be kept for real source
-behavior/design risk, but mechanical import-only packets should usually
-be language-only/simple unless a configured priority, deep coverage, or
-hunk-scoped attention note promotes them.</p>
+static test signals, hunk-scoped attention notes, or changed source
+behavior with no likely test; it should not be attached to mechanical
+packets. <code>core/code-review</code> is always kept.</p>
 <p>Reviewer workers should submit an empty finding list when the packet
 evidence is insufficient. They should use tools only to support, narrow,
 or reject a concrete changed-code concern, not for broad repository
@@ -1252,6 +1240,9 @@ request falls back to an approximate implementation.</p>
 <p>Minimum required v1 tools:</p>
 <ul>
 <li><code>read_range(path, startLine, endLine, source?)</code>.</li>
+<li><code>read_change(path?, hunkId?, context?, cursor?)</code> lists
+changed files and hunks or reads a selected diff. A request for function
+context without a selector returns the overview with a note.</li>
 <li><code>read_file_outline(path, source?)</code>.</li>
 <li><code>read_symbol(path, symbolName | line, source?)</code>.</li>
 <li><code>find_definition(symbolName, pathGlob?, source?)</code>.</li>
