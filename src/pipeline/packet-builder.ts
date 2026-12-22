@@ -389,6 +389,7 @@ async function buildPacket(
     telemetry.event({ stage: 6, level: "debug", message: "packet_credential_boundary_retreated",
       data: { packetId, site, boundaryRetreatChars } });
   }
+  const projectRules = repoIndex.projectRules?.blockFor(first.file.path)?.text;
   const packet: ReviewPacket = {
     id: packetId,
     dispatchRank: packetDispatchRank(first.file.path, first.facts, packetChangedLines),
@@ -423,6 +424,7 @@ async function buildPacket(
     toolBudget: scaleToolBudget(PACKET_TOOL_BUDGET, config.review.budgetBoost),
     ...(reviewContext?.intentText !== undefined ? { intentText: reviewContext.intentText } : {}),
     ...(reviewContext?.reviewerHints !== undefined ? { reviewerHints: reviewContext.reviewerHints } : {}),
+    ...(projectRules !== undefined ? { projectRules } : {}),
     ...(reviewContext?.intentSignals !== undefined ? { intentSignals: reviewContext.intentSignals } : {}),
     ...(context.degradation !== undefined || truncationReason.length > 0 || contextDropReason !== undefined || contextTruncationReason !== undefined || group.degradationReason !== undefined
       ? { degraded: { reason: [context.degradation, truncationReason, contextDropReason, contextTruncationReason, group.degradationReason].filter(Boolean).join("; ") } }

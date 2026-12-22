@@ -379,11 +379,11 @@ describe('campaign driver', () => {
         blind = { locatorManifestPath, locatorManifestSHA256: sha(readFileSync(locatorManifestPath)), oracleManifestPath, oracleManifestSHA256: sha(readFileSync(oracleManifestPath)), mappingFile: path.join(dir, 'sealed', 'mapping.json') };
       }
       const build = buildDigest(), expected = { api: 'openai-completions', destination: 'https://openrouter.ai/api/v1/chat/completions', provider: 'openrouter', modelId: 'openai/gpt-6-luna', reasoningSelected: 'high', wireEffort: 'high' };
-      const stage7ReviewTemplate = 'p7.37', stage7ConvertTemplate = 'p7c.1';
+      const stage7ReviewTemplate = 'p7.38', stage7ConvertTemplate = 'p7c.1';
       const calls: Array<Record<string, unknown>> = [
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'review', templateVersion: stage7ReviewTemplate },
         { ...expected, stage: 7, kind: 'initial', stage7Phase: 'convert', templateVersion: stage7ConvertTemplate },
-        { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.35' },
+        { ...expected, stage: 9, kind: 'initial', templateVersion: 'p9.37' },
         { ...expected, stage: 10, kind: 'initial', templateVersion: 'p10.30' }
       ];
       if (['single', 'positive', 'treatment', 'stopped', 'worker-stop'].includes(scenario)) calls.push({ ...expected, stage: 7, kind: 'initial', purpose: 'location_clarification', templateVersion: 'location-clarification-v1' });

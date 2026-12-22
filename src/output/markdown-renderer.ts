@@ -135,6 +135,11 @@ function renderRunStatLines(stats: ReviewRunStats | undefined): string[] {
   if (stats.git !== undefined) {
     lines.push(`- **Git:** ${inlineCode(stats.git.repo)} from ${inlineCode(stats.git.base)} to ${renderGitHead(stats.git)}`);
   }
+  if (stats.projectRules?.length) {
+    const paths = stats.projectRules.map(rule => inlineCode(rule.path)).join(", ");
+    const cut = stats.projectRules.some(rule => rule.cut) ? " (cut in some packets)" : "";
+    lines.push(`- **Project rules:** ${paths}${cut}`);
+  }
   if (stats.reviewContext !== undefined) {
     const { descriptionChars = 0, hintsChars = 0 } = stats.reviewContext;
     lines.push(`- **Reviewer context:** description (${descriptionChars} chars), review hints (${hintsChars} chars)`);

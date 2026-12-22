@@ -1,3 +1,4 @@
+import { namedRuleFiles, type ProjectRules } from "../repo/project-rules.js";
 import { reviewDiagnostic, unresolvedToolDiagnostic } from "../util/review-health.js";
 import { assessFinalSuggestions, suggestionAssessment } from "./suggestion-assessment.js";
 import { selectVerifierSourceEvidence } from "./source-evidence.js";
@@ -60,6 +61,7 @@ type VerifyOptions = {
   reserve?: (stage: ReviewStage, estimatedTokens: number, estimatedModelCalls?: number) => "ok" | "exhausted";
   releaseReservation?: (stage: ReviewStage, estimatedTokens: number, estimatedModelCalls?: number) => void;
   diff?: UnifiedDiff;
+  projectRules?: ProjectRules;
 };
 
 type VerificationLane = "standard" | "evidence_resolution";
@@ -633,14 +635,28 @@ async function verifyCandidate(
       ...(language !== undefined ? { language } : {})
     }
   });
+  const path = candidate.anchor?.path ?? candidate.path;
+  const named = opts.projectRules ? namedRuleFiles(ruleFileMentionText(candidate)) : [];
+  const ruleBlock = named.length > 0 ? opts.projectRules?.blockFor(path) : undefined;
+  const outOfScope = named.length > 0 && !named.some(name =>
+    ruleBlock?.paths.some(rulePath => rulePath === name || (!name.includes("/") && rulePath.endsWith(`/${name}`)))
+  );
   const prompt = opts.promptBuilder.buildVerifierPrompt({
     candidate,
     originContext: verificationOriginContext(packet),
     collectedSourceEvidence: selectVerifierSourceEvidence(candidate, packetResults),
-    hunksText: findingDiffContext(opts.diff, [candidate.anchor?.path ?? candidate.path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
+    hunksText: findingDiffContext(opts.diff, [path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
     ...(packet?.intentSignals !== undefined ? { intentSignals: packet.intentSignals } : {}),
-    skills
+    skills,
+    ...(ruleBlock ? { projectRules: ruleBlock.text } : {}),
+    ...(outOfScope ? { ruleFileOutOfScope: true } : {})
   });
+  if (named.length > 0) {
+    telemetry.event({
+      stage: 9, level: "info", message: "project_rules_delivered", file: path, workerId,
+      data: { candidateId: candidate.id, paths: ruleBlock?.paths ?? [], outOfScope }
+    });
+  }
   let toolResults: import("../llm/llm-runner.js").LlmToolResultSummary[] = [];
   const submitted = await runVerifierStructured(candidate, packet, prompt, tools, config, { ...opts, onToolResults: results => { toolResults = results; } }, workerId, telemetry, runtimeStats);
   const normalized = normalizeSubmittedVerdict(candidate, submitted, telemetry);
@@ -707,6 +723,17 @@ async function verifyCandidate(
     return { ...verdict, severityRevision };
   }
   return verdict;
+}
+
+function ruleFileMentionText(candidate: CandidateFinding): string {
+  return [
+    candidate.title,
+    candidate.failureMode,
+    candidate.whyThisMatters,
+    candidate.verification,
+    candidate.evidence.changedCode,
+    ...(candidate.evidence.relatedCode ?? []).flatMap(({ path, lines, whyRelevant }) => [path, lines, whyRelevant])
+  ].join("\n");
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2, critical: 3 };

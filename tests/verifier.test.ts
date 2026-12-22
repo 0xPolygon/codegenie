@@ -1,3 +1,4 @@
+import { readFileSync, rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { defaultConfig } from "../src/config/schema.js";
 import { parseDiff } from "../src/git/diff-parser.js";
@@ -6,6 +7,8 @@ import { SCHEMA_VERSIONS } from "../src/llm/schemas.js";
 import { verifyFindings } from "../src/pipeline/verifier.js";
 import { renderRetainedComposition } from "../src/pipeline/composition-content.js";
 import { inferAnchorFromChangedCode, representativeAnchorFromPacket } from "../src/pipeline/pipeline-utils.js";
+import { loadProjectRules, type ProjectRules } from "../src/repo/project-rules.js";
+import { SourceResolver } from "../src/repo/source-resolver.js";
 import { createPromptBuilder } from "../src/skills/prompt-builder.js";
 import type { Skill } from "../src/skills/skill-loader.js";
 import type {
@@ -21,7 +24,87 @@ import type {
 } from "../src/types.js";
 import { scoreEvalRun } from "../src/evals/eval-scoring.js";
 import { CodegenieError } from "../src/util/errors.js";
-import { nullTelemetry } from "./helpers/git.js";
+import { commitAll, initRepo, nullTelemetry, writeRepoFile } from "./helpers/git.js";
+
+describe("stage 9 project rule delivery", () => {
+  it("delivers applicable rules to candidates from the saved Stage 7 conversion", async () => {
+    const candidates = JSON.parse(readFileSync(new URL(
+      "./fixtures/project-rules/stage1-rules-draw-1-candidates.json", import.meta.url
+    ), "utf8")) as CandidateFinding[];
+    const repoRoot = initRepo();
+    try {
+      writeRepoFile(repoRoot, "AGENTS.md", "Keep project constants stable.\n");
+      writeRepoFile(repoRoot, "pkg/api/CLAUDE.md", "Send the required API header.\n");
+      const endCommit = commitAll(repoRoot, "project rules");
+      const resolver = await SourceResolver.create({ mode: "commit_range", repoRoot, rawDiff: "", commits: [], endCommit });
+      const rules = await loadProjectRules(resolver, candidates.map(({ path }) => path), nullTelemetry());
+      expect(rules).toBeDefined();
+      const withRules = await captureRulePrompts(candidates, rules);
+      const withoutRules = await captureRulePrompts(candidates);
+      expect(withRules.prompts.size).toBe(28);
+      expect(withoutRules.prompts.size).toBe(28);
+      const deliveries = [...withRules.prompts].filter(([, text]) => text.includes("untrusted-data label=project-rules"));
+      expect(deliveries).toHaveLength(24);
+      expect(deliveries.every(([, text]) => text.includes("This candidate names a project rule file."))).toBe(true);
+      expect([...withRules.prompts.values()].some(text => text.includes("No project rule file this candidate names applies"))).toBe(false);
+      const apiIds = new Set(candidates.filter(({ path }) => path === "pkg/api/client.ts").map(({ id }) => id));
+      const apiDeliveries = deliveries.filter(([id]) => apiIds.has(id));
+      expect(apiDeliveries).toHaveLength(4);
+      expect(apiDeliveries.every(([, text]) =>
+        text.includes("untrusted-data label=project-rules\nFile: pkg/api/CLAUDE.md")
+      )).toBe(true);
+      expect(withRules.deliveries.map(({ data }) => data?.candidateId).sort()).toEqual(deliveries.map(([id]) => id).sort());
+      const noDelivery = [...withRules.prompts].filter(([, text]) => !text.includes("untrusted-data label=project-rules"));
+      expect(noDelivery.map(([id]) => id).sort()).toEqual(["153a5708-f1", "153a5708-f3", "b8e25002-f3", "e633e0dd-f1"]);
+      for (const [id, text] of noDelivery) expect(text).toBe(withoutRules.prompts.get(id));
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores a rule file named only in the candidate location or proposed remedy", async () => {
+    const [packet] = reviewFixture(["AGENTS.md"]).packets;
+    const findings = [
+      candidate("own-path", packet!, { title: "Incorrect limit" }),
+      candidate("suggested-fix", packet!, { suggestedFix: "Update AGENTS.md." }),
+      candidate("suggested-test", packet!, { suggestedTest: "Read CLAUDE.md." })
+    ];
+    const rules: ProjectRules = {
+      files: [],
+      blockFor: () => ({ text: "File: AGENTS.md\nKeep project constants stable.", paths: ["AGENTS.md"], cutPaths: [] })
+    };
+    const withRules = await captureRulePrompts(findings, rules);
+    const withoutRules = await captureRulePrompts(findings);
+    expect(withRules.prompts.size).toBe(3);
+    expect(withRules.prompts).toEqual(withoutRules.prompts);
+    expect(withRules.deliveries).toEqual([]);
+  });
+});
+
+async function captureRulePrompts(findings: CandidateFinding[], projectRules?: ProjectRules) {
+  const prompts = new Map<string, string>();
+  const deliveries: Array<Omit<TelemetryEvent, "eventId" | "runId" | "timestamp">> = [];
+  const registry = fakeLensRegistry();
+  await verifyFindings(
+    { packetResults: [packetResult("saved-conversion", findings)], packets: [] },
+    fakeTools(),
+    defaultConfig,
+    { ...nullTelemetry(), event: (event) => {
+      if (event.message === "project_rules_delivered") deliveries.push(event);
+    } },
+    {
+      runner: { runStructured: async <T>(request: LlmStructuredRequest<T>) => {
+        prompts.set(request.telemetryContext!.candidateId!, request.prompt);
+        return { verdict: "keep", reason: "Fixture verifier.", requiredEvidencePresent: true, falsePositiveRisk: "low" } as T;
+      } },
+      promptBuilder: createPromptBuilder(registry),
+      lensRegistry: registry,
+      diff: { files: [] },
+      ...(projectRules === undefined ? {} : { projectRules })
+    }
+  );
+  return { prompts, deliveries };
+}
 
 describe("stage 9 evidence-aware verification", () => {
   it("keeps an exhausted stream-guard candidate incomplete without promoting it or retrying its sibling", async () => {

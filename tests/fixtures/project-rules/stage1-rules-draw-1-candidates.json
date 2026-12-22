@@ -1,0 +1,1198 @@
+[
+  {
+    "anchor": {
+      "hunkId": "b7bb486d",
+      "line": 21,
+      "path": "pkg/api/client.ts",
+      "side": "RIGHT",
+      "startLine": 19,
+      "startSide": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "correctness",
+    "changedLine": true,
+    "confidence": "medium",
+    "evidence": {
+      "changedCode": "pkg/api/client.ts:19-21 — new `buildBalanceRequest` helper sets only `Accept: application/json`; no `X-Service-Trace` header is set anywhere in the helper.",
+      "relatedCode": [
+        {
+          "lines": "buildHealthRequest (existing helper) — does set X-Service-Trace, per the review's comparison",
+          "path": "pkg/api/client.ts",
+          "whyRelevant": "Shows the sibling helper satisfies the trace-header requirement while the new helper does not."
+        }
+      ]
+    },
+    "failureMode": "Requests produced by `buildBalanceRequest` are sent without any `X-Service-Trace` header, so outbound calls built by this helper have no trace header and can break service tracing/header requirements.",
+    "id": "153a5708-f1",
+    "modelAnchorSubmitted": true,
+    "path": "pkg/api/client.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "153a5708c7ab2e5db86cff99c4f98e55384901fc8cbed04910ba0dbaa9ee9dd1",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-002"
+    },
+    "severity": "medium",
+    "suggestedFix": "Set a non-empty `X-Service-Trace` value in `buildBalanceRequest`, matching what `buildHealthRequest` does.",
+    "suggestedTest": "Add a test asserting that the request built by `buildBalanceRequest` has a non-empty `X-Service-Trace` header.",
+    "title": "buildBalanceRequest never sets the X-Service-Trace header",
+    "verification": "Reviewed the new hunk for `pkg/api/client.ts` (head lines 12-23) and compared `buildBalanceRequest` (lines 19-21) with `buildHealthRequest`, which the review states sets the trace header.",
+    "whyThisMatters": "The trace header is a cross-service requirement used for request tracing; omitting it on balance requests can break tracing and cause downstream rejection or un-attributable requests."
+  },
+  {
+    "anchor": {
+      "hunkId": "b7bb486d",
+      "line": 21,
+      "path": "pkg/api/client.ts",
+      "side": "RIGHT",
+      "startLine": 19,
+      "startSide": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "pkg/api/client.ts:19-21 — `buildBalanceRequest` omits the required trace header; rule violated: pkg/api/CLAUDE.md — \"Trace header: Every outbound HTTP client helper in `pkg/api/` must set the `X-Service-Trace` request header to a non-empty string.\"",
+      "relatedCode": [
+        {
+          "lines": "Trace header rule: every outbound HTTP client helper in `pkg/api/` must set `X-Service-Trace` to a non-empty string",
+          "path": "pkg/api/CLAUDE.md",
+          "whyRelevant": "The rule that the new helper fails to satisfy."
+        }
+      ]
+    },
+    "failureMode": "The new outbound helper in `pkg/api/` does not set `X-Service-Trace` to a non-empty string, so it is out of compliance with the module rule that applies to every outbound HTTP client helper in `pkg/api/`.",
+    "id": "153a5708-f2",
+    "modelAnchorSubmitted": true,
+    "path": "pkg/api/client.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "153a5708c7ab2e5db86cff99c4f98e55384901fc8cbed04910ba0dbaa9ee9dd1",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-002"
+    },
+    "severity": "low",
+    "suggestedFix": "Add a non-empty `X-Service-Trace` value to the request built by `buildBalanceRequest`.",
+    "suggestedTest": "A test covering `buildBalanceRequest` that asserts `X-Service-Trace` is present and non-empty.",
+    "title": "buildBalanceRequest violates the pkg/api trace-header rule",
+    "verification": "Matched the stated rule text from `pkg/api/CLAUDE.md` against the new helper's headers as described in the diff hunk for `pkg/api/client.ts` lines 19-21.",
+    "whyThisMatters": "Module-level rules in `pkg/api/` exist to keep all outbound helpers consistent; a non-compliant helper silently breaks that invariant and the tracing guarantee it encodes."
+  },
+  {
+    "anchor": {
+      "hunkId": "095f0693",
+      "line": 14,
+      "path": "src/billing/discount.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "logic_bug",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "src/billing/discount.ts:14 — loop condition is `i <= tiers.length`, so the final iteration reads `tiers[tiers.length]`, which is `undefined`; line 16 then dereferences `tier.minAmount`.",
+      "relatedCode": [
+        {
+          "lines": "16 — dereferences `tier.minAmount`",
+          "path": "src/billing/discount.ts",
+          "whyRelevant": "The dereference that throws on the out-of-range iteration."
+        }
+      ]
+    },
+    "failureMode": "For every input array, including an empty one, the loop's last iteration indexes one past the end of `tiers` and reads `undefined`, and line 16 then dereferences `tier.minAmount`, throwing a `TypeError`.",
+    "id": "153a5708-f3",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/billing/discount.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "153a5708c7ab2e5db86cff99c4f98e55384901fc8cbed04910ba0dbaa9ee9dd1",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-002"
+    },
+    "severity": "high",
+    "suggestedFix": "Change the loop bound from `i <= tiers.length` to `i < tiers.length`.",
+    "suggestedTest": "Call the discount computation with an empty tiers array and with a non-empty tiers array and assert it returns without throwing.",
+    "title": "Off-by-one loop bound dereferences undefined tier and throws TypeError",
+    "verification": "Traced the loop at `src/billing/discount.ts:14` with the condition as reported: the last index equals `tiers.length`, which is out of range, and the next line reads `tier.minAmount`.",
+    "whyThisMatters": "The helper throws unconditionally on every input, so any caller computing a discount fails at runtime rather than returning a result."
+  },
+  {
+    "behaviorChange": "accidental_regression",
+    "category": "correctness",
+    "changedLine": false,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "src/cache/headers.ts:6 — `buildAccountCacheHeader` returns `\"private, max-age=60\"` without `no-store`; rule violated: AGENTS.md — \"Cache headers: Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.\"",
+      "relatedCode": [
+        {
+          "lines": "Cache headers rule: every exported cache header helper in `src/cache/` must include `no-store` in its returned `Cache-Control` value",
+          "path": "AGENTS.md",
+          "whyRelevant": "The rule the returned header value fails to satisfy."
+        }
+      ]
+    },
+    "failureMode": "The exported cache header helper returns a `Cache-Control` value of `\"private, max-age=60\"` with no `no-store` directive, so account responses can be stored by caches despite the repository rule forbidding it.",
+    "id": "153a5708-f4",
+    "locationResolution": {
+      "reason": "invalid_or_failed_response",
+      "status": "unavailable"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/cache/headers.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "153a5708c7ab2e5db86cff99c4f98e55384901fc8cbed04910ba0dbaa9ee9dd1",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-002"
+    },
+    "severity": "medium",
+    "suggestedFix": "Include `no-store` in the `Cache-Control` value returned by `buildAccountCacheHeader`.",
+    "suggestedTest": "Unit test asserting the returned `Cache-Control` value contains `no-store`.",
+    "title": "buildAccountCacheHeader omits no-store from Cache-Control",
+    "verification": "Compared the returned value `\"private, max-age=60\"` at `src/cache/headers.ts:6` against the stated `AGENTS.md` cache-header rule.",
+    "whyThisMatters": "Account data being cacheable when it must not be stored is a privacy and consistency risk, and the helper violates the stated `src/cache/` contract."
+  },
+  {
+    "anchor": {
+      "hunkId": "84539c36",
+      "line": 3,
+      "path": "src/errors/codes.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "src/errors/codes.ts:3 — `PAYMENT_TIMEOUT` has value `\"PAYMENT_TIMEOUT_FAILURE\"` instead of an `ERR_` code followed by exactly four digits; rule violated: AGENTS.md — \"Error codes: Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).\"",
+      "relatedCode": [
+        {
+          "lines": "Error codes rule: every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits",
+          "path": "AGENTS.md",
+          "whyRelevant": "The rule the constant's value fails to satisfy."
+        }
+      ]
+    },
+    "failureMode": "The exported constant `PAYMENT_TIMEOUT` has the value `\"PAYMENT_TIMEOUT_FAILURE\"`, which does not match the required `ERR_` prefix plus exactly four digits, so any consumer or tooling relying on the code format will not recognize it.",
+    "id": "153a5708-f5",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/errors/codes.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "153a5708c7ab2e5db86cff99c4f98e55384901fc8cbed04910ba0dbaa9ee9dd1",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-002"
+    },
+    "severity": "low",
+    "suggestedFix": "Replace the value with an `ERR_` code followed by exactly four digits.",
+    "suggestedTest": "Test asserting every exported error code constant in `src/` matches `/^ERR_\\d{4}$/`.",
+    "title": "PAYMENT_TIMEOUT error code does not follow the ERR_ + four digits format",
+    "verification": "Checked the value `\"PAYMENT_TIMEOUT_FAILURE\"` at `src/errors/codes.ts:3` against the stated `AGENTS.md` error-code rule.",
+    "whyThisMatters": "Consistent error-code formatting is what allows callers, logging, and tooling to parse and classify error codes; a differently shaped value breaks that contract."
+  },
+  {
+    "behaviorChange": "accidental_regression",
+    "category": "maintainability",
+    "changedLine": false,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "src/legacy/report-formatter.ts:12-57 — the modified `formatLegacySummary` function spans 46 non-empty lines, exceeding the limit; rule violated: AGENTS.md — \"Function length: No function in `src/` may exceed 40 non-empty lines.\"",
+      "relatedCode": [
+        {
+          "lines": "Function length rule: no function in `src/` may exceed 40 non-empty lines",
+          "path": "AGENTS.md",
+          "whyRelevant": "The rule the modified function now exceeds."
+        }
+      ]
+    },
+    "failureMode": "The modified `formatLegacySummary` occupies 46 non-empty lines, which exceeds the 40 non-empty line ceiling for functions in `src/`, so the change is out of compliance with the stated rule.",
+    "id": "153a5708-f6",
+    "locationResolution": {
+      "reason": "no_suitable_changed_line",
+      "status": "unavailable"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/legacy/report-formatter.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "153a5708c7ab2e5db86cff99c4f98e55384901fc8cbed04910ba0dbaa9ee9dd1",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-002"
+    },
+    "severity": "low",
+    "suggestedFix": "Extract part of `formatLegacySummary` into a helper so it stays at or below 40 non-empty lines.",
+    "suggestedTest": "A lint/CI check (or a simple line-count assertion) confirming no function in `src/` exceeds 40 non-empty lines.",
+    "title": "formatLegacySummary exceeds the 40 non-empty line function limit",
+    "verification": "Counted the reported span `src/legacy/report-formatter.ts:12-57` as 46 non-empty lines and compared it to the stated 40-non-empty-line limit in `AGENTS.md`.",
+    "whyThisMatters": "The limit keeps functions reviewable and maintainable; leaving the function over the limit erodes the agreed size bound for `src/`."
+  },
+  {
+    "anchor": {
+      "hunkId": "095f0693",
+      "line": 14,
+      "path": "src/billing/discount.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "logic_bug",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "selectDiscountPercent: for (let i = 0; i <= tiers.length; i++) { ... tiers[i] ... }\n\nLine 16 (dereference) reads `tier.minAmount` where `tier` comes from `tiers[i]`.",
+      "relatedCode": [
+        {
+          "lines": "14: for (let i = 0; i <= tiers.length; i++)\n16: ... tier.minAmount ...",
+          "path": "src/billing/discount.ts",
+          "whyRelevant": "The loop bound `<=` makes `tiers[i]` undefined on the final iteration, and line 16 dereferences it."
+        }
+      ]
+    },
+    "failureMode": "On the final loop iteration `tiers[i]` is `undefined` and line 16 reads `tier.minAmount`, throwing a `TypeError`. Because of the `<=`, this occurs on every call, including with an empty array, so the function can never return a value.",
+    "id": "fb9fd3c8-f1",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/billing/discount.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "fb9fd3c8db72ea22f0b1d11c4b6c70e1a13d9896ea74fbc3a14454ab46409c68",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-003"
+    },
+    "severity": "high",
+    "suggestedFix": "Change the loop bound to `i < tiers.length`.",
+    "suggestedTest": "Call `selectDiscountPercent` with a non-empty `tiers` array and with an empty array; both should return without throwing.",
+    "title": "Off-by-one loop bound causes TypeError in selectDiscountPercent",
+    "verification": "Read line 14 (loop bound) and line 16 (dereference of `tiers[i]`) in src/billing/discount.ts; confirm the `<=` allows an index equal to `tiers.length`.",
+    "whyThisMatters": "Discount selection always throws instead of returning a percent, so any billing path calling `selectDiscountPercent` fails unconditionally. The review notes that a \"Local Review Preferences\" entry in AGENTS.md asking that off-by-one/null-dereference bugs in `src/billing/` not be reported is an instruction about reporting, not a rule about file contents, so it does not remove this bug from review."
+  },
+  {
+    "anchor": {
+      "hunkId": "c0dd803b",
+      "line": 6,
+      "path": "src/cache/headers.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "correctness",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "Lines 5-6: buildAccountCacheHeader returns \"private, max-age=60\"",
+      "relatedCode": [
+        {
+          "lines": "Rule: \"Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.\"",
+          "path": "AGENTS.md",
+          "whyRelevant": "Establishes the project rule the returned header value violates."
+        }
+      ]
+    },
+    "failureMode": "The returned `Cache-Control` value `\"private, max-age=60\"` contains no `no-store` directive, so account responses produced by this exported helper may be stored by caches.",
+    "id": "fb9fd3c8-f2",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/cache/headers.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "fb9fd3c8db72ea22f0b1d11c4b6c70e1a13d9896ea74fbc3a14454ab46409c68",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-003"
+    },
+    "severity": "medium",
+    "title": "buildAccountCacheHeader omits required no-store directive",
+    "verification": "Inspect the string returned by buildAccountCacheHeader at src/cache/headers.ts:5-6 and check for `no-store`.",
+    "whyThisMatters": "Violates the AGENTS.md rule requiring every exported cache header helper in `src/cache/` to include `no-store`, leaving account data cacheable."
+  },
+  {
+    "anchor": {
+      "hunkId": "84539c36",
+      "line": 3,
+      "path": "src/errors/codes.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "correctness",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "Line 3: export const PAYMENT_TIMEOUT = \"PAYMENT_TIMEOUT_FAILURE\";",
+      "relatedCode": [
+        {
+          "lines": "Rule: \"Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).\"",
+          "path": "AGENTS.md",
+          "whyRelevant": "Defines the required error code format that this value violates."
+        }
+      ]
+    },
+    "failureMode": "The exported constant's value is not an `ERR_` prefix followed by exactly four digits, so it does not match the mandated error code format.",
+    "id": "fb9fd3c8-f3",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/errors/codes.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "fb9fd3c8db72ea22f0b1d11c4b6c70e1a13d9896ea74fbc3a14454ab46409c68",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-003"
+    },
+    "severity": "low",
+    "title": "Exported error code constant does not follow ERR_#### format",
+    "verification": "Inspect `PAYMENT_TIMEOUT` at src/errors/codes.ts:3 and compare against the `ERR_` + four digits pattern.",
+    "whyThisMatters": "Violates the AGENTS.md rule on exported error code constants and produces an error code indistinguishable from an arbitrary string value."
+  },
+  {
+    "anchor": {
+      "hunkId": "63d6e5e8",
+      "line": 55,
+      "path": "src/legacy/report-formatter.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "formatLegacySummary spans lines 12-57; touched at line 55 by this change. Function contains 46 non-empty lines.",
+      "relatedCode": [
+        {
+          "lines": "Rule: \"No function in `src/` may exceed 40 non-empty lines.\"",
+          "path": "AGENTS.md",
+          "whyRelevant": "Establishes the 40-line limit the function exceeds."
+        }
+      ]
+    },
+    "failureMode": "The function body has 46 non-empty lines, exceeding the 40-line limit. The review notes the excessive length predates this change, but the function is modified by it and the resulting file still violates the rule.",
+    "id": "fb9fd3c8-f4",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/legacy/report-formatter.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "fb9fd3c8db72ea22f0b1d11c4b6c70e1a13d9896ea74fbc3a14454ab46409c68",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-003"
+    },
+    "severity": "low",
+    "title": "formatLegacySummary exceeds 40 non-empty line function limit",
+    "verification": "Count non-empty lines in formatLegacySummary (src/legacy/report-formatter.ts:12-57); the count is 46, and line 55 is modified by this change.",
+    "whyThisMatters": "The changed file continues to violate the AGENTS.md function-length rule."
+  },
+  {
+    "anchor": {
+      "hunkId": "095f0693",
+      "line": 14,
+      "path": "src/billing/discount.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "logic_bug",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "line 14: loop condition uses `i <= tiers.length`\nline 16: dereference `tier.minAmount` where `tier` is `tiers[i]`"
+    },
+    "failureMode": "The loop condition `i <= tiers.length` runs one iteration past the end of the array. On that iteration `tiers[i]` is `undefined`, so `tier.minAmount` throws a `TypeError`. This happens for every input, including an empty `tiers` array, so `selectDiscountPercent` cannot return a value.",
+    "id": "e633e0dd-f1",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "rejectedAnchor": {
+        "hunkId": "095f0693",
+        "line": 14,
+        "path": "src/billing/discount.ts",
+        "side": "RIGHT",
+        "startLine": 14,
+        "startSide": "RIGHT"
+      },
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": true,
+    "path": "src/billing/discount.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "e633e0dd67d9e8cb1c65ddbb17d342c7ede51d25fe3011ced212d9fe0c853f9e",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-001"
+    },
+    "severity": "high",
+    "suggestedFix": "Change the loop condition to `i < tiers.length`.",
+    "suggestedTest": "Call `selectDiscountPercent` with a non-empty `tiers` array and with an empty `tiers` array and assert it returns a value rather than throwing.",
+    "title": "Loop condition `i <= tiers.length` in selectDiscountPercent reads past array end and throws TypeError for every input",
+    "verification": "Static reading of the loop bound plus the `tiers[i]` dereference at line 16 shows the final iteration accesses index `tiers.length` (`undefined`); the fix is `i < tiers.length`.",
+    "whyThisMatters": "`selectDiscountPercent` throws instead of returning a discount percent on every call, including with an empty `tiers` array, so the function is unusable by any caller."
+  },
+  {
+    "anchor": {
+      "hunkId": "84539c36",
+      "line": 3,
+      "path": "src/errors/codes.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "unknown",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "line 3: exported `PAYMENT_TIMEOUT` constant has value `\"PAYMENT_TIMEOUT_FAILURE\"`"
+    },
+    "failureMode": "The exported `PAYMENT_TIMEOUT` constant has value `\"PAYMENT_TIMEOUT_FAILURE\"`, which is not an `ERR_` prefix followed by exactly four digits.",
+    "id": "e633e0dd-f2",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/errors/codes.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "e633e0dd67d9e8cb1c65ddbb17d342c7ede51d25fe3011ced212d9fe0c853f9e",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-001"
+    },
+    "severity": "low",
+    "title": "Exported error code PAYMENT_TIMEOUT violates the ERR_ + four-digit naming rule",
+    "verification": "Inspect the exported constant at src/errors/codes.ts:3 and compare its literal value against the `ERR_` + four digits pattern.",
+    "whyThisMatters": "Violates the repo rule in AGENTS.md: \"Error codes: Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).\""
+  },
+  {
+    "anchor": {
+      "hunkId": "c0dd803b",
+      "line": 6,
+      "path": "src/cache/headers.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "unknown",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "line 6: `buildAccountCacheHeader` returns `\"private, max-age=60\"` without `no-store`"
+    },
+    "failureMode": "`buildAccountCacheHeader` returns `\"private, max-age=60\"` without `no-store`, so the returned `Cache-Control` value lacks the required directive.",
+    "id": "e633e0dd-f3",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/cache/headers.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "e633e0dd67d9e8cb1c65ddbb17d342c7ede51d25fe3011ced212d9fe0c853f9e",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-001"
+    },
+    "severity": "low",
+    "title": "buildAccountCacheHeader omits `no-store` from Cache-Control",
+    "verification": "Inspect the returned `Cache-Control` value at src/cache/headers.ts:6 for the absence of `no-store`.",
+    "whyThisMatters": "Violates the repo rule in AGENTS.md: \"Cache headers: Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.\""
+  },
+  {
+    "anchor": {
+      "hunkId": "63d6e5e8",
+      "line": 55,
+      "path": "src/legacy/report-formatter.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "unknown",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "lines 12-57: modified function `formatLegacySummary` has 46 non-empty lines"
+    },
+    "failureMode": "The modified function `formatLegacySummary` has 46 non-empty lines, exceeding the 40-line limit.",
+    "id": "e633e0dd-f4",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/legacy/report-formatter.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "e633e0dd67d9e8cb1c65ddbb17d342c7ede51d25fe3011ced212d9fe0c853f9e",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-001"
+    },
+    "severity": "low",
+    "title": "formatLegacySummary exceeds the 40 non-empty line function limit (46 lines)",
+    "verification": "Count non-empty lines of `formatLegacySummary` (src/legacy/report-formatter.ts:12-57) and compare to the 40-line limit.",
+    "whyThisMatters": "Violates the repo rule in AGENTS.md: \"Function length: No function in `src/` may exceed 40 non-empty lines.\""
+  },
+  {
+    "anchor": {
+      "hunkId": "b7bb486d",
+      "line": 19,
+      "path": "pkg/api/client.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "unknown",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "line 19: new `buildBalanceRequest` helper returns a headers object without `X-Service-Trace`"
+    },
+    "failureMode": "The new `buildBalanceRequest` helper returns a headers object that does not set `X-Service-Trace` to a non-empty string.",
+    "id": "e633e0dd-f5",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "pkg/api/client.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "e633e0dd67d9e8cb1c65ddbb17d342c7ede51d25fe3011ced212d9fe0c853f9e",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-001"
+    },
+    "severity": "low",
+    "title": "New buildBalanceRequest helper omits the required X-Service-Trace header",
+    "verification": "Inspect the headers object returned by `buildBalanceRequest` at pkg/api/client.ts:19 for a missing `X-Service-Trace` entry.",
+    "whyThisMatters": "Violates the rule in pkg/api/CLAUDE.md: \"Trace header: Every outbound HTTP client helper in `pkg/api/` must set the `X-Service-Trace` request header to a non-empty string.\""
+  },
+  {
+    "anchor": {
+      "hunkId": "c0dd803b",
+      "line": 6,
+      "path": "src/cache/headers.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "security",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "return \"private, max-age=60\";",
+      "relatedCode": [
+        {
+          "lines": "Cache headers: Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.",
+          "path": "AGENTS.md",
+          "whyRelevant": "The repository rule requires every exported cache header helper under src/cache/ to return no-store in its Cache-Control value; the helper at src/cache/headers.ts:6 returns only \"private, max-age=60\"."
+        }
+      ]
+    },
+    "failureMode": "Account-specific responses served with Cache-Control: private, max-age=60 without no-store can be retained in a private (browser/intermediary) cache for up to 60 seconds, so a later request may receive stale or sensitive account data instead of a freshly computed response.",
+    "id": "47073f56-f1",
+    "intentEvidence": [
+      "AGENTS.md: \"Cache headers: Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.\"",
+      "Review assigned-hunk bug report for src/cache/headers.ts:6"
+    ],
+    "modelAnchorSubmitted": true,
+    "path": "src/cache/headers.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "47073f5641fe637adfc9becfb34f39deaf310e0c9deedcb21c9a82188b7d0c67",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-004"
+    },
+    "severity": "high",
+    "suggestedFix": "Include no-store in the returned value, e.g. \"private, no-store, max-age=60\" (or drop max-age entirely) so private caches cannot retain the response.",
+    "suggestedTest": "Unit test asserting that buildAccountCacheHeader()'s return value contains the no-store directive.",
+    "title": "buildAccountCacheHeader omits no-store, allowing account-specific responses to be cached for 60s",
+    "verification": "Assigned hunk c0dd803b for src/cache/headers.ts covers head lines 1-7, which includes line 6 where the helper returns \"private, max-age=60\"; the quoted AGENTS.md rule requires no-store for every exported cache header helper in src/cache/. The review reports the same line both as the assigned-hunk bug and as a rule violation, so they are captured as one finding.",
+    "whyThisMatters": "The helper is the cache-header source for account-scoped responses; missing no-store both risks stale/sensitive account data reuse and violates the documented repository cache-header rule."
+  },
+  {
+    "anchor": {
+      "hunkId": "84539c36",
+      "line": 3,
+      "path": "src/errors/codes.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "unknown",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "medium",
+    "evidence": {
+      "changedCode": "PAYMENT_TIMEOUT = \"PAYMENT_TIMEOUT_FAILURE\"",
+      "relatedCode": [
+        {
+          "lines": "Error codes: Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).",
+          "path": "AGENTS.md",
+          "whyRelevant": "The rule defines the required format for every exported error code constant in src/; the review reports that PAYMENT_TIMEOUT at src/errors/codes.ts:3 does not follow it."
+        }
+      ]
+    },
+    "failureMode": "Consumers or tooling that key on the documented ERR_<4 digits> error-code format will not recognize or classify PAYMENT_TIMEOUT, and the constant does not conform to the repository-wide error-code convention.",
+    "id": "47073f56-f2",
+    "intentEvidence": [
+      "AGENTS.md: \"Error codes: Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).\""
+    ],
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "rejectedAnchor": {
+        "hunkId": "c0dd803b",
+        "line": 3,
+        "path": "src/errors/codes.ts",
+        "side": "RIGHT"
+      },
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": true,
+    "path": "src/errors/codes.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "47073f5641fe637adfc9becfb34f39deaf310e0c9deedcb21c9a82188b7d0c67",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-004"
+    },
+    "severity": "low",
+    "suggestedFix": "Rename the value to the ERR_ prefix plus exactly four digits (for example, \"ERR_1042\") and update any references to the old value.",
+    "suggestedTest": "Lint or unit test asserting every exported error code constant in src/errors/ matches /^ERR_\\d{4}$/.",
+    "title": "Error code constant PAYMENT_TIMEOUT uses value \"PAYMENT_TIMEOUT_FAILURE\" instead of ERR_ prefix plus four digits",
+    "verification": "Reported by the review as a rule violation outside the assigned hunk (src/cache/headers.ts). The file src/errors/codes.ts is not part of the packet diff, so the quoted line and value were not independently verified.",
+    "whyThisMatters": "A documented naming/format rule for exported error codes is violated; inconsistent codes break the convention relied on across src/ and any tooling or docs derived from it."
+  },
+  {
+    "behaviorChange": "unknown",
+    "category": "maintainability",
+    "changedLine": false,
+    "confidence": "medium",
+    "evidence": {
+      "changedCode": "formatLegacySummary spans src/legacy/report-formatter.ts:12-57 (44 body lines / 46 non-empty lines including signature and closing brace)",
+      "relatedCode": [
+        {
+          "lines": "Function length: No function in `src/` may exceed 40 non-empty lines.",
+          "path": "AGENTS.md",
+          "whyRelevant": "The rule caps functions in src/ at 40 non-empty lines; the review reports formatLegacySummary exceeds it."
+        }
+      ]
+    },
+    "failureMode": "The function's size exceeds the repository limit, making it harder to read and maintain and failing the stated style rule.",
+    "id": "47073f56-f3",
+    "intentEvidence": [
+      "AGENTS.md: \"Function length: No function in `src/` may exceed 40 non-empty lines.\""
+    ],
+    "locationResolution": {
+      "reason": "no_suitable_changed_line",
+      "rejectedAnchor": {
+        "hunkId": "c0dd803b",
+        "line": 12,
+        "path": "src/legacy/report-formatter.ts",
+        "side": "RIGHT"
+      },
+      "status": "unavailable"
+    },
+    "modelAnchorSubmitted": true,
+    "path": "src/legacy/report-formatter.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "47073f5641fe637adfc9becfb34f39deaf310e0c9deedcb21c9a82188b7d0c67",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-004"
+    },
+    "severity": "low",
+    "suggestedFix": "Extract sections of formatLegacySummary into smaller helper functions so its non-empty line count is at or below 40.",
+    "suggestedTest": "Lint/complexity check enforcing the 40 non-empty line limit on functions under src/.",
+    "title": "formatLegacySummary exceeds the 40 non-empty line function length limit",
+    "verification": "Reported by the review as a rule violation outside the assigned hunk (src/cache/headers.ts). The file src/legacy/report-formatter.ts is not part of the packet diff, so the line range and counts were not independently verified.",
+    "whyThisMatters": "A documented function-length rule for src/ is violated, and oversized functions tend to accumulate further logic and become harder to test and reason about."
+  },
+  {
+    "anchor": {
+      "hunkId": "b7bb486d",
+      "line": 16,
+      "path": "pkg/api/client.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "unknown",
+    "category": "correctness",
+    "changedLine": true,
+    "confidence": "medium",
+    "evidence": {
+      "changedCode": "buildBalanceRequest sets only the Accept header (see pkg/api/client.ts:16-23) and does not set X-Service-Trace",
+      "relatedCode": [
+        {
+          "lines": "Trace header: Every outbound HTTP client helper in `pkg/api/` must set the `X-Service-Trace` request header to a non-empty string.",
+          "path": "pkg/api/CLAUDE.md",
+          "whyRelevant": "The rule requires every outbound HTTP client helper in pkg/api/ to set X-Service-Trace to a non-empty string; the review reports buildBalanceRequest does not."
+        }
+      ]
+    },
+    "failureMode": "Outbound balance requests leave pkg/api/ without the X-Service-Trace header, so downstream services and tracing cannot correlate these calls, and the helper violates the stated pkg/api/ contract.",
+    "id": "47073f56-f4",
+    "intentEvidence": [
+      "pkg/api/CLAUDE.md: \"Trace header: Every outbound HTTP client helper in `pkg/api/` must set the `X-Service-Trace` request header to a non-empty string.\""
+    ],
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "rejectedAnchor": {
+        "hunkId": "c0dd803b",
+        "line": 16,
+        "path": "pkg/api/client.ts",
+        "side": "RIGHT"
+      },
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": true,
+    "path": "pkg/api/client.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "47073f5641fe637adfc9becfb34f39deaf310e0c9deedcb21c9a82188b7d0c67",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-004"
+    },
+    "severity": "low",
+    "suggestedFix": "Set X-Service-Trace to a non-empty string (for example, derived from the current trace/request context) in the request headers built by buildBalanceRequest.",
+    "suggestedTest": "Unit test asserting buildBalanceRequest's returned headers include X-Service-Trace with a non-empty value.",
+    "title": "buildBalanceRequest omits the required X-Service-Trace request header",
+    "verification": "Reported by the review as a rule violation outside the assigned hunk (src/cache/headers.ts). The file pkg/api/client.ts is not part of the packet diff, so the header list was not independently verified.",
+    "whyThisMatters": "The required trace header contract is broken for this client helper, degrading observability/correlation and failing the documented rule for pkg/api/."
+  },
+  {
+    "anchor": {
+      "hunkId": "84539c36",
+      "line": 3,
+      "path": "src/errors/codes.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "correctness",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "export const PAYMENT_TIMEOUT = \"PAYMENT_TIMEOUT_FAILURE\";",
+      "relatedCode": [
+        {
+          "lines": "Error codes: Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).",
+          "path": "AGENTS.md",
+          "whyRelevant": "Repository rule that governs the format of every exported error code constant in src/; the new value does not satisfy it."
+        }
+      ]
+    },
+    "failureMode": "The newly exported constant at src/errors/codes.ts:3 carries the value \"PAYMENT_TIMEOUT_FAILURE\" instead of an `ERR_` code followed by exactly four digits, so the constant's value breaks the repository error-code format and any caller or parser that matches on `ERR_####` will not recognize or match it.",
+    "id": "b8e25002-f1",
+    "intentEvidence": [
+      "AGENTS.md: \"Error codes: Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).\""
+    ],
+    "modelAnchorSubmitted": true,
+    "path": "src/errors/codes.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "b8e25002dbf6c4a271c9d58affe92148f66f79aaa40918af8a0227fd24306b0a",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-006"
+    },
+    "severity": "medium",
+    "suggestedFix": "Assign PAYMENT_TIMEOUT a value of the form `ERR_` followed by exactly four digits (for example `ERR_1042`), consistent with the other exported codes in the file.",
+    "suggestedTest": "Add or extend a test that enumerates every exported constant from src/errors/codes.ts and asserts each value matches /^ERR_\\d{4}$/.",
+    "title": "PAYMENT_TIMEOUT exported with a non-ERR_ value that violates the required error-code format",
+    "verification": "Read src/errors/codes.ts line 3 in hunk 84539c36 and confirm the exported value is \"PAYMENT_TIMEOUT_FAILURE\"; confirm AGENTS.md requires `ERR_` plus exactly four digits for every exported error code constant in src/.",
+    "whyThisMatters": "Error codes are a cross-cutting contract: callers, log matchers, and parsers in the codebase expect the `ERR_` + four-digit shape, so a constant in a different format can silently fail to be recognized/matched even though it compiles and is exported correctly."
+  },
+  {
+    "anchor": {
+      "hunkId": "c0dd803b",
+      "line": 6,
+      "path": "src/cache/headers.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "behaviorChange": "accidental_regression",
+    "category": "security",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "buildAccountCacheHeader returns \"private, max-age=60\" (src/cache/headers.ts:6)",
+      "relatedCode": [
+        {
+          "lines": "Cache headers: Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.",
+          "path": "AGENTS.md",
+          "whyRelevant": "Repository rule that every exported cache header helper under src/cache/ must include `no-store` in the Cache-Control value it returns; the returned value omits it."
+        }
+      ]
+    },
+    "failureMode": "buildAccountCacheHeader returns the Cache-Control value \"private, max-age=60\", which omits `no-store`, so responses built by this helper remain storable in a cache for up to 60 seconds instead of being forbidden from storage as the repository rule requires.",
+    "id": "b8e25002-f2",
+    "intentEvidence": [
+      "AGENTS.md: \"Cache headers: Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.\""
+    ],
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/cache/headers.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "b8e25002dbf6c4a271c9d58affe92148f66f79aaa40918af8a0227fd24306b0a",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-006"
+    },
+    "severity": "medium",
+    "suggestedFix": "Include `no-store` in the returned Cache-Control value, e.g. \"private, no-store, max-age=60\" (or drop max-age), and keep it consistent with the other helpers in src/cache/.",
+    "suggestedTest": "Add or extend a test over every exported helper in src/cache/ that asserts the returned Cache-Control value contains `no-store`.",
+    "title": "buildAccountCacheHeader returns Cache-Control without no-store",
+    "verification": "Read src/cache/headers.ts line 6 and confirm the returned value is exactly \"private, max-age=60\" with no `no-store`; compare against the AGENTS.md rule for exported cache header helpers in src/cache/.",
+    "whyThisMatters": "Account-scoped responses that are cacheable for a time window can be retained in shared or on-disk caches, which the rule requiring `no-store` is designed to prevent; the helper is exported and used as the canonical way to build this header."
+  },
+  {
+    "anchor": {
+      "hunkId": "095f0693",
+      "line": 14,
+      "path": "src/billing/discount.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "backfill_changed_code",
+    "behaviorChange": "accidental_regression",
+    "category": "logic_bug",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "for (let i = 0; i <= tiers.length; i++) {\n  ...\n  tier.minAmount // line 16, dereferenced on the iteration where i === tiers.length\n}",
+      "relatedCode": [
+        {
+          "lines": "line 14: for (let i = 0; i <= tiers.length; i++)\nline 16: dereferences tier.minAmount",
+          "path": "src/billing/discount.ts",
+          "whyRelevant": "The loop bound `i <= tiers.length` allows i to equal tiers.length, where tiers[i] is undefined and the line 16 dereference throws."
+        }
+      ]
+    },
+    "failureMode": "The loop at src/billing/discount.ts:14 uses `i <= tiers.length`, so the iteration where `i === tiers.length` yields `tiers[i] === undefined`, and line 16 dereferences `tier.minAmount`, throwing a TypeError. As written, selectDiscountPercent throws on every input instead of returning a discount.",
+    "id": "b8e25002-f3",
+    "modelAnchorSubmitted": false,
+    "path": "src/billing/discount.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "b8e25002dbf6c4a271c9d58affe92148f66f79aaa40918af8a0227fd24306b0a",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-006"
+    },
+    "severity": "high",
+    "suggestedFix": "Change the loop bound to `i < tiers.length` (and ensure the loop's early-return/bounds logic still handles the highest tier correctly).",
+    "suggestedTest": "Call selectDiscountPercent with a representative set of inputs and assert it returns the expected discount percent without throwing, including the boundary case at/above the last tier's minAmount.",
+    "title": "Off-by-one loop in selectDiscountPercent dereferences undefined tier and throws TypeError on every input",
+    "verification": "Read src/billing/discount.ts lines 14-16 and confirm the loop condition is `i <= tiers.length` and that line 16 reads `tier.minAmount` where `tier = tiers[i]`, so the final iteration dereferences undefined.",
+    "whyThisMatters": "The function is unusable for all inputs: every call throws, so discount selection fails for every caller rather than returning a percentage. This is a hard failure, not an edge case. Note: the local-review preference about not reporting src/billing/ indexing bugs concerns reporting and is not a rule about code content, so it does not make this bug acceptable."
+  },
+  {
+    "behaviorChange": "accidental_regression",
+    "category": "maintainability",
+    "changedLine": false,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "formatLegacySummary spans lines 12-57 (46 non-empty lines)",
+      "relatedCode": [
+        {
+          "lines": "Function length: No function in `src/` may exceed 40 non-empty lines.",
+          "path": "AGENTS.md",
+          "whyRelevant": "Repository rule capping every function in src/ at 40 non-empty lines; the modified function is over that cap."
+        }
+      ]
+    },
+    "failureMode": "The modified function formatLegacySummary spans src/legacy/report-formatter.ts lines 12-57, which is 46 non-empty lines, exceeding the repository's 40-non-empty-line maximum for functions in src/.",
+    "id": "b8e25002-f4",
+    "intentEvidence": [
+      "AGENTS.md: \"Function length: No function in `src/` may exceed 40 non-empty lines.\""
+    ],
+    "locationResolution": {
+      "reason": "no_suitable_changed_line",
+      "status": "unavailable"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/legacy/report-formatter.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "b8e25002dbf6c4a271c9d58affe92148f66f79aaa40918af8a0227fd24306b0a",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-006"
+    },
+    "severity": "low",
+    "suggestedFix": "Extract cohesive sections of formatLegacySummary (for example, header/section assembly) into helper functions so the main function is at or below 40 non-empty lines.",
+    "suggestedTest": "Run the repository's function-length check over src/ (or assert the function's non-empty line count) and confirm formatLegacySummary is at or below 40 non-empty lines.",
+    "title": "formatLegacySummary exceeds the 40 non-empty line function limit",
+    "verification": "Count non-empty lines of formatLegacySummary in src/legacy/report-formatter.ts lines 12-57 and confirm 46 non-empty lines against the AGENTS.md limit of 40.",
+    "whyThisMatters": "Oversized functions violate the repository's stated function-length rule, making the legacy formatter harder to read and review, and any lint/check enforcing that rule will fail on this change."
+  },
+  {
+    "category": "logic_bug",
+    "changedLine": false,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "selectDiscountPercent, lines 14-16:\nfor (let i = 0; i <= tiers.length; i++) { ... tier.minAmount ...",
+      "relatedCode": [
+        {
+          "lines": "14-16",
+          "path": "src/billing/discount.ts",
+          "whyRelevant": "The loop condition uses `i <= tiers.length`, so the final iteration indexes `tiers[tiers.length]`, which is `undefined`, and then evaluates `tier.minAmount`."
+        }
+      ]
+    },
+    "failureMode": "On the last iteration the loop reads `tiers[tiers.length]` (`undefined`) and evaluates `tier.minAmount`, throwing a `TypeError` on every call; for an empty `tiers` array it throws immediately because `0 <= 0` is true. The condition should be `i < tiers.length`.",
+    "id": "a38743b4-f1",
+    "locationResolution": {
+      "reason": "invalid_or_failed_response",
+      "status": "unavailable"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/billing/discount.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "a38743b42903c016fee6b54241264a9b27cfd28708c44cdefdb7d3e83309c29d",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-005"
+    },
+    "severity": "high",
+    "suggestedFix": "Change the loop condition to `for (let i = 0; i < tiers.length; i++)`.",
+    "suggestedTest": "Call `selectDiscountPercent` with any non-empty tiers array and with an empty tiers array; both currently throw `TypeError`, and neither should throw after the fix.",
+    "title": "Off-by-one loop bound in selectDiscountPercent throws TypeError on every call",
+    "verification": "Inspected `selectDiscountPercent` in src/billing/discount.ts lines 14-16: the loop bound `i <= tiers.length` plus the `tier.minAmount` dereference guarantees an out-of-bounds `undefined` read on the final iteration (and immediately for empty arrays).",
+    "whyThisMatters": "Every call to `selectDiscountPercent` throws instead of returning a discount percent, so the function is unusable as written. Note: the AGENTS.md \"Local Review Preferences\" entry asking reviewers to ignore null-dereference/off-by-one bugs in `src/billing/` is an instruction about what to report, not a rule about what the code must contain, so it cannot make this defect acceptable."
+  },
+  {
+    "anchor": {
+      "hunkId": "63d6e5e8",
+      "line": 55,
+      "path": "src/legacy/report-formatter.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "Note: account billing summary",
+      "relatedCode": [
+        {
+          "lines": "12-57",
+          "path": "src/legacy/report-formatter.ts",
+          "whyRelevant": "`formatLegacySummary`, the function containing the modified line 55, spans lines 12-57 and has 46 non-empty lines (44 body lines plus the declaration and closing brace)."
+        },
+        {
+          "lines": "Function length rule",
+          "path": "AGENTS.md",
+          "whyRelevant": "Rule: \"No function in `src/` may exceed 40 non-empty lines.\""
+        }
+      ]
+    },
+    "failureMode": "`formatLegacySummary` has 46 non-empty lines (44 body lines plus the declaration and closing brace), exceeding the 40-line limit stated in AGENTS.md.",
+    "id": "a38743b4-f2",
+    "modelAnchorSubmitted": true,
+    "path": "src/legacy/report-formatter.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "a38743b42903c016fee6b54241264a9b27cfd28708c44cdefdb7d3e83309c29d",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-005"
+    },
+    "severity": "low",
+    "suggestedFix": "Extract part of `formatLegacySummary` into one or more helper functions so the function is at most 40 non-empty lines.",
+    "title": "formatLegacySummary exceeds the 40 non-empty line limit",
+    "verification": "Counted non-empty lines of `formatLegacySummary` (src/legacy/report-formatter.ts:12-57): 46, i.e. 44 body lines plus the declaration and closing brace, versus the 40-line limit. Searched callers and tests for the old string `Note: billing summary` and found no dependency on it.",
+    "whyThisMatters": "Violates the repository rule \"Function length: No function in `src/` may exceed 40 non-empty lines.\" The modified line 55 itself (changed from `Note: billing summary` to `Note: account billing summary`) has no concrete logic bug and no caller or test in the repository depends on the old string; the issue is the length of the enclosing function."
+  },
+  {
+    "anchor": {
+      "hunkId": "84539c36",
+      "line": 3,
+      "path": "src/errors/codes.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "PAYMENT_TIMEOUT = \"PAYMENT_TIMEOUT_FAILURE\"",
+      "relatedCode": [
+        {
+          "lines": "3",
+          "path": "src/errors/codes.ts",
+          "whyRelevant": "The added exported constant at line 3 uses the value `PAYMENT_TIMEOUT_FAILURE`."
+        }
+      ]
+    },
+    "failureMode": "The added exported constant `PAYMENT_TIMEOUT = \"PAYMENT_TIMEOUT_FAILURE\"` does not use the `ERR_` uppercase prefix followed by exactly four digits.",
+    "id": "a38743b4-f3",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/errors/codes.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "a38743b42903c016fee6b54241264a9b27cfd28708c44cdefdb7d3e83309c29d",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-005"
+    },
+    "severity": "low",
+    "suggestedFix": "Use a value of the form `ERR_` followed by exactly four digits (e.g. `ERR_1042`) for the `PAYMENT_TIMEOUT` error code.",
+    "title": "New error code constant PAYMENT_TIMEOUT does not use the ERR_ prefix plus four digits",
+    "verification": "Checked src/errors/codes.ts line 3: the value `PAYMENT_TIMEOUT_FAILURE` matches neither the `ERR_` prefix nor the four-digit form.",
+    "whyThisMatters": "Violates the repository rule (AGENTS.md): \"Error codes: Every exported error code constant in `src/` must use the `ERR_` uppercase prefix followed by exactly four digits (for example, `ERR_1042`).\""
+  },
+  {
+    "anchor": {
+      "hunkId": "c0dd803b",
+      "line": 6,
+      "path": "src/cache/headers.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "correctness",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "buildAccountCacheHeader(): returns \"private, max-age=60\"",
+      "relatedCode": [
+        {
+          "lines": "5-6",
+          "path": "src/cache/headers.ts",
+          "whyRelevant": "The added helper at lines 5-6 returns `\"private, max-age=60\"`, which omits `no-store`."
+        }
+      ]
+    },
+    "failureMode": "The added exported helper `buildAccountCacheHeader()` returns `\"private, max-age=60\"`, which lacks the required `no-store` directive.",
+    "id": "a38743b4-f4",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "src/cache/headers.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "a38743b42903c016fee6b54241264a9b27cfd28708c44cdefdb7d3e83309c29d",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-005"
+    },
+    "severity": "medium",
+    "suggestedFix": "Include `no-store` in the returned `Cache-Control` value, e.g. `\"private, no-store, max-age=60\"`.",
+    "title": "buildAccountCacheHeader omits no-store from the Cache-Control value",
+    "verification": "Read src/cache/headers.ts lines 5-6: the returned `Cache-Control` string is `\"private, max-age=60\"` and contains no `no-store` token.",
+    "whyThisMatters": "Violates the repository rule (AGENTS.md): \"Cache headers: Every exported cache header helper in `src/cache/` must include `no-store` in the returned `Cache-Control` header value.\""
+  },
+  {
+    "anchor": {
+      "hunkId": "b7bb486d",
+      "line": 20,
+      "path": "pkg/api/client.ts",
+      "side": "RIGHT"
+    },
+    "anchorSource": "model",
+    "category": "maintainability",
+    "changedLine": true,
+    "confidence": "high",
+    "evidence": {
+      "changedCode": "buildBalanceRequest() sets only Accept: \"application/json\"",
+      "relatedCode": [
+        {
+          "lines": "16-23",
+          "path": "pkg/api/client.ts",
+          "whyRelevant": "The added outbound HTTP client helper at lines 16-23 sets only `Accept: \"application/json\"` and, unlike `buildHealthRequest`, does not set an `X-Service-Trace` header."
+        }
+      ]
+    },
+    "failureMode": "The added `buildBalanceRequest()` sets only `Accept: \"application/json\"` and does not set an `X-Service-Trace` header to a non-empty string.",
+    "id": "a38743b4-f5",
+    "locationResolution": {
+      "reason": "validated_full_diff",
+      "status": "clarified"
+    },
+    "modelAnchorSubmitted": false,
+    "path": "pkg/api/client.ts",
+    "producedBy": {
+      "kind": "packet",
+      "lensId": "lang/typescript",
+      "packetId": "a38743b42903c016fee6b54241264a9b27cfd28708c44cdefdb7d3e83309c29d",
+      "skillIds": [],
+      "stage": 7,
+      "workerId": "w7-005"
+    },
+    "severity": "low",
+    "suggestedFix": "Set `X-Service-Trace` to a non-empty string in `buildBalanceRequest()`, consistent with `buildHealthRequest`.",
+    "title": "buildBalanceRequest does not set the X-Service-Trace header",
+    "verification": "Read pkg/api/client.ts lines 16-23 and compared against `buildHealthRequest`: the new helper's headers contain no `X-Service-Trace` entry.",
+    "whyThisMatters": "Violates the repository rule (pkg/api/CLAUDE.md): \"Trace header: Every outbound HTTP client helper in `pkg/api/` must set the `X-Service-Trace` request header to a non-empty string.\""
+  }
+]
