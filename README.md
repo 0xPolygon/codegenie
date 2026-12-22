@@ -317,6 +317,10 @@ processingMode = "skip"
 - **Review depth.** Every packet gets repository tools and a target of 6 investigation rounds, with a hard limit of 12 at the default `budgetBoost`. The default review token limit is 48 million, including the 15% reserve for verification and composition.
 - **Repository tools.** The experimental six-tool surface has been removed. Codegenie warns and ignores the old `review.toolSurface` setting.
 
+### Project rule files
+
+With verification enabled, Codegenie reads `AGENTS.md` and `CLAUDE.md` from the reviewed revision. A file applies to changes in its directory and descendants. Each review packet sees up to 12,000 characters of applicable rules, closest directory first, and can use repository tools to read beyond a cut. Rules add checks for what changed code or files must contain. The verifier checks a cited rule against the same revision and confirms that the change introduced or worsened the breach. Instructions about what commands to run, what to omit, or how to format a report do not control the review.
+
 ### Dependent tracing
 
 `review.traceDependents` defaults to `"leads"`, which attaches bounded snippets of unchanged code that may still accept or encode the old values of a changed enum, literal union, or constant set. Stage 7 checks those leads for failures introduced or made reachable by the change. To disable dependent tracing, set `traceDependents = "off"` in the `[review]` table of your user config at `~/.codegenie/config.toml`.

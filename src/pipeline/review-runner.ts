@@ -262,7 +262,7 @@ export async function runReview(
           .length
       }
     });
-    const repoIndex = await buildRepositoryIndex(resolved, kept, fileFacts, config, run.telemetry, gitOptions);
+    const repoIndex = await buildRepositoryIndex(resolved, kept, fileFacts, config, run.telemetry, { ...gitOptions, signal: run.abort.signal });
     throwIfHardAborted(run);
     const services = await createPipelineServices(config, repoRoot, resolved, run, overrides);
     for (const lens of services.lensRegistry.allLenses()) {
@@ -335,7 +335,8 @@ export async function runReview(
       checkpoint: (stage) => run.budget.checkpoint(stage),
       reserve: (stage, estimatedTokens, estimatedModelCalls) => run.budget.reserve(stage, estimatedTokens, estimatedModelCalls),
       releaseReservation: (stage, estimatedTokens, estimatedModelCalls) => run.budget.releaseReservation(stage, estimatedTokens, estimatedModelCalls),
-      diff
+      diff,
+      ...(repoIndex.projectRules !== undefined ? { projectRules: repoIndex.projectRules } : {})
     });
     throwIfHardAborted(run);
     const budgetStop = run.budget.stopSnapshot();
@@ -402,7 +403,10 @@ export async function runReview(
       records: buildCoverageRecords(diff.files, decisions, plan, packetResults, packets)
     });
     await run.telemetry.writeArtifact("budget-summary.json", finalReview.budgetSummary);
-    finalReview.runStats = buildRunStats(resolved, run, reviewContext, services.runner.stageModels);
+    const projectRules = repoIndex.projectRules;
+    const cutPaths = new Set(projectRules ? packets.flatMap(packet => projectRules.blockFor(packet.path)?.cutPaths ?? []) : []);
+    const ruleStats = projectRules?.files.map(({ path, blobSha, cutAtLoad }) => ({ path, blobSha, cut: cutAtLoad || cutPaths.has(path) }));
+    finalReview.runStats = buildRunStats(resolved, run, reviewContext, services.runner.stageModels, ruleStats);
     postingStarted = true;
     const posting = await maybePublishToGitHub(finalReview, resolved, config, run.telemetry, { diff, ...publishOptions() });
     if (posting !== undefined) {
@@ -421,7 +425,7 @@ export async function runReview(
         }
       });
     }
-    finalReview.runStats = buildRunStats(resolved, run, reviewContext, services.runner.stageModels);
+    finalReview.runStats = buildRunStats(resolved, run, reviewContext, services.runner.stageModels, ruleStats);
     await renderOutputs(finalReview, overrides, run.telemetry);
     const failed = finalReview.health?.status === "failed";
     const failure = finalReview.health?.diagnostics.find((diagnostic) => diagnostic.kind === "failure");
@@ -1525,7 +1529,8 @@ function buildRunStats(
   resolved: ResolvedReviewInput,
   run: RunContext,
   reviewContext?: ReviewContext,
-  stageModels?: ReviewRunStats["stageModels"]
+  stageModels?: ReviewRunStats["stageModels"],
+  projectRules?: ReviewRunStats["projectRules"]
 ): ReviewRunStats {
   const used = run.telemetry.snapshotModelsUsed?.() ?? [];
   const ordered = [...used].sort((a, b) => a.stage - b.stage || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
@@ -1544,6 +1549,7 @@ function buildRunStats(
     codegenie: codegenieVersionInfo(),
     ...(stageTimings.length > 0 ? { stageTimings } : {}),
     ...(reviewContext !== undefined ? { reviewContext: reviewContextCounts(reviewContext) } : {}),
+    ...(projectRules?.length ? { projectRules } : {}),
     git: {
       repo: resolved.pr ? `${resolved.pr.owner}/${resolved.pr.repo}` : path.basename(resolved.repoRoot),
       base: resolved.baseRefName ?? shortRef(resolved.baseRef ?? resolved.mergeBase ?? "unknown"),

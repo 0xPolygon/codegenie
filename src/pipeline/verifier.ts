@@ -1,3 +1,4 @@
+import { citedProjectRulePaths, parseRuleCitation, type ProjectRules } from "../repo/project-rules.js";
 import { reviewDiagnostic, unresolvedToolDiagnostic } from "../util/review-health.js";
 import { assessFinalSuggestions, suggestionAssessment } from "./suggestion-assessment.js";
 import { selectVerifierSourceEvidence } from "./source-evidence.js";
@@ -60,6 +61,7 @@ type VerifyOptions = {
   reserve?: (stage: ReviewStage, estimatedTokens: number, estimatedModelCalls?: number) => "ok" | "exhausted";
   releaseReservation?: (stage: ReviewStage, estimatedTokens: number, estimatedModelCalls?: number) => void;
   diff?: UnifiedDiff;
+  projectRules?: ProjectRules;
 };
 
 type VerificationLane = "standard" | "evidence_resolution";
@@ -633,13 +635,18 @@ async function verifyCandidate(
       ...(language !== undefined ? { language } : {})
     }
   });
+  const citation = parseRuleCitation(projectRuleClaims(candidate));
+  const ruleBlock = citation ? opts.projectRules?.blockFor(candidate.anchor?.path ?? candidate.path) : undefined;
   const prompt = opts.promptBuilder.buildVerifierPrompt({
     candidate,
     originContext: verificationOriginContext(packet),
     collectedSourceEvidence: selectVerifierSourceEvidence(candidate, packetResults),
     hunksText: findingDiffContext(opts.diff, [candidate.anchor?.path ?? candidate.path], candidate.anchor?.hunkId) || packet?.hunks.map((hunk) => hunk.contentWithLineNumbers).join("\n\n") || "",
     ...(packet?.intentSignals !== undefined ? { intentSignals: packet.intentSignals } : {}),
-    skills
+    skills,
+    ...(citation ? (ruleBlock?.paths.includes(citation.path)
+      ? { projectRules: ruleBlock.text }
+      : { ruleCitationDoesNotApply: true }) : {})
   });
   let toolResults: import("../llm/llm-runner.js").LlmToolResultSummary[] = [];
   const submitted = await runVerifierStructured(candidate, packet, prompt, tools, config, { ...opts, onToolResults: results => { toolResults = results; } }, workerId, telemetry, runtimeStats);
@@ -669,6 +676,25 @@ async function verifyCandidate(
     ...(normalized.behaviorChange !== undefined ? { behaviorChange: normalized.behaviorChange } : {}),
     ...(normalized.intentEvidence !== undefined ? { intentEvidence: normalized.intentEvidence } : {})
   };
+  if (verdict.verdict === "keep" || verdict.verdict === "revise") {
+    const rulePaths = citedProjectRulePaths(projectRuleClaims(verdict.finalFinding ?? candidate));
+    if (rulePaths.length > 0) {
+      const final = applyVerificationVerdict(candidate, verdict);
+      const path = final.anchor?.path ?? final.path;
+      const applies = opts.projectRules?.blockFor(path)?.paths;
+      const rejectedPath = rulePaths.find(rulePath => !applies?.includes(rulePath));
+      if (rejectedPath !== undefined) {
+        telemetry.event({
+          stage: 9, level: "info", message: "project_rule_scope_rejected", file: path, workerId,
+          data: { candidateId: candidate.id, rulePath: rejectedPath }
+        });
+        return {
+          candidateId: candidate.id, verdict: "reject", reason: "project rule does not apply to the final location",
+          requiredEvidencePresent: false, falsePositiveRisk: "high"
+        };
+      }
+    }
+  }
   if (verdict.unresolvedConcern && !verdict.diagnostic) {
     const diagnostic = unresolvedToolDiagnostic(9, toolResults, candidate.id);
     if (diagnostic) verdict.diagnostic = diagnostic;
@@ -707,6 +733,10 @@ async function verifyCandidate(
     return { ...verdict, severityRevision };
   }
   return verdict;
+}
+
+function projectRuleClaims(candidate: CandidateFinding): string {
+  return [candidate.title, candidate.failureMode, candidate.whyThisMatters, candidate.verification].join("\n");
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2, critical: 3 };

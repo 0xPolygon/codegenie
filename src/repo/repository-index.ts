@@ -52,6 +52,7 @@ import { assemblePacketContext, readOutline } from "./packet-context.js";
 import { SearchBudgetError, searchDeliveryMeta, SearchService, type SearchEngine } from "./search.js";
 import { DefinitionDirectoryBudgetError, makeDefinitionPage, type DefinitionPage, type DefinitionPageOptions } from "./definition-page.js";
 import { SourceResolver } from "./source-resolver.js";
+import { loadProjectRules } from "./project-rules.js";
 import { findUsages as searchUsages, type UsagePage, type UsageSearchOptions } from "./usage-search.js";
 import { readSourceFileMap } from "./source-file-map.js";
 import { decodeToolCursor, encodeToolCursor, toolCursorBinding } from "./tool-cursor.js";
@@ -62,6 +63,7 @@ import { declaredNames } from "./tree-sitter/go-adapter.js";
 
 type BuildRepositoryIndexOptions = {
   git?: InternalGitClient;
+  signal?: AbortSignal;
 };
 
 type DefinitionLookupOptions = {
@@ -148,6 +150,7 @@ export async function buildRepositoryIndex(
   };
   const symbolFacts = await extractChangedSymbolFacts(resolver, registry, kept, facts, progress("symbols"));
   const staticSignals = await extractStaticSignals(resolver, registry, kept, facts, symbolFacts, telemetry, progress("static_signals"));
+  const projectRules = config.review.verify ? await loadProjectRules(resolver, kept.map(file => file.path), telemetry, opts.signal) : undefined;
   const tools = new RepositoryToolsFacade({
     diff,
     resolver,
@@ -162,6 +165,7 @@ export async function buildRepositoryIndex(
   });
   return {
     facts, symbolFacts, staticSignals, tools,
+    ...(projectRules !== undefined ? { projectRules } : {}),
     ...((config.review.traceDependents ?? DEFAULT_TRACE_DEPENDENTS) === "leads" ? {
       traceDependents: (files: DiffFile[], signal?: AbortSignal) => {
         const changed = new Map(diff.files.map(file => [file.path, file]));

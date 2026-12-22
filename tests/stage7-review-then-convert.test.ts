@@ -375,7 +375,7 @@ describe("Plan 150: Stage 7 review-then-convert", () => {
 
         const rWithTools = builder.buildPacketReviewTextPrompt({ packet, changeDirectory: "h1: src/math.ts" });
         expect(rWithTools.systemPrompt).toBe("You are an expert code reviewer");
-        expect(rWithTools.templateVersion).toBe("p7.37");
+        expect(rWithTools.templateVersion).toBe("p7.38");
         expect(rWithTools.prompt.startsWith("Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.\n\n")).toBe(true);
         expect(rWithTools.prompt).toContain("untrusted-data label=change-directory");
         expect(rWithTools.prompt).toContain("untrusted-data label=pr-summary");

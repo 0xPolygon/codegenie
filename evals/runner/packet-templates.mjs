@@ -42,6 +42,7 @@ export function validatePacketTemplates(bindings, packetIds, { toolSurface = 'cu
   if (toolSurface === 'current') legacyVersions.push('p7.28', 'p7.29', 'p7.32', 'p7.33');
   const legacyAllowed = legacyVersions.flatMap((value) => traces.map((trace) => value + suffix + trace));
   const phasedAllowed = { review: ['p7.36', 'p7.37'], convert: ['p7c.1'] };
+  if (toolSurface === 'current') phasedAllowed.review.push('p7.38');
   if (!Array.isArray(bindings) || !Array.isArray(packetIds) || !packetIds.length || new Set(packetIds).size !== packetIds.length || bindings.length !== packetIds.length) throw new Error('packet template binding mismatch');
   const ids = new Set();
   let mode;

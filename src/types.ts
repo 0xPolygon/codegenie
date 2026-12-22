@@ -611,6 +611,7 @@ export type ReviewPacket = {
   prSummary: string;
   intentText?: string;
   reviewerHints?: string;
+  projectRules?: string;
   intentSignals?: IntentSignals;
   path: string;
   oldPath?: string;
@@ -751,6 +752,7 @@ export type RepositoryIndex = {
   symbolFacts: HunkSymbolFacts[];
   staticSignals: StaticSignal[];
   tools: RepositoryTools;
+  projectRules?: import("./repo/project-rules.js").ProjectRules;
   traceDependents?: (files: DiffFile[], signal?: AbortSignal) => Promise<import("./repo/dependents.js").DependentTrace>;
 };
 
@@ -1052,6 +1054,7 @@ export type PostingPlan = {
 export type ReviewRunStats = {
   usedModels?: Array<{ provider: string; id: string }>;
   reviewContext?: { descriptionChars?: number; hintsChars?: number };
+  projectRules?: Array<{ path: string; blobSha: string; cut: boolean }>;
   stageModels?: Partial<Record<"review" | "verify" | "compose", { provider: string; id: string; reasoning: ReasoningLevel }>>;
   model?: {
     provider?: string;

@@ -98,7 +98,7 @@ it("pins lean Stage 7 with tracing off, Stage 9 and submit schema renders", asyn
   const offConfig: CodegenieConfig = { ...defaultConfig, review: { ...defaultConfig.review, traceDependents: "off" } };
   templates["cache"] = reviewCacheFingerprint(offConfig, target, "registry");
   templates["submit_review"] = sha256Hex(JSON.stringify(SubmitPacketReviewSchema));
-  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"1706f96875506c497ff37f27c9ed07f5ea9399f9ce517a870f1cd15b7ace5cad"`);
+  expect(sha256Hex(JSON.stringify(templates))).toMatchInlineSnapshot(`"92af3e7148a1a660b5185ec72ef74843423b0d159f8ee1ba64dd19fcf900d12f"`);
 });
 
 it("qualifies the default leads and explicit off prompt and cache contracts", () => {
@@ -121,7 +121,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
       expect(sha256Hex(noLeads.prompt)).toBe(sha256Hex(off.prompt));
     }
     const lead = builder.buildPacketReviewTextPrompt({ packet: input });
-    expect(lead.templateVersion).toBe("p7.37");
+    expect(lead.templateVersion).toBe("p7.38");
     expect(lead.prompt).not.toContain("candidateDependents are unverified leads");
     const packetBlock = lead.prompt.match(/````untrusted-data label=review-hunks\n([\s\S]+?)\n````/u)![1]!;
     expect(JSON.parse(packetBlock).candidateDependents).toEqual([{
@@ -138,7 +138,7 @@ it("qualifies the default leads and explicit off prompt and cache contracts", ()
   expect(reviewCacheFingerprint({ ...defaultConfig, review: { ...review, traceDependents: "off" } }, target, "registry")).not.toBe(
     reviewCacheFingerprint(defaultConfig, target, "registry")
   );
-  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"2f0a4961910d8fc3620eff8a8812a08b8781e561d086bd5b879ac5c2195bad3c"`);
+  expect(sha256Hex(JSON.stringify(enabled))).toMatchInlineSnapshot(`"955a2b6bcaf90db729045240eb559b4b624de3252c6254aa8d6d57580da51408"`);
 });
 
 it("preserves the submit example in full-payload compact repair", async () => {
@@ -4163,7 +4163,7 @@ describe("phase 5 pipeline regressions", () => {
       })
     }));
     const built = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet });
-    expect(built.templateVersion).toBe("p7.37");
+    expect(built.templateVersion).toBe("p7.38");
     expect(built.prompt).toContain("Context loss: some patch text was omitted");
     expect(built.prompt).toContain("read_diff_blocks using packetId");
     expect(extractPromptJson<ReviewPacket>(built.prompt, "review-hunks")?.hunks[0]?.omittedChangedRanges).toEqual({ old: [], new: [[1, 1]] });
@@ -5781,7 +5781,7 @@ describe("phase 5 pipeline regressions", () => {
     });
 
     expect(built.systemPrompt).toBe("You are an expert code reviewer");
-    expect(built.templateVersion).toBe("p7.37");
+    expect(built.templateVersion).toBe("p7.38");
     expect(built.prompt).toContain("Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.");
     expect(built.prompt).toContain("Answer in plain text.");
     expect(built.prompt).toContain("Use the repository read tools if helpful, then give your final review in plain text.");
@@ -5940,7 +5940,7 @@ describe("phase 5 pipeline regressions", () => {
     for (const input of [packet, simple]) {
       const { prompt, templateVersion, systemPrompt } = createPromptBuilder(fakeLensRegistry()).buildPacketReviewTextPrompt({ packet: input, changeDirectory: "app.ts h1" });
       expect(systemPrompt).toBe("You are an expert code reviewer");
-      expect(templateVersion).toBe("p7.37");
+      expect(templateVersion).toBe("p7.38");
       expect(prompt).toContain("Review the assigned hunks in this change. List concrete bugs in them or caused by them, with file:line and why.");
       expect(prompt).toContain("Answer in plain text.");
       expect(prompt.includes("Use the repository read tools if helpful, then give your final review in plain text.")).toBe(input === packet);
@@ -5980,7 +5980,7 @@ describe("phase 5 pipeline regressions", () => {
     expect(result?.reviewStatus).toBe("no_findings");
     expect(result?.followUpHints[0]?.question).toContain("sibling update");
     expect(directory).toHaveBeenCalledWith(["h1"], hasTools);
-    expect(capturedReview?.templateVersion).toBe("p7.37");
+    expect(capturedReview?.templateVersion).toBe("p7.38");
     expect(capturedReview?.systemPrompt).toBe("You are an expert code reviewer");
     expect(capturedReview?.toolBudget).toEqual(packet.toolBudget);
     expect(capturedReview?.telemetryContext?.stage7Phase).toBe("review");
@@ -14538,7 +14538,7 @@ function fakeTools(readText = ""): RepositoryTools {
 
 function fakePromptBuilder() {
   return {
-    buildPacketReviewTextPrompt: () => ({ systemPrompt: "You are an expert code reviewer", prompt: "", templateVersion: "p7.37", untrustedBlockCount: 0 }),
+    buildPacketReviewTextPrompt: () => ({ systemPrompt: "You are an expert code reviewer", prompt: "", templateVersion: "p7.38", untrustedBlockCount: 0 }),
     buildPacketConvertPrompt: () => ({ systemPrompt: "Convert the review below into submit_review.", prompt: "", templateVersion: "p7c.1", untrustedBlockCount: 2 }),
     buildVerifierPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 }),
     buildComposerPrompt: () => ({ prompt: "", templateVersion: "test", untrustedBlockCount: 0 })
