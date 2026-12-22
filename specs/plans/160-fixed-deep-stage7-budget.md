@@ -103,7 +103,7 @@ What the rule can and cannot do:
 - Plan 159's no-planner arm fails it (25 known bugs). Any pair of the three stored master runs passes it.
 - It cannot tell a real loss of up to 8 known bugs from noise. The important line alone is weak: Plan 159's no-planner arm would pass it.
 - The unsupported line can pass a count above every stored master run, for example 25 against an A of 16. Operator accepted that risk (5287) and reads the unsupported count of the other 114 packets before any Opus spend. If most of B's extra findings there are wrong, the budget on those packets comes down first.
-- An arm equal to master can still miss a floor. If the stored runs were interchangeable draws without ties, a fourth would fall below the lowest of three about one time in four. They come from three different master commits, so that is a rough guide and not a measured rate.
+- An arm equal to master can still miss a floor. If the stored runs were interchangeable draws without ties, a fourth would fall below the lowest of three about one time in four. The counts can tie, so this is a rough guide.
 - If B misses one line by 3 or fewer, operator may order one more paired draw. The rule then applies to the two-draw means.
 
 A pass does not merge the change. It makes B the candidate for the small Opus check, which operator decides with the projected cost in hand. A fail closes Plan 160 and the planner stays.
