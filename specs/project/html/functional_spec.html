@@ -1,15 +1,19 @@
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" lang xml:lang>
+<html xmlns="http://www.w3.org/1999/xhtml">
 <head>
   <meta charset="utf-8" />
-  <meta name="generator" content="pandoc" />
+  <meta name="generator" content="pandoc 3.11" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
   <title>functional_spec</title>
   <style>
-code{white-space: pre-wrap;}
+
 span.smallcaps{font-variant: small-caps;}
-div.columns{display: flex; gap: min(4vw, 1.5em);}
-div.column{flex: auto; overflow-x: auto;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 
 ul.task-list[class]{list-style: none;}
@@ -19,7 +23,6 @@ width: 0.8em;
 margin: 0 0.8em 0.2em -1.6em;
 vertical-align: middle;
 }
-.display.math{display: block; text-align: center; margin: 0.5rem auto;}
 
 html { -webkit-text-size-adjust: 100%; }
 pre > code.sourceCode { white-space: pre; position: relative; }
@@ -239,11 +242,11 @@ resolved base itself, or no base branch can be resolved, codegenie
 should fail with a clear error asking for an explicit review target.</p>
 <p><code>--staged</code> compares HEAD to the index.
 <code>--uncommitted</code> compares HEAD to a tracked working-tree
-snapshot, including staged and unstaged changes. Each flag is a standalone
-target without GitHub posting. On an unborn branch both use an empty base.
-The working-tree mode reports the number of omitted nonignored untracked
-files. <code>git add -N &lt;path&gt;</code> makes a new file eligible for
-this mode.</p>
+snapshot, including staged and unstaged changes. Each flag is a
+standalone target without GitHub posting. On an unborn branch both use
+an empty base. The working-tree mode reports the number of omitted
+nonignored untracked files. <code>git add -N &lt;path&gt;</code> makes a
+new file eligible for this mode.</p>
 <p>Common review options:</p>
 <div class="sourceCode" id="cb3"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> review <span class="at">--lens</span> <span class="op">&lt;</span>lens-name<span class="op">&gt;</span> [--lens <span class="op">&lt;</span>lens-name<span class="op">&gt;</span> ...]</span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> review <span class="at">--provider</span> <span class="op">&lt;</span>provider<span class="op">&gt;</span></span>
@@ -252,9 +255,9 @@ this mode.</p>
 <span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> review <span class="at">--format</span> markdown<span class="kw">|</span><span class="ex">json</span></span>
 <span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> review <span class="at">--ci</span></span>
 <span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> review <span class="at">--no-progress</span></span></code></pre></div>
-<p>Codegenie runs one review mode using the budgets, close nudge and
-planner input that plan 128 measured as <code>normal</code>. When
-upgrading from 0.9.0, remove <code>--depth</code> from CLI invocations,
+<p>Codegenie runs one review mode using the budgets and close nudge that
+plan 128 measured as <code>normal</code>. When upgrading from 0.9.0,
+remove <code>--depth</code> from CLI invocations,
 <code>review.depth</code> from TOML and eval cases, and
 <code>depth</code> from GitHub Action inputs. A legacy
 <code>defaultDepth</code> in provider <code>settings.json</code> is
@@ -262,8 +265,8 @@ silently ignored and dropped on the next save.</p>
 <p><code>--lens</code> restricts the run to the named lenses and may be
 repeated. It overrides the config-enabled lens set for the run, and it
 may explicitly enable a lens that is disabled by default, such as a
-lint/style lens. The planner still decides which of the selected lenses
-apply to each hunk.</p>
+lint/style lens. The deterministic plan assigns every selected lens that
+fits a hunk’s file.</p>
 <p><code>--format</code> selects the stdout output format. The default
 is <code>markdown</code>. <code>json</code> prints the final review
 object instead of the Markdown report.</p>
@@ -319,7 +322,7 @@ fail clearly when they cannot be fetched.</li>
 messages/descriptions, and unified diff from local git whenever
 possible.</li>
 <li>Include commit titles and commit descriptions across the reviewed
-range as planner input.</li>
+range for the declared intent and intent signals.</li>
 <li>Use the local repository for source inspection, diff mapping, and
 repository tooling, with source reads resolved against the reviewed
 base/head revisions through git plumbing.</li>
@@ -349,7 +352,7 @@ head.</li>
 the user to pass <code>--base</code> or configure the default base
 branch.</li>
 <li>Collect commit titles and commit descriptions across the reviewed
-range as planner input.</li>
+range for the declared intent and intent signals.</li>
 <li>Prefer merge-base semantics for branch review so the reviewed diff
 matches pull-request-style changes.</li>
 <li>Prefer branch interpretation for a single positional target that
@@ -379,7 +382,8 @@ missing.</li>
 <li>Diff <code>mergeBase..head</code> so the output matches
 pull-request-style changes from base to head.</li>
 <li>Collect commit titles and commit descriptions across
-<code>mergeBase..head</code> as planner input.</li>
+<code>mergeBase..head</code> for the declared intent and intent
+signals.</li>
 <li>Treat this as distinct from one-commit review:
 <code>codegenie review &lt;commit&gt;</code> reviews that single commit
 against its first parent, while <code>&lt;base&gt;...&lt;head&gt;</code>
@@ -397,7 +401,7 @@ the changes introduced by that commit.</li>
 <li>With two commits, review the range from the first commit to the
 second commit.</li>
 <li>Collect commit titles and commit descriptions across the reviewed
-commit or range as planner input.</li>
+commit or range for the declared intent and intent signals.</li>
 <li>Do not attempt to post GitHub comments in v1 from commit or
 commit-range mode.</li>
 </ul>
@@ -449,19 +453,20 @@ existing nonzero exit semantics.</li>
 <code>--post-github-comments</code> flag; the status comment is enabled
 only by this entrypoint. Repo-resident config can enable neither.</li>
 <li>The workflow can supply <code>stage-models</code> alongside
-<code>model</code>. It is a map of <code>plan</code>, <code>review</code>,
-<code>verify</code>, and <code>compose</code> to optional <code>model</code>
-and <code>reasoning</code> fields. Missing fields inherit the global
-selection. An authorized comment that selects an alias applies that
-alias’s selection to every stage and logs that the stage map was
-skipped. The generic key check includes explicit stage models alongside
-the global default and all aliases.</li>
+<code>model</code>. It is a map of <code>review</code>,
+<code>verify</code>, and <code>compose</code> to optional
+<code>model</code> and <code>reasoning</code> fields. Missing fields
+inherit the global selection. A <code>plan</code> entry is accepted and
+ignored with one warning. An authorized comment that selects an alias
+applies that alias’s selection to every stage and logs that the stage
+map was skipped. The generic key check includes explicit stage models
+alongside the global default and all aliases.</li>
 <li>The global <code>model</code> is a workflow alias or a
 <code>provider/model[:reasoning]</code> spec. Reasoning defaults to
 <code>high</code>, and a suffix outside the reasoning vocabulary stays
 in the model ID. <code>llm-api-key</code> or <code>LLM_API_KEY</code>
-takes precedence over the credential env var it targets. With no
-generic key, provider-native credentials apply.</li>
+takes precedence over the credential env var it targets. With no generic
+key, provider-native credentials apply.</li>
 <li>Telemetry remains disabled by default. Gate decisions and bounded
 terminal lifecycle/status counters are logged in CI. Terminal
 pre/post-cap body sizes are UTF-8 byte counts over the complete
@@ -539,7 +544,8 @@ in v1):</p>
 <code>provider config set-*</code> commands write
 <code>settings.json</code>.</p>
 <p>If no authenticated model can be resolved, codegenie should fail
-before Stage 5 with a clear <code>config_error</code>, for example:
+before any model call with a clear <code>config_error</code>, for
+example:
 <code>no authenticated provider model is available; run: codegenie provider login &lt;provider&gt;</code>.</p>
 <h2 id="review-pipeline">Review Pipeline</h2>
 <p>codegenie should use a staged review pipeline:</p>
@@ -550,7 +556,7 @@ before Stage 5 with a clear <code>config_error</code>, for example:
 mode, package root, test/generated/vendor/lock/binary status, configured
 labels, and configured priority.</li>
 <li>Build syntax-aware changed-symbol information where supported.</li>
-<li>Run the planning pass.</li>
+<li>Build the deterministic review plan.</li>
 <li>Build compact review packets per hunk or file.</li>
 <li>Run selected lenses on relevant packets, with bounded parallelism
 where packets can be reviewed independently.</li>
@@ -567,10 +573,9 @@ is six phases: Inventory (stages 1-4), Plan (5), Review (6-7), Verify
 (9), Compose (10), Publish (11). Stage 8 was deleted in #114.</p>
 <p>The unit of candidate review is the changed hunk or file. The unit of
 understanding is the affected system.</p>
-<p>The planner should choose coverage and lenses based on language,
-changed symbols, touched subsystems, tests touched or missing,
-configured labels/priorities, and the actual diff content. It should not
-run every lens on every hunk by default.</p>
+<p>The deterministic plan sets coverage from configured file priority
+and assigns the lenses that fit each file. Stage 6 prunes low-value
+lenses per packet, so a hunk does not run every lens by default.</p>
 <p>The v1 pipeline should remain useful even when syntax intelligence is
 incomplete. Basic diff parsing, file filtering, file classification,
 seed context, selected lenses, structured findings, verification,
@@ -624,8 +629,8 @@ skip rules.</li>
 </ul>
 <p>Filtering decisions must be recorded in telemetry and surfaced in
 coverage summaries when they affect review completeness. Filtered files
-should not produce candidate findings, but their counts and paths may
-still be visible to the planner as review-scope facts.</p>
+should not produce candidate findings, but their counts and paths stay
+recorded in the review dossier as review-scope facts.</p>
 <p>Deleted reviewable source, test, config, migration, or documentation
 files should remain in scope by default. Preserve their old paths and
 line numbers for reviewing removed behavior. If deleted-file context
@@ -636,7 +641,7 @@ it was reviewed normally.</p>
 <p>File classification should be deterministic, narrow, and auditable by
 default. It should not require an LLM. The classifier runs on kept files
 only — skip decisions already happened in Stage 2 — and produces
-processing facts for the planner; it does not produce findings and
+processing facts for later stages; it does not produce findings and
 should not try to infer business risk from a built-in keyword
 taxonomy.</p>
 <p>Each kept file should receive a processing mode:</p>
@@ -666,7 +671,7 @@ configured label.</li>
 </ul>
 <p>The core classifier should not ship with hardcoded domain/risk
 keyword lists such as payments, auth, routes, or database. Those
-concerns belong in the planner’s model reasoning, language/static
+concerns belong in the reviewer’s model reasoning, language/static
 signals, bundled or repo-owned skills, and explicit project
 configuration.</p>
 <p><code>codegenie.toml</code> should allow teams to define path-based
@@ -674,16 +679,16 @@ handling rules. For example, a team can mark
 <code>lib/payments/**</code> as <code>critical</code>, attach labels
 such as <code>payments</code> and <code>critical-path</code>, force
 whole-file or per-hunk review, or skip generated folders. Configured
-rules should be recorded in telemetry and used by the planner, but the
-labels are user-provided facts rather than codegenie-inferred risk
+rules should be recorded in telemetry and used by the review plan, but
+the labels are user-provided facts rather than codegenie-inferred risk
 truth.</p>
 <h2 id="stage-4-syntax-aware-changed-symbol-extraction">Stage 4:
 Syntax-Aware Changed-Symbol Extraction</h2>
 <p>Changed-symbol extraction must be deterministic in v1. It should not
 call the LLM. It parses changed files locally, maps changed hunk lines
-to enclosing symbols, and emits compact per-hunk metadata for the
-planner and packet builder. The goal is to reduce token waste and
-improve review targeting, not to perform semantic proof.</p>
+to enclosing symbols, and emits compact per-hunk metadata for the packet
+builder. The goal is to reduce token waste and improve review targeting,
+not to perform semantic proof.</p>
 <p>Stage 4 should use tree-sitter where a grammar is available and fall
 back to simple line or regex-based detection when parsing is
 unavailable. Parser gaps should degrade the quality of packet context,
@@ -757,8 +762,8 @@ detection. The full TypeScript schema is defined in
 <p>Static signals are deterministic hints produced by syntax, diff, or
 language-specific checks. They are not findings and must not be
 published directly.</p>
-<p>Static signals should help the planner and reviewers notice patterns
-worth investigating, such as deleted tests, exported API changes,
+<p>Static signals should help reviewers notice patterns worth
+investigating, such as deleted tests, exported API changes,
 context/lifecycle-sensitive code, concurrency primitives, migration
 files, ignored errors, resource cleanup patterns, or configured critical
 paths. They should be conservative, traceable, and cheap to compute.</p>
@@ -779,53 +784,33 @@ Future Consideration.</p>
 <p>The LLM decides whether a signal matters in the context of the PR. A
 static signal without reviewer and verifier evidence is not a candidate
 finding.</p>
-<h2 id="stage-5-pr-scout-planning-pass">Stage 5: PR Scout / Planning
-Pass</h2>
-<p>The planning pass is the first LLM reasoning stage, but it is not a
-review pass and must not produce publishable findings.</p>
-<p>V1 planner input should be a compact deterministic dossier: PR
-metadata, commit messages, changed file inventory, file processing
-facts, the fixed review-mode label (<code>normal</code>), configured
-labels/priorities, hunk ranges, <code>HunkSymbolFacts</code>, changed
-symbol summaries, touched tests, static signals, and available
-lenses.</p>
-<p>The planner should explicitly build a diff understanding before
-assigning coverage and lenses. It should distinguish declared intent
-from inferred behavior:</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> DiffUnderstanding <span class="op">=</span> {</span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>  declaredIntent<span class="op">:</span> <span class="dt">string</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>  inferredBehavior<span class="op">:</span> <span class="dt">string</span></span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div>
-<p>Declared intent comes from PR title/body, commit titles/descriptions,
-and branch names when useful. Inferred behavior comes from the changed
-files, changed symbols, tests, static signals, and diff summary.</p>
-<p>The v1 planner should not receive repository exploration tools by
-default. If it cannot decide from the dossier, it should mark
-uncertainty and schedule deeper hunk/file review rather than opening
-files itself.</p>
-<p>Planner output should include the diff understanding, risk areas,
-targeted per-hunk coverage overrides, selected lenses, and
-partial-review disclosure when needed. The planner is not required to
-emit one coverage decision for every hunk; omitted reviewable hunks
-receive deterministic <code>normal</code> coverage with default
-core/language lenses in Stage 6.</p>
+<h2 id="stage-5-deterministic-review-plan">Stage 5: Deterministic Review
+Plan</h2>
+<p>Stage 5 makes no model call. Code builds a compact dossier and
+derives the review plan from it. It produces no findings.</p>
+<p>The dossier holds PR metadata, commit messages, the requester’s
+description, intent signals, changed file inventory, file processing
+facts, configured labels/priorities, hunk ranges,
+<code>HunkSymbolFacts</code>, changed symbol summaries, touched tests,
+static signals, and available lenses.</p>
+<p>The plan contains:</p>
+<ul>
+<li><strong>Declared intent:</strong> the PR title, or the first commit
+title when there is no PR. Later stages also receive the dossier’s
+intent signals.</li>
+<li><strong>One coverage decision per hunk:</strong> <code>deep</code>
+in files configured <code>critical</code> or <code>high</code> priority,
+and <code>normal</code> elsewhere.</li>
+<li><strong>Lenses:</strong> all enabled core lenses, the file’s
+language lens, and every enabled custom lens that is language-neutral,
+lists no languages, or lists the file’s language.</li>
+</ul>
+<p>The deterministic file filter owns exclusions. Every hunk in a kept
+file is planned and eligible for packet review. When no enabled lens
+fits a file, Stage 6 falls back to the core and language lenses and
+records the reason in telemetry.</p>
 <p>Findings claiming the implementation contradicts its declared intent
 must cite both the intent evidence and the changed-code behavior.</p>
-<p>The planner should also identify where surrounding-code inspection
-matters. It should not broadly read files itself by default; instead it
-should name the hunks, symbols, files, tests, or existing patterns that
-later stages should inspect. Examples include sibling methods that
-establish a consistency pattern, call sites affected by a changed API,
-tests for the changed behavior, or nearby lifecycle/resource-management
-code.</p>
-<p>The deterministic file filter owns exclusions. Every hunk in a kept
-file is eligible for packet review.</p>
-<p>The planner ranks attention with <code>light</code>,
-<code>normal</code>, or <code>deep</code> coverage and may suggest
-lenses and context hints for specific hunks. Later stages may validate
-malformed planner output or apply deterministic default coverage to
-omitted hunks, but they should not become independent risk
-classifiers.</p>
 <p>Budgets follow each packet’s coverage and profile; there is no
 run-level depth (#129). Deterministic file exclusions always apply.</p>
 <h2 id="large-review-handling">Large Review Handling</h2>
@@ -838,29 +823,20 @@ languages, file processing facts, tests, generated files, configured
 labels/priorities, and any available changed symbols or static signals.
 The inventory is always complete even when model context is
 limited.</li>
-<li>Compact the planner dossier deterministically when it exceeds the
-planner budget: summarize per directory/package instead of per hunk, and
-record omitted detail with counts and reasons.</li>
-<li>If even the compacted dossier does not fit, split the inventory
-deterministically by package/directory and run the same planner prompt
-once per chunk, mechanically concatenating the per-hunk decisions. There
-is no meta-planner and no model-driven grouping in v1.</li>
+<li>Plan every hunk deterministically. The plan never enters a model
+context, so its size does not limit the review.</li>
+<li>Review the hunks in bounded packets.</li>
 </ol>
-<p>Hierarchical planning — compact group summaries, per-group
-sub-planners, and a meta-planner that merges group plans — is deferred
-(see Future Considerations) until telemetry shows chunked planning
-degrading plan quality on real reviews.</p>
-<p>Every changed hunk should receive an explicit coverage decision:</p>
+<p>Every changed hunk receives an explicit coverage decision:</p>
 <ul>
-<li><code>deep</code> for changes with strong risk evidence, such as
-configured critical paths, exported API/interface changes, migrations,
-lifecycle/concurrency-sensitive code identified by symbols or skills, or
-planner-inferred risks backed by concrete diff evidence.</li>
-<li><code>normal</code> for ordinary application logic.</li>
-<li><code>light</code> for low-risk or mostly mechanical changes.</li>
-<li><code>skip</code> for generated, vendored, or irrelevant changes,
+<li><code>deep</code> in files configured <code>critical</code> or
+<code>high</code> priority.</li>
+<li><code>normal</code> for everything else that is kept.</li>
+<li><code>skip</code> for files excluded by the deterministic filter,
 with a reason.</li>
 </ul>
+<p><code>light</code> remains a valid level when reading older plans;
+new plans do not assign it.</p>
 <p>If codegenie cannot review the full change set within the configured
 time or token budget, it should produce a partial-review result rather
 than pretending the review is complete. The stdout report and GitHub
@@ -873,11 +849,6 @@ must surface in coverage disclosure rather than disappear.</p>
 <p>Per-stage LLM failure policy:</p>
 <ul>
 <li>Every structured LLM call gets one schema-repair retry.</li>
-<li>Stage 5 planner: if the planner call fails terminally, codegenie
-must fall back to a deterministic default plan — all reviewable hunks at
-<code>normal</code> coverage, core lenses plus the file’s language lens
-— and mark the run as degraded-planning in coverage disclosure. Later
-stages run normally.</li>
 <li>Stage 7 packet workers: transient or schema failures get one retry.
 Terminal failure marks the packet’s hunks as <code>review_failed</code>
 in coverage accounting, counts toward partial-review disclosure, and
@@ -913,8 +884,7 @@ codegenie should attempt to write telemetry artifacts before
 exiting.</li>
 <li>The run-level coverage status is owned by the orchestrator. It
 aggregates plan-time coverage, runtime failures, budget stops, and
-verification incompleteness into the final coverage summary, not only
-the planner’s partial-review flag.</li>
+verification incompleteness into the final coverage summary.</li>
 <li>Successful runs should finalize as either
 <code>completed_full</code> or <code>completed_partial</code> in
 <code>run.json</code>. A partial run still exits <code>0</code> by
@@ -941,12 +911,11 @@ run concurrently up to the configured limit. Stage 7 scheduling orders
 configured priority, then coverage, then a deterministic
 product-source/test/docs/snapshot class rank and larger packet-local
 changed-line count; stable input order breaks final ties. This rank is
-Stage-7-only, so verification ordering is unchanged. The planner does
-not emit scheduling groups in v1 (see Future Considerations).</p>
+Stage-7-only, so verification ordering is unchanged.</p>
 <p>Parallel execution rules:</p>
 <ul>
 <li>Hunk/file candidate-generation passes may run concurrently.</li>
-<li>The planning pass must run before parallel packet review.</li>
+<li>The review plan must be built before parallel packet review.</li>
 <li>Verification may run concurrently per candidate finding.</li>
 <li>Deduplication and final composition must run after
 verification.</li>
@@ -967,29 +936,24 @@ hunks, a small file diff, or a whole-file review.</p>
 the LLM and should not perform broad repository exploration. It
 assembles planned hunk/file work orders from the diff, file facts,
 <code>HunkSymbolFacts</code>, compact local context, configured labels,
-hunk-scoped planner notes, selected lenses, and tool budgets. It may use
-bounded repository tools to resolve exact symbol bodies, explicit
-planner context hints, and a lean changed-hunk relationship graph.</p>
+selected lenses, and tool budgets. It may use bounded repository tools
+to resolve exact symbol bodies and a lean changed-hunk relationship
+graph.</p>
 <p>Default packet construction should be hunk-first. Coalesce only
 nearby hunks in the same file or same enclosing symbol. Use
 file/whole-file packets for single-hunk files, small added files, small
 configured files, or explicit <code>processingMode = &quot;whole-file&quot;</code>
 rules.</p>
-<p>The packet builder validates and assembles planner decisions; it does
-not make primary risk decisions. If a reviewable hunk has no planner
-coverage, the packet builder quietly applies deterministic
+<p>The packet builder assembles the plan; it does not make primary risk
+decisions. If a reviewable hunk has no plan entry (possible only in
+older saved plans), the packet builder quietly applies deterministic
 <code>normal</code> coverage with default core/language lenses. A legacy
 <code>skip</code> decision is treated as <code>normal</code> coverage.
 The coverage report marks unfinished eligible hunks as incomplete.</p>
-<p>Planner notes must be hunk-scoped. Stage 5 may include short
-<code>focusNotes</code>, concrete <code>relatedSymbols</code>, concrete
-<code>relatedFiles</code>, and <code>surroundingContextHints</code> on a
-coverage decision. Stage 6 carries those notes into the packet only as
-advisory <code>attentionNotes</code>; it must not turn broad planner
-prose into review obligations. When deterministic related changed
-context is attached, the strongest relationship notes should be
-preserved ahead of planner notes under the attention-note cap so
-caller/callee/output topology remains visible to Stage 7.</p>
+<p>When deterministic related changed context is attached, the packet
+carries one short <code>attentionNotes</code> entry per related item, so
+caller/callee/output topology is visible to Stage 7. These notes are
+advisory, not review obligations.</p>
 <p>Packet grouping should stay conservative in v1:</p>
 <ul>
 <li>Default to one packet per hunk.</li>
@@ -1005,11 +969,11 @@ limits would be exceeded.</li>
 </ul>
 <p>Stage 6 also builds a small deterministic relationship graph among
 changed hunks and changed symbols. V1 edges are limited to same
-enclosing symbol, changed-symbol mention, and explicit planner
-symbol/file hints. The graph is not a semantic risk classifier. It is
-used only to attach bounded <code>relatedChangedContext</code> snippets
-to packets when another changed hunk/symbol is mechanically related.
-Cross-file packets are still forbidden.</p>
+enclosing symbol and changed-symbol mention. The graph is not a semantic
+risk classifier. It is used only to attach bounded
+<code>relatedChangedContext</code> snippets to packets when another
+changed hunk/symbol is mechanically related. Cross-file packets are
+still forbidden.</p>
 <p>Each packet should include:</p>
 <ul>
 <li>PR or diff summary.</li>
@@ -1028,8 +992,6 @@ Cross-file packets are still forbidden.</p>
 <li>Deterministic enclosing symbol metadata when available.</li>
 <li>Rendered enclosing-symbol source, file outline, and likely tests
 when available.</li>
-<li>Surrounding-context hints from the planner or deterministic
-repository intelligence.</li>
 <li>Configured labels and advisory hunk-scoped attention notes from
 Stage 5.</li>
 <li>Bounded related changed context when the changed-symbol graph
@@ -1100,12 +1062,12 @@ text.</p>
 <p>Stage 6 should deterministically prune low-value lenses before Stage
 7. The language lens remains the broad default for supported languages.
 <code>core/tests</code> should be kept for test files, deleted tests,
-static test signals, planner test hints, hunk-scoped attention notes, or
-important untested behavior; it should not be attached to every routine
-source packet. <code>core/code-review</code> should be kept for real
-source behavior/design risk, but mechanical import-only packets should
-usually be language-only/simple unless a configured priority, deep
-coverage, planner hint, or hunk-scoped attention note promotes them.</p>
+static test signals, hunk-scoped attention notes, or important untested
+behavior; it should not be attached to every routine source packet.
+<code>core/code-review</code> should be kept for real source
+behavior/design risk, but mechanical import-only packets should usually
+be language-only/simple unless a configured priority, deep coverage, or
+hunk-scoped attention note promotes them.</p>
 <p>Reviewer workers should submit an empty finding list when the packet
 evidence is insufficient. They should use tools only to support, narrow,
 or reject a concrete changed-code concern, not for broad repository
@@ -1147,20 +1109,20 @@ concrete evidence.</p>
 <p>Stage 8 (targeted system follow-up review) was deleted in #114; stage
 ids 9-11 are unchanged. Packet reviewers emit structured follow-up hints
 when they need cross-file evidence they cannot resolve locally:</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> FollowUpHint <span class="op">=</span> {</span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Specific cross-file question the packet reviewer could not resolve locally.</span></span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  question<span class="op">:</span> <span class="dt">string</span></span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Files the reviewer believes are needed to answer the question.</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>  files<span class="op">:</span> <span class="dt">string</span>[]</span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Symbols, functions, types, methods, interfaces, or constants involved.</span></span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>  symbols<span class="op">:</span> <span class="dt">string</span>[]</span>
-<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Lenses relevant to the question.</span></span>
-<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>  suggestedLenses<span class="op">:</span> <span class="dt">string</span>[]</span>
-<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Why this follow-up is needed and what evidence triggered it.</span></span>
-<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>  reason<span class="op">:</span> <span class="dt">string</span></span>
-<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Reviewer confidence that the question matters.</span></span>
-<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>  confidence<span class="op">:</span> <span class="st">&quot;high&quot;</span> <span class="op">|</span> <span class="st">&quot;medium&quot;</span> <span class="op">|</span> <span class="st">&quot;low&quot;</span></span>
-<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> FollowUpHint <span class="op">=</span> {</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Specific cross-file question the packet reviewer could not resolve locally.</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>  question<span class="op">:</span> <span class="dt">string</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Files the reviewer believes are needed to answer the question.</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>  files<span class="op">:</span> <span class="dt">string</span>[]</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Symbols, functions, types, methods, interfaces, or constants involved.</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>  symbols<span class="op">:</span> <span class="dt">string</span>[]</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Lenses relevant to the question.</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>  suggestedLenses<span class="op">:</span> <span class="dt">string</span>[]</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Why this follow-up is needed and what evidence triggered it.</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>  reason<span class="op">:</span> <span class="dt">string</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Reviewer confidence that the question matters.</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>  confidence<span class="op">:</span> <span class="st">&quot;high&quot;</span> <span class="op">|</span> <span class="st">&quot;medium&quot;</span> <span class="op">|</span> <span class="st">&quot;low&quot;</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div>
 <p>Hints must be pointer-rich. Vague hints such as “check architecture”
 should be rejected or ignored unless they include a specific question
 with named files or symbols.</p>
@@ -1210,16 +1172,16 @@ prove, narrow, or reject the candidate.</p>
 candidate’s specific claim. It should not expand into a new review pass
 or introduce unrelated findings.</p>
 <p>Verifier output should be structured:</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> VerificationVerdict <span class="op">=</span> {</span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>  candidateId<span class="op">:</span> <span class="dt">string</span></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  verdict<span class="op">:</span> <span class="st">&quot;keep&quot;</span> <span class="op">|</span> <span class="st">&quot;reject&quot;</span> <span class="op">|</span> <span class="st">&quot;revise&quot;</span></span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>  reason<span class="op">:</span> <span class="dt">string</span></span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>  requiredEvidencePresent<span class="op">:</span> <span class="dt">boolean</span></span>
-<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>  falsePositiveRisk<span class="op">:</span> <span class="st">&quot;low&quot;</span> <span class="op">|</span> <span class="st">&quot;medium&quot;</span> <span class="op">|</span> <span class="st">&quot;high&quot;</span></span>
-<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>  finalFinding<span class="op">?:</span> CandidateFinding</span>
-<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>  revisedAnchor<span class="op">?:</span> DiffAnchor</span>
-<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>  verificationIncomplete<span class="op">?:</span> <span class="dt">boolean</span></span>
-<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode ts"><code class="sourceCode typescript"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> VerificationVerdict <span class="op">=</span> {</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  candidateId<span class="op">:</span> <span class="dt">string</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  verdict<span class="op">:</span> <span class="st">&quot;keep&quot;</span> <span class="op">|</span> <span class="st">&quot;reject&quot;</span> <span class="op">|</span> <span class="st">&quot;revise&quot;</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  reason<span class="op">:</span> <span class="dt">string</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>  requiredEvidencePresent<span class="op">:</span> <span class="dt">boolean</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>  falsePositiveRisk<span class="op">:</span> <span class="st">&quot;low&quot;</span> <span class="op">|</span> <span class="st">&quot;medium&quot;</span> <span class="op">|</span> <span class="st">&quot;high&quot;</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>  finalFinding<span class="op">?:</span> CandidateFinding</span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>  revisedAnchor<span class="op">?:</span> DiffAnchor</span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>  verificationIncomplete<span class="op">?:</span> <span class="dt">boolean</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div>
 <p>Verifier rules:</p>
 <ul>
 <li><code>keep</code> only when the issue is real, tied to changed
@@ -1484,10 +1446,10 @@ packet).</li>
 testing against real repositories, fixture repositories, and previously
 captured artifacts.</p>
 <p>The v1 eval command should support:</p>
-<div class="sourceCode" id="cb11"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--eval-dir</span> /path/to/evals</span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--eval-dir</span> /path/to/evals <span class="at">--cache</span></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--eval-dir</span> /path/to/evals <span class="at">--no-cache</span></span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--from-artifacts</span> /path/to/eval/logs/42</span></code></pre></div>
+<div class="sourceCode" id="cb10"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--eval-dir</span> /path/to/evals</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--eval-dir</span> /path/to/evals <span class="at">--cache</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--eval-dir</span> /path/to/evals <span class="at">--no-cache</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> eval <span class="at">--from-artifacts</span> /path/to/eval/logs/42</span></code></pre></div>
 <p><code>--from-artifacts</code> re-scores a previously captured run
 directory against the case expectations without re-running the review;
 it is the only artifact-replay mode in v1.</p>
@@ -1699,15 +1661,23 @@ be emitted as JSON; its shape is the publisher’s posting record
 <p>Stage 11 is optional and runs only when GitHub posting is
 requested.</p>
 <p>GitHub posting is opt-in with:</p>
-<div class="sourceCode" id="cb12"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> review <span class="at">--pr</span> 123 <span class="at">--post-github-comments</span></span></code></pre></div>
+<div class="sourceCode" id="cb11"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">codegenie</span> review <span class="at">--pr</span> 123 <span class="at">--post-github-comments</span></span></code></pre></div>
 <p>GitHub posting cannot be enabled from configuration in v1; it
 requires the explicit <code>--post-github-comments</code> flag on each
 run.</p>
 <p>When enabled, codegenie should:</p>
 <ul>
-<li>Post inline comments and the summary as a single GitHub review with
-event type <code>COMMENT</code>. codegenie must not approve or request
-changes in v1.</li>
+<li>Post the inline comments and summary as a GitHub review. Resolve
+review mode from the explicit CLI flag or Action input, then the
+repository TOML, then <code>comment</code>. Approval requires a bot
+identity. In verdict mode codegenie approves a completed review without
+open findings or policy/coverage blockers. Otherwise it requests changes
+with a fixed reason. An existing own verdict keeps verdict mode active
+for that PR. A rerun reuses the review ID if the event, commit, reason
+and open findings match. Questions for a human are advisory on an
+approval. A classified GitHub refusal posts a neutral comment and fails
+the command. Approval reports the absence of findings and is not a
+correctness guarantee.</li>
 <li>Post inline comments for verified findings with valid changed-line
 anchors.</li>
 <li>Use <code>RIGHT</code> anchors for new/head-side lines and
@@ -1790,7 +1760,7 @@ directory.</li>
 <li>Core correctness-oriented lenses enabled.</li>
 <li>Independent verification enabled.</li>
 <li>Value-set dependent tracing enabled.</li>
-<li>Dynamic reasoning effort. Ordinary Stage 5, 7, and 9 calls use the
+<li>Dynamic reasoning effort. Ordinary Stage 7 and 9 calls use the
 configured effort. Structured repairs and location clarification use the
 lowest supported effort. Composition steps down one supported level by
 default. An explicit composition effort or
@@ -1801,7 +1771,7 @@ apply.</li>
 <li>Low-confidence findings suppressed.</li>
 <li>GitHub posting disabled.</li>
 <li>Runtime budget of 45 minutes.</li>
-<li>Review token ceiling of 32 million (15% reserved for verification
+<li>Review token ceiling of 48 million (15% reserved for verification
 and composition).</li>
 <li>Safe bounded concurrency.</li>
 <li>Local review cache disabled unless explicitly enabled.</li>
@@ -1870,8 +1840,7 @@ are ignored with a warning.</li>
 <code>.codegenie/skills/</code> always load from the trusted local
 checkout (the user’s working copy), never from the PR head revision. If
 the PR under review modifies policy files (config or skills), that
-should be surfaced to the planner as a risk signal and noted in the
-report.</p>
+should be recorded in the review dossier and noted in the report.</p>
 <p>Subprocess hygiene for git, GitHub, and tool subprocess
 invocations:</p>
 <ul>
@@ -1934,12 +1903,6 @@ scope for v1 unless explicitly added later.</p>
 target shapes to build only when telemetry or evals show the simple v1
 behavior falling short — never speculatively.</p>
 <ul>
-<li>Hierarchical planning. Compact group summaries, per-group
-sub-planners, and a meta-planner that merges group plans into one
-prioritized review plan. V1 uses a single planner call with
-deterministic dossier compaction and, when necessary, deterministic
-chunked planning with mechanical concatenation. Build when chunked
-planning measurably degrades plan quality on large reviews.</li>
 <li>Cross-packet review-signal index. Normalizing planner tasks, packet
 hints, candidate findings, and uncertainties into typed
 <code>ReviewSignal</code> records indexed by symbol, file, category, and
@@ -1955,11 +1918,6 @@ tool budget; system workers may inspect wider subsystem relationships
 under explicit constraints. Build when telemetry shows recurring
 medium/high-confidence hints left unresolved, or evals attribute missed
 findings to them.</li>
-<li>Planner scheduling groups. Planner-emitted hunk groups carrying
-parallelism and ordering intent. V1 packets are independent by
-construction and scheduling is priority-only; groups become meaningful
-only if cross-packet context sharing or dependent review ordering is
-introduced.</li>
 <li>Changed-symbol graph edges. Caller, implements, imports, and test
 relationships between changed symbols (<code>SymbolEdge</code>,
 <code>ChangedSymbolGraph</code>). V1 ships <code>HunkSymbolFacts</code>

@@ -61,7 +61,6 @@ import {
   type SubmitPacketReview,
   type SubmitComposition,
   SubmitPacketReviewSchema,
-  SubmitPlanSchema,
   type SubmitVerificationVerdict,
   SubmitVerificationVerdictSchema,
   submitToolNameForStage
@@ -109,52 +108,18 @@ describe("Phase 4 schemas and repository tool definitions", () => {
   });
 
   it("rejects hallucinated fields and exposes stage submit tool names", () => {
-    expect(submitToolNameForStage(5)).toBe("submit_plan");
+    expect(() => submitToolNameForStage(5)).toThrow("stage 5 does not have a submit schema");
     expect(submitToolNameForStage(7)).toBe("submit_review");
     expect(() => submitToolNameForStage(8 as never)).toThrow("stage 8 does not have a submit schema");
     expect(submitToolNameForStage(9)).toBe("submit_verdict");
     expect(submitToolNameForStage(10)).toBe("submit_composition");
-    expect(SCHEMA_VERSIONS.submit_plan).toBe(7);
     expect(SCHEMA_VERSIONS.submit_verdict).toBe(11);
 
-    const valid = {
-      diffUnderstanding: { declaredIntent: "Small change", inferredBehavior: "The diff makes a small change." },
-      coverage: []
-    };
-    const submitTool = { name: "submit_plan", description: "submit", parameters: SubmitPlanSchema };
-    expect(
-      validateToolCall([submitTool], {
-        type: "toolCall",
-        id: "submit-1",
-        name: "submit_plan",
-        arguments: valid
-      })
-    ).toEqual(valid);
-    expect(() =>
-      validateToolCall([submitTool], {
-        type: "toolCall",
-        id: "submit-2",
-        name: "submit_plan",
-        arguments: { ...valid, inventedField: true }
-      })
-    ).toThrow();
-    expect(() =>
-      validateToolCall([submitTool], {
-        type: "toolCall",
-        id: "submit-old-understanding",
-        name: "submit_plan",
-        arguments: { ...valid, diffUnderstanding: { summary: "old", intent: "old" } }
-      })
-    ).toThrow();
-  });
-
-  it.each([
-    { coverage: [{ hunkId: "h1", path: "app.ts", coverage: "skip", lenses: [], reason: "Legacy skip" }] },
-    { coverage: [], partialReview: { isPartial: true, reason: "Legacy partial", reviewedHunks: 0, totalHunks: 1 } }
-  ])("the live planner schema rejects legacy scheduling decisions (%j)", legacy => {
-    expect(() => validateToolCall([{ name: "submit_plan", description: "submit", parameters: SubmitPlanSchema }], {
-      type: "toolCall", id: "legacy-plan", name: "submit_plan",
-      arguments: { diffUnderstanding: { declaredIntent: "Review", inferredBehavior: "Review" }, ...legacy }
+    const valid = { summary: "Small change.", composedFindings: [] };
+    const submitTool = { name: "submit_composition", description: "submit", parameters: SubmitCompositionSchema };
+    expect(validateToolCall([submitTool], { type: "toolCall", id: "submit-1", name: "submit_composition", arguments: valid })).toEqual(valid);
+    expect(() => validateToolCall([submitTool], {
+      type: "toolCall", id: "submit-2", name: "submit_composition", arguments: { ...valid, inventedField: true }
     })).toThrow();
   });
 
@@ -261,7 +226,7 @@ describe("Phase 4 schemas and repository tool definitions", () => {
     );
 
     expect(structuredSubmitFailureDiagnosticFromError(wrapped(diagnostic))).toEqual(diagnostic);
-    expect(structuredSubmitFailureDiagnosticFromError(wrapped({ ...diagnostic, role: "planner" }))).toBeUndefined();
+    expect(structuredSubmitFailureDiagnosticFromError(wrapped({ ...diagnostic, role: "composer" }))).toBeUndefined();
     expect(structuredSubmitFailureDiagnosticFromError(wrapped({ ...diagnostic, stage: 7 }))).toBeUndefined();
     // Stage 8 (targeted system review) was deleted; its identity no longer parses.
     expect(structuredSubmitFailureDiagnosticFromError(wrapped({ ...diagnostic, stage: 8, role: "systemReview", submitTool: "submit_system_review" }))).toBeUndefined();
@@ -579,13 +544,13 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     const opts = { llmConfig: { provider: "missing", model: "missing", maxConcurrentCalls: 1 },
       telemetry: fakeTelemetry().recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
       adapter, hooks: { checkpoint: () => "ok" as const, onUsage() {} } };
-    const capture = (stages?: { plan: { reasoning: "low" } }) => {
+    const capture = (stages?: { verify: { reasoning: "low" } }) => {
       try { createPiRunner({ ...opts, llmConfig: { ...opts.llmConfig, ...(stages ? { stages } : {}) } }); }
       catch (error) { return error as CodegenieError; }
       throw new Error("expected model resolution failure");
     };
     const baseline = capture();
-    const inherited = capture({ plan: { reasoning: "low" } });
+    const inherited = capture({ verify: { reasoning: "low" } });
     expect(inherited.message).toBe(baseline.message);
     expect(inherited.context).toEqual(baseline.context);
     expect(inherited.context?.hint).toContain("provider login");
@@ -595,7 +560,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     let globalError: CodegenieError | undefined;
     try { createPiRunner(unsupported); } catch (error) { globalError = error as CodegenieError; }
     expect(globalError).toBeDefined();
-    expect(() => createPiRunner({ ...unsupported, llmConfig: { ...unsupported.llmConfig, stages: { plan: { reasoning: "low" } } } }))
+    expect(() => createPiRunner({ ...unsupported, llmConfig: { ...unsupported.llmConfig, stages: { verify: { reasoning: "low" } } } }))
       .toThrow(globalError!.message);
   });
 
@@ -607,7 +572,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       resolveModel: request => ({ provider: request.provider ?? "one", id: request.model ?? "base", raw: { id: request.model ?? "base", api: "faux", reasoning: true } }),
       complete: async (model, _context, options) => {
         seen.push({ model: `${model.provider}/${model.id}`, reasoning: options.reasoning });
-        const name = ["submit_review", "submit_plan", "submit_composition"][seen.length - 1]!;
+        const name = ["submit_review", "submit_verdict", "submit_composition"][seen.length - 1]!;
         return assistant([{ type: "toolCall", id: `s${seen.length}`, name, arguments: { findings: [], followUpHints: [], uncertainties: [] } }]);
       }, validateToolCall
     };
@@ -616,7 +581,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter,
       fetchForCall: (call) => { hookCalls.push(call); return { fetch: globalThis.fetch }; }, hooks: { checkpoint: () => "ok", onUsage() {} } });
     await runner.runStructured(submitReviewRequest("stage-review"));
-    await runner.runStructured({ ...submitReviewRequest("stage-plan"), stage: 5 });
+    await runner.runStructured({ ...submitReviewRequest("stage-verify"), stage: 9 });
     await runner.runStructured({ ...submitReviewRequest("stage-compose"), stage: 10, compositionReasoningStepDown: true });
     expect(seen).toEqual([{ model: "two/special", reasoning: "low" }, { model: "one/base", reasoning: "high" }, { model: "two/special", reasoning: "medium" }]);
     expect(telemetry.modelCalls.map(call => [call.provider, call.model])).toEqual([["two", "special"], ["one", "base"], ["two", "special"]]);
@@ -630,7 +595,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
 
   it("serializes identical non-review requests when only the review model changes", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "synthetic-key");
-    const capture = async (stage: 5 | 7 | 9 | 10, treatment: boolean) => {
+    const capture = async (stage: 7 | 9 | 10, treatment: boolean) => {
       let body: Record<string, unknown> | undefined;
       const runner = await createPiRunner({
         llmConfig: { provider: "openrouter", model: "openai/gpt-6-luna", reasoning: "high", maxConcurrentCalls: 1,
@@ -648,7 +613,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       return body!;
     };
     try {
-      for (const stage of [5, 7, 9, 10] as const) {
+      for (const stage of [7, 9, 10] as const) {
         const control = await capture(stage, false), treatment = await capture(stage, true);
         if (stage !== 7) expect(JSON.stringify(treatment)).toBe(JSON.stringify(control));
         else {
@@ -706,9 +671,9 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         const name = (context.tools as Array<{ name: string }>).find(tool => tool.name.startsWith("submit_"))!.name;
         return assistant([{ type: "toolCall", id: "submit", name, arguments: { findings: [], followUpHints: [], uncertainties: [] } }]);
       }, validateToolCall };
-    const runner = createPiRunner({ llmConfig: { provider: "one", model: "base", maxConcurrentCalls: 1, stages: { plan: { model: "two/other" } } },
+    const runner = createPiRunner({ llmConfig: { provider: "one", model: "base", maxConcurrentCalls: 1, stages: { verify: { model: "two/other" } } },
       telemetry: fakeTelemetry().recorder, logger: fakeLogger(), runSignal: new AbortController().signal, adapter, hooks: { checkpoint: () => "ok", onUsage() {} } });
-    await Promise.all([runner.runStructured({ ...submitReviewRequest("plan"), stage: 5 }), runner.runStructured(submitReviewRequest("review"))]);
+    await Promise.all([runner.runStructured({ ...submitReviewRequest("verify"), stage: 9 }), runner.runStructured(submitReviewRequest("review"))]);
     expect(maximum).toBe(1);
   });
 
@@ -723,8 +688,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(complete).not.toHaveBeenCalled();
     const unknown: PiAiAdapter = { ...adapter, resolveModel: request => request.model === "missing" ? undefined : adapter.resolveModel(request) };
     expect(() => createPiRunner({ llmConfig: { provider: "one", model: "base", reasoning: "high", maxConcurrentCalls: 1,
-      stages: { plan: { model: "two/missing" } } }, telemetry: fakeTelemetry().recorder, logger: fakeLogger(),
-      runSignal: new AbortController().signal, adapter: unknown, hooks: { checkpoint: () => "ok", onUsage() {} } })).toThrow(/llm\.stages\.plan/);
+      stages: { verify: { model: "two/missing" } } }, telemetry: fakeTelemetry().recorder, logger: fakeLogger(),
+      runSignal: new AbortController().signal, adapter: unknown, hooks: { checkpoint: () => "ok", onUsage() {} } })).toThrow(/llm\.stages\.verify/);
     expect(complete).not.toHaveBeenCalled();
   });
 
@@ -2821,15 +2786,15 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(cache.put.mock.calls[0]?.[1].message.content).toEqual([trustedSubmitCall(validSubmitReviewCall("submit-repair"))]);
   });
 
-  it("requires planner responses to submit exactly one plan and repairs with replacement context", async () => {
+  it("requires composer responses to submit exactly one composition and repairs with replacement context", async () => {
     const telemetry = fakeTelemetry();
     const cache = {
       get: vi.fn(async (_key: string) => ({ status: "miss" as const, reason: "not_found" as const })),
       put: vi.fn(async (_key: string, _entry: StoredProviderResponse) => ({ status: "write" as const }))
     };
     const adapter = scriptedAdapter([
-      assistant([validSubmitPlanCall("submit-plan-a"), validSubmitPlanCall("submit-plan-b")]),
-      assistant([validSubmitPlanCall("submit-plan-repaired")])
+      assistant([validSubmitCompositionCall("submit-composition-a"), validSubmitCompositionCall("submit-composition-b")]),
+      assistant([validSubmitCompositionCall("submit-composition-repaired")])
     ]);
     const runner = createPiRunner({
       llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
@@ -2840,52 +2805,49 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       cache,
       hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
     });
-    const originalPromptMarker = "ORIGINAL_PLANNER_PROMPT_SHOULD_NOT_BE_RESENT";
+    const originalPromptMarker = "ORIGINAL_COMPOSER_PROMPT_SHOULD_NOT_BE_RESENT";
 
     await expect(runner.runStructured({
-      stage: 5,
+      stage: 10,
       prompt: `${originalPromptMarker} ${"x".repeat(12_000)}`,
-      schema: SubmitPlanSchema,
+      schema: SubmitCompositionSchema,
       templateVersion: "test-template",
       timeoutMs: 1000,
       schemaRepair: {
         replaceConversation: true,
         buildPrompt: (input) => {
-          expect(input.submitTool).toBe("submit_plan");
-          expect(input.submitCalls.map((call) => call.id)).toEqual(["submit-plan-a", "submit-plan-b"]);
-          return `compact planner repair for ${input.submitCalls.map((call) => call.id).join(",")}`;
+          expect(input.submitTool).toBe("submit_composition");
+          expect(input.submitCalls.map((call) => call.id)).toEqual(["submit-composition-a", "submit-composition-b"]);
+          return `compact composer repair for ${input.submitCalls.map((call) => call.id).join(",")}`;
         }
       }
-    })).resolves.toMatchObject({
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
-      coverage: []
-    });
+    })).resolves.toEqual({ summary: "test", composedFindings: [] });
 
     expect(telemetry.modelCalls.map((call) => call.status)).toEqual(["schema_invalid", "ok"]);
     expect(telemetry.modelCalls.map((call) => call.kind)).toEqual(["initial", "repair"]);
     expect(telemetry.events).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        stage: 5,
-        message: "planner_schema_repair_scheduled",
+        stage: 10,
+        message: "schema_repair_scheduled",
         data: expect.objectContaining({
-          submitTool: "submit_plan",
+          submitTool: "submit_composition",
           invalidSubmitCallCount: 2,
           repairPromptChars: expect.any(Number),
           replaceConversation: true
         })
       })
     ]));
-    expect(adapter.contexts[1]).toContain("compact planner repair");
+    expect(adapter.contexts[1]).toContain("compact composer repair");
     expect(adapter.contexts[1]).not.toContain(originalPromptMarker);
     expect(cache.put).toHaveBeenCalledTimes(1);
-    expect(cache.put.mock.calls[0]?.[1].message.content).toEqual([trustedSubmitCall(validSubmitPlanCall("submit-plan-repaired"))]);
+    expect(cache.put.mock.calls[0]?.[1].message.content).toEqual([trustedSubmitCall(validSubmitCompositionCall("submit-composition-repaired"))]);
   });
 
-  it("repairs planner responses that omit submit_plan without generic finalization nudges", async () => {
+  it("repairs composer responses that omit submit_composition without generic finalization nudges", async () => {
     const telemetry = fakeTelemetry();
     const adapter = scriptedAdapter([
       assistant([{ type: "text", text: "plain planning text" }]),
-      assistant([validSubmitPlanCall("submit-plan-after-missing")])
+      assistant([validSubmitCompositionCall("submit-composition-after-missing")])
     ]);
     const runner = createPiRunner({
       llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
@@ -2897,9 +2859,9 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     await expect(runner.runStructured({
-      stage: 5,
-      prompt: "planner",
-      schema: SubmitPlanSchema,
+      stage: 10,
+      prompt: "compose",
+      schema: SubmitCompositionSchema,
       templateVersion: "test-template",
       timeoutMs: 1000,
       schemaRepair: {
@@ -2909,17 +2871,15 @@ describe("Phase 4 Pi runner and model-call cache", () => {
           return "compact missing-submit repair";
         }
       }
-    })).resolves.toMatchObject({
-      diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" }
-    });
+    })).resolves.toEqual({ summary: "test", composedFindings: [] });
 
     expect(adapter.complete).toHaveBeenCalledTimes(2);
     expect(telemetry.modelCalls.map((call) => call.status)).toEqual(["schema_invalid", "ok"]);
     expect(telemetry.modelCalls.map((call) => call.kind)).toEqual(["initial", "repair"]);
     expect(telemetry.events).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        stage: 5,
-        message: "planner_schema_repair_scheduled",
+        stage: 10,
+        message: "schema_repair_scheduled",
         data: expect.objectContaining({ invalidSubmitCallCount: 0 })
       })
     ]));
@@ -2928,8 +2888,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
   it.each([true, false])("uses the lowest supported non-off effort for repairs (%s)", async (supportsLow) => {
     const telemetry = fakeTelemetry();
     const adapter = scriptedAdapter([
-      assistant([validSubmitPlanCall("a"), validSubmitPlanCall("b")]),
-      assistant([validSubmitPlanCall("fixed")])
+      assistant([validSubmitCompositionCall("a"), validSubmitCompositionCall("b")]),
+      assistant([validSubmitCompositionCall("fixed")])
     ]);
     adapter.resolveModel = () => ({ provider: "fake", id: "fake-model", raw: {
       id: "fake-model", api: "openai-completions", reasoning: true,
@@ -2940,7 +2900,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
       adapter, hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
     });
-    await runner.runStructured({ stage: 5, prompt: "planner", schema: SubmitPlanSchema, templateVersion: "test", timeoutMs: 600_000 });
+    await runner.runStructured({ stage: 10, prompt: "compose", schema: SubmitCompositionSchema, templateVersion: "test", timeoutMs: 600_000 });
     expect(adapter.options.map((options) => options.reasoning)).toEqual(["high", supportsLow ? "low" : "minimal"]);
     expect(telemetry.modelCalls.map((call) => call.reasoningRequested)).toEqual(["high", supportsLow ? "low" : "minimal"]);
     expect(adapter.complete).toHaveBeenCalledTimes(2);
@@ -3316,8 +3276,8 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         calls++;
         await new Promise((resolve) => setTimeout(resolve, calls === 1 ? 1900 : 500));
         return calls === 1
-          ? assistant([validSubmitPlanCall("a"), validSubmitPlanCall("b")])
-          : assistant([validSubmitPlanCall("fixed")]);
+          ? assistant([validSubmitCompositionCall("a"), validSubmitCompositionCall("b")])
+          : assistant([validSubmitCompositionCall("fixed")]);
       });
       const runner = createPiRunner({
         llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
@@ -3325,10 +3285,10 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         adapter, hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
       });
       // Investigation hard deadline is 2s. Repair finishes successfully at 2.4s.
-      const result = runner.runStructured({ stage: 5, prompt: "plan", schema: SubmitPlanSchema,
+      const result = runner.runStructured({ stage: 10, prompt: "compose", schema: SubmitCompositionSchema,
         templateVersion: "test", timeoutMs: 1000 });
       const checked = cancel ? expect(result).rejects.toMatchObject({ code: "llm_call_failed" })
-        : expect(result).resolves.toHaveProperty("coverage");
+        : expect(result).resolves.toHaveProperty("composedFindings");
       await vi.advanceTimersByTimeAsync(1900);
       if (cancel) abort.abort();
       await vi.advanceTimersByTimeAsync(500);
@@ -3394,7 +3354,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     try {
       const worker = new AbortController();
       const telemetry = fakeTelemetry();
-      const adapter = scriptedAdapter([assistant([validSubmitPlanCall("a"), validSubmitPlanCall("b")])]);
+      const adapter = scriptedAdapter([assistant([validSubmitCompositionCall("a"), validSubmitCompositionCall("b")])]);
       const originalComplete = adapter.complete;
       let repairSignal: AbortSignal | undefined;
       let finish: ((value: PiAssistantMessage) => void) | undefined;
@@ -3410,7 +3370,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
         adapter, hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
       });
-      const result = runner.runStructured({ stage: 5, prompt: "planner", schema: SubmitPlanSchema,
+      const result = runner.runStructured({ stage: 10, prompt: "compose", schema: SubmitCompositionSchema,
         templateVersion: "test", timeoutMs: 1000, signal: worker.signal });
       const checked = expect(result).rejects.toMatchObject({ code: "llm_call_failed" });
       await vi.advanceTimersByTimeAsync(2100);
@@ -3420,7 +3380,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       expect(repairSignal?.aborted).toBe(true);
       const recordedCalls = telemetry.modelCalls.length;
       const recordedEvents = telemetry.events.length;
-      finish?.(assistant([validSubmitPlanCall("too-late")]));
+      finish?.(assistant([validSubmitCompositionCall("too-late")]));
       await vi.advanceTimersByTimeAsync(180_000);
       expect(telemetry.modelCalls).toHaveLength(recordedCalls);
       expect(telemetry.events).toHaveLength(recordedEvents);
@@ -3511,7 +3471,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     vi.useFakeTimers();
     try {
       const telemetry = fakeTelemetry();
-      const adapter = scriptedAdapter([assistant([validSubmitPlanCall("a"), validSubmitPlanCall("b")])]);
+      const adapter = scriptedAdapter([assistant([validSubmitCompositionCall("a"), validSubmitCompositionCall("b")])]);
       const originalComplete = adapter.complete;
       let repairSignal: AbortSignal | undefined;
       adapter.complete = vi.fn(async (model, context, options) => {
@@ -3527,7 +3487,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: new AbortController().signal,
         adapter, hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
       });
-      const result = runner.runStructured({ stage: 5, prompt: "planner", schema: SubmitPlanSchema, templateVersion: "test", timeoutMs: 600_000 });
+      const result = runner.runStructured({ stage: 10, prompt: "compose", schema: SubmitCompositionSchema, templateVersion: "test", timeoutMs: 600_000 });
       const rejected = expect(result).rejects.toMatchObject({ code: "llm_call_failed" });
       await vi.advanceTimersByTimeAsync(179_999);
       expect(repairSignal?.aborted).toBe(false);
@@ -3559,13 +3519,13 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         telemetry: telemetry.recorder, logger: fakeLogger(), runSignal: abort.signal,
         adapter, hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
       });
-      const request = { stage: 5 as const, prompt: "planner", schema: SubmitPlanSchema, templateVersion: "test", timeoutMs: 600_000 };
+      const request = { stage: 10 as const, prompt: "compose", schema: SubmitCompositionSchema, templateVersion: "test", timeoutMs: 600_000 };
       const first = runner.runStructured(request);
       const firstRejected = expect(first).rejects.toMatchObject({ code: "llm_call_failed" });
       await vi.advanceTimersByTimeAsync(0);
       const second = runner.runStructured(request);
       const secondRejected = expect(second).rejects.toMatchObject({ code: "llm_call_failed" });
-      finishFirst!(assistant([validSubmitPlanCall("a"), validSubmitPlanCall("b")]));
+      finishFirst!(assistant([validSubmitCompositionCall("a"), validSubmitCompositionCall("b")]));
       await vi.advanceTimersByTimeAsync(0);
       expect(adapter.complete).toHaveBeenCalledTimes(2); // The other investigation owns the slot.
       await vi.advanceTimersByTimeAsync(180_000);
@@ -3648,15 +3608,15 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(adapter.complete).toHaveBeenCalledTimes(4);
   });
 
-  it("fails after three invalid planner repairs", async () => {
+  it("fails after three invalid composer repairs", async () => {
     const telemetry = fakeTelemetry();
     const adapter = scriptedAdapter([
-      assistant([validSubmitPlanCall("submit-plan-a"), validSubmitPlanCall("submit-plan-b")]),
-      assistant([validSubmitPlanCall("submit-plan-c"), validSubmitPlanCall("submit-plan-d")])
+      assistant([validSubmitCompositionCall("submit-composition-a"), validSubmitCompositionCall("submit-composition-b")]),
+      assistant([validSubmitCompositionCall("submit-composition-c"), validSubmitCompositionCall("submit-composition-d")])
     ,
-      assistant([validSubmitPlanCall("submit-plan-c"), validSubmitPlanCall("submit-plan-d")])
+      assistant([validSubmitCompositionCall("submit-composition-c"), validSubmitCompositionCall("submit-composition-d")])
     ,
-      assistant([validSubmitPlanCall("submit-plan-c"), validSubmitPlanCall("submit-plan-d")])
+      assistant([validSubmitCompositionCall("submit-composition-c"), validSubmitCompositionCall("submit-composition-d")])
     ]);
     const runner = createPiRunner({
       llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
@@ -3668,15 +3628,15 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     await expect(runner.runStructured({
-      stage: 5,
-      prompt: "planner",
-      schema: SubmitPlanSchema,
+      stage: 10,
+      prompt: "compose",
+      schema: SubmitCompositionSchema,
       templateVersion: "test-template",
       timeoutMs: 1000,
       schemaRepair: {
         replaceConversation: true,
         failAfterRepair: true,
-        buildPrompt: () => "compact planner repair"
+        buildPrompt: () => "compact composer repair"
       }
     })).rejects.toMatchObject({
       code: "llm_schema_invalid",
@@ -3688,14 +3648,14 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.modelCalls.map((call) => call.finalArgumentState)).toEqual(Array(4).fill(undefined));
   });
 
-  it("keeps exhausted planner schema failure recoverable for deterministic fallback", async () => {
+  it("keeps exhausted composer schema failure recoverable for deterministic fallback", async () => {
     const adapter = scriptedAdapter([
-      assistant([validSubmitPlanCall("submit-plan-a"), validSubmitPlanCall("submit-plan-b")]),
-      assistant([validSubmitPlanCall("submit-plan-c"), validSubmitPlanCall("submit-plan-d")])
+      assistant([validSubmitCompositionCall("submit-composition-a"), validSubmitCompositionCall("submit-composition-b")]),
+      assistant([validSubmitCompositionCall("submit-composition-c"), validSubmitCompositionCall("submit-composition-d")])
     ,
-      assistant([validSubmitPlanCall("submit-plan-c"), validSubmitPlanCall("submit-plan-d")])
+      assistant([validSubmitCompositionCall("submit-composition-c"), validSubmitCompositionCall("submit-composition-d")])
     ,
-      assistant([validSubmitPlanCall("submit-plan-c"), validSubmitPlanCall("submit-plan-d")])
+      assistant([validSubmitCompositionCall("submit-composition-c"), validSubmitCompositionCall("submit-composition-d")])
     ]);
     const runner = createPiRunner({
       llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
@@ -3707,23 +3667,23 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     });
 
     await expect(runner.runStructured({
-      stage: 5,
-      prompt: "planner",
-      schema: SubmitPlanSchema,
+      stage: 10,
+      prompt: "compose",
+      schema: SubmitCompositionSchema,
       templateVersion: "test-template",
       timeoutMs: 1_000,
       schemaRepair: {
         replaceConversation: true,
         failAfterRepair: false,
-        buildPrompt: () => "compact planner repair"
+        buildPrompt: () => "compact composer repair"
       }
     })).rejects.toMatchObject({
       code: "llm_schema_invalid",
       recoverable: true,
       context: {
         structuredSubmitFailure: expect.objectContaining({
-          stage: 5,
-          submitTool: "submit_plan",
+          stage: 10,
+          submitTool: "submit_composition",
           attempt: "repair",
           classification: "multiple_submits"
         })
@@ -6057,55 +6017,6 @@ describe("Phase 4 Pi runner and model-call cache", () => {
     expect(telemetry.events.filter(event => event.message === "tool_budget_soft_target_reached")).toHaveLength(0);
   });
 
-  it("registers the planner's line range as a portable fixed-length array", async () => {
-    const providerToolsSeen: Array<Array<{ name: string; parameters: Record<string, unknown> }>> = [];
-    const adapter: PiAiAdapter = {
-      resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
-      complete: vi.fn(async (_model, context) => {
-        providerToolsSeen.push(context.tools as Array<{ name: string; parameters: Record<string, unknown> }>);
-        return assistant([validSubmitPlanCall("submit-plan-normalized-schema")]);
-      }),
-      validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
-    };
-    const runner = createPiRunner({
-      llmConfig: { provider: "fake", model: "fake-model", maxConcurrentCalls: 1 },
-      telemetry: fakeTelemetry().recorder,
-      logger: fakeLogger(),
-      runSignal: new AbortController().signal,
-      adapter,
-      hooks: { checkpoint: () => "ok", onUsage: vi.fn() }
-    });
-
-    await runner.runStructured({
-      stage: 5,
-      prompt: "plan",
-      schema: SubmitPlanSchema,
-      templateVersion: "test-template",
-      timeoutMs: 1000
-    });
-
-    const submitPlan = providerToolsSeen[0]?.find((tool) => tool.name === "submit_plan");
-    const coverage = (submitPlan?.parameters.properties as Record<string, unknown>).coverage as Record<string, unknown>;
-    const coverageItem = coverage.items as Record<string, unknown>;
-    const coverageItemRequired = coverageItem.required as string[] | undefined;
-    expect(coverageItemRequired ?? []).not.toContain("surroundingContextHints");
-    const hints = (coverageItem.properties as Record<string, unknown>).surroundingContextHints as Record<string, unknown>;
-    const hintItem = hints.items as Record<string, unknown>;
-    const hintProperties = hintItem.properties as Record<string, unknown>;
-    expect(hintProperties.kind).toMatchObject({
-      description: expect.stringContaining("Mechanical context retrieval mode")
-    });
-    expect(hintProperties.symbol).toMatchObject({
-      description: expect.stringContaining("For call_site, the callee/helper")
-    });
-    const lineRangeSchema = hintProperties.lineRange as Record<string, unknown>;
-    expect(lineRangeSchema).toMatchObject({
-      type: "array", items: expect.objectContaining({ type: "integer" }), minItems: 2, maxItems: 2
-    });
-    expect(lineRangeSchema).not.toHaveProperty("prefixItems");
-    expect(lineRangeSchema).not.toHaveProperty("additionalItems");
-  });
-
   it.each(["full", "truncated", "error", "missing"] as const)("retains only usable source reads for reconciliation: %s", async mode => {
     const telemetry = fakeTelemetry();
     const tool: ToolDefinition = { name: "read_range", description: "read", parameters: Type.Object({ path: Type.String() }),
@@ -8231,16 +8142,12 @@ describe("Phase 4 Pi runner and model-call cache", () => {
   it.each([
     { label: "jitter floor", randomValue: 0, expectedDelays: [5_000, 10_000, 20_000] },
     { label: "jitter ceiling", randomValue: 0.99999, expectedDelays: [9_999, 19_999, 39_999] }
-  ])("backs off Stage 5 planner 429 retries on the multi-second equal-jitter schedule when retry-after is absent ($label) (#649)", async ({ randomValue, expectedDelays }) => {
+  ])("backs off Stage 9 verifier 429 retries on the multi-second equal-jitter schedule when retry-after is absent ($label) (#649)", async ({ randomValue, expectedDelays }) => {
     vi.useFakeTimers();
     const random = vi.spyOn(Math, "random").mockReturnValue(randomValue);
     try {
       const telemetry = fakeTelemetry();
       let calls = 0;
-      const validPlan = {
-        diffUnderstanding: { declaredIntent: "Update code", inferredBehavior: "Updates code." },
-        coverage: []
-      };
       const adapter: PiAiAdapter = {
         resolveModel: () => ({ provider: "fake", id: "fake-model", raw: { id: "fake-model" } }),
         complete: vi.fn(async () => {
@@ -8250,7 +8157,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
             error.status = 429;
             throw error;
           }
-          return assistant([{ type: "toolCall", id: "submit-plan", name: "submit_plan", arguments: validPlan }]);
+          return assistant([validSubmitVerdictCall("submit-verdict")]);
         }),
         validateToolCall: (tools, toolCall) => validateToolCall(tools, toolCall)
       };
@@ -8264,9 +8171,9 @@ describe("Phase 4 Pi runner and model-call cache", () => {
       });
 
       const pending = runner.runStructured({
-        stage: 5,
-        prompt: "plan review",
-        schema: SubmitPlanSchema,
+        stage: 9,
+        prompt: "verify",
+        schema: SubmitVerificationVerdictSchema,
         templateVersion: "test",
         timeoutMs: 120_000
       });
@@ -8282,7 +8189,7 @@ describe("Phase 4 Pi runner and model-call cache", () => {
         expect(adapter.complete).toHaveBeenCalledTimes(idx + 2);
       }
 
-      await expect(pending).resolves.toEqual(validPlan);
+      await expect(pending).resolves.toMatchObject({ verdict: "reject" });
       const retryEvents = telemetry.events.filter((event) => event.message === "provider_retry_scheduled");
       expect(retryEvents.map((event) => (event.data as { nextDelayMs?: number } | undefined)?.nextDelayMs)).toEqual(expectedDelays);
       expect(retryEvents.every((event) => (event.data as { retryReason?: string } | undefined)?.retryReason === "rate_limited")).toBe(true);
@@ -9969,7 +9876,7 @@ describe("Pi tool argument stream limits", () => {
   });
 
   it.each([
-    { stage: 5, limit: 128_000 }, { stage: 7, limit: 64_000 },
+    { stage: 7, limit: 64_000 },
     { stage: 9, limit: 64_000 }, { stage: 10, limit: 128_000 }
   ] as const)(
     "accepts exactly $limit argument characters in Stage $stage and cuts the next character",
@@ -10004,40 +9911,24 @@ describe("Pi tool argument stream limits", () => {
     }
   );
 
-  it("accepts a large planner response with schema-valid coverage entries", async () => {
-    const call = validSubmitPlanCall("large-plan");
-    call.arguments.coverage = Array.from({ length: 150 }, (_, index) => ({
-      hunkId: `hunk-${index}`, path: `src/file-${index}.ts`, coverage: "deep", lenses: ["core/code-review"],
-      reason: "Inspect the changed guards and the callers that depend on their behavior. ".repeat(7)
-    }));
-    const chars = JSON.stringify(call.arguments).length;
-    expect(chars).toBeGreaterThan(64_000);
-    expect(chars).toBeLessThan(128_000);
-    const { runner, telemetry } = scriptedPiStreamRunner(() => streamForMessage(assistant([call])));
-    await expect(runner.runStructured({
-      stage: 5, schema: SubmitPlanSchema, prompt: "plan coverage", templateVersion: "test", timeoutMs: 2_000
-    })).resolves.toMatchObject(call.arguments);
-    expect(telemetry.modelCalls).toHaveLength(1);
-  });
-
-  it("cuts a runaway planner repair without adding a provider attempt", async () => {
-    const invalid = { type: "toolCall", id: "initial", name: "submit_plan", arguments: {} } satisfies PiToolCall;
-    const repair = validSubmitPlanCall("repair");
+  it("cuts a runaway composer repair without adding a provider attempt", async () => {
+    const invalid = { type: "toolCall", id: "initial", name: "submit_composition", arguments: {} } satisfies PiToolCall;
+    const repair = validSubmitCompositionCall("repair");
     const periodic = '{"text":"' + "abcde".repeat(32_000) + '"}';
     const streamSimple = vi.fn<PiStreamSimpleForTest>().mockImplementationOnce(() => streamForMessage(assistant([invalid])))
       .mockImplementationOnce(() => streamForMessage(assistant([repair]), periodic));
     const { runner, telemetry } = scriptedPiStreamRunner(streamSimple);
     await expect(runner.runStructured({
-      stage: 5, schema: SubmitPlanSchema, prompt: "plan coverage", templateVersion: "test", timeoutMs: 2_000
+      stage: 10, schema: SubmitCompositionSchema, prompt: "compose", templateVersion: "test", timeoutMs: 2_000
     })).rejects.toMatchObject({ code: "llm_call_failed", context: { reason: "tool_argument_stream_limit", trigger: "total_chars" } });
     expect(streamSimple).toHaveBeenCalledTimes(2);
     expect(telemetry.events).toContainEqual(expect.objectContaining({
-      stage: 5, message: "model_tool_argument_stream_limit",
+      stage: 10, message: "model_tool_argument_stream_limit",
       data: expect.objectContaining({ kind: "repair", limitChars: 128_000, retryScheduled: false })
     }));
   });
 
-  it.each([5, 7, 9, 10] as const)("bounds whitespace overflow retries in Stage %s", async stage => {
+  it.each([7, 9, 10] as const)("bounds whitespace overflow retries in Stage %s", async stage => {
     const call = { type: "toolCall", id: "submit", name: submitToolNameForStage(stage), arguments: { text: "ok" } } satisfies PiToolCall;
     const response = assistant([call]);
     response.usage = { input: 0, output: 0, totalTokens: 0, cost: { total: 0 } };
@@ -10550,17 +10441,14 @@ function validSubmitVerdictCall(id: string): PiToolCall {
   };
 }
 
-function validSubmitPlanCall(id: string): PiToolCall {
+function validSubmitCompositionCall(id: string): PiToolCall {
   return {
     type: "toolCall",
     id,
-    name: "submit_plan",
+    name: "submit_composition",
     arguments: {
-      diffUnderstanding: {
-        declaredIntent: "test",
-        inferredBehavior: "test"
-      },
-      coverage: []
+      summary: "test",
+      composedFindings: []
     }
   };
 }

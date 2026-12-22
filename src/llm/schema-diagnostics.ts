@@ -4,7 +4,6 @@ import type { LlmRole, LlmSubmitFailureClassification } from "./llm-runner.js";
 import {
   SubmitCompositionSchema,
   SubmitPacketReviewSchema,
-  SubmitPlanSchema,
   SubmitVerificationVerdictSchema
 } from "./schemas.js";
 
@@ -78,12 +77,11 @@ const RULES: ReadonlySet<StructuredSubmitFailureRule> = new Set([
   "schema"
 ]);
 const PUBLIC_SUBMITS: Readonly<Record<string, { schema: TSchema; stage: ReviewStage; role: LlmRole }>> = {
-  submit_plan: { schema: SubmitPlanSchema, stage: 5, role: "planner" },
   submit_review: { schema: SubmitPacketReviewSchema, stage: 7, role: "packetReview" },
   submit_verdict: { schema: SubmitVerificationVerdictSchema, stage: 9, role: "verifier" },
   submit_composition: { schema: SubmitCompositionSchema, stage: 10, role: "composer" }
 };
-const ROLES: ReadonlySet<LlmRole> = new Set(["planner", "packetReview", "verifier", "composer"]);
+const ROLES: ReadonlySet<LlmRole> = new Set(["packetReview", "verifier", "composer"]);
 
 export function normalizeStructuredSubmitFailureClassification(
   value: string | undefined

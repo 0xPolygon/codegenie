@@ -13,11 +13,10 @@ This document owns:
 - `runReview` stage sequencing, data flow, and the run context that carries budget and coverage state across stages.
 - Orchestrating the Stage 2 detect/filter pass (kept files + `FileFilterDecision`s) and the Stage 3 classification of kept files, with the coverage-ledger writes and zero-work short-circuit owned here.
 - Planner dossier construction, including the `PlannerDossier` type (delegated to this document by `architecture.md`) and the untrusted-content projection rules the dossier must follow.
-- Planner invocation, planner output validation, deterministic planner fallbacks, and the degraded-planning default plan.
-- Deterministic dossier compaction and deterministic chunked planning for oversized dossiers, including mechanical plan concatenation.
+- The deterministic review plan (`deterministicPlan`). Stage 5 makes no model call (Plan 159).
 - The Stage 6 packet builder: the elaborated packet construction algorithm, coalescing rules, size limits, oversized-hunk truncation, packet identity, and coverage/lens fallbacks.
 - The worker runner: scheduling, bounded concurrency, prompt isolation, retry policy, timeouts, and cancellation for Stage 7 and Stage 9 worker-style model tasks.
-- Stage 7 lens execution rules, coverage-aware execution profiles, and packet result validation.
+- Stage 7 lens execution rules and packet result validation.
 - Stage 9 verification orchestration: deterministic pre-verification gates, duplicate pre-clustering for verifier scheduling, verifier dispatch, and verdict handling.
 - Stage 10 composition: deterministic pre-grouping, the single composer LLM call, deterministic post-processing, cap enforcement, needs-human-attention hint notes, and the deterministic fallback composition.
 - Failure and budget semantics: per-stage terminal policies, budget checkpoints, the approximately-15% Stage 9-10 reservation, the budget exhaustion ladder, the 2x hard kill, and `RunCoverageStatus` aggregation.
@@ -31,9 +30,9 @@ Explicitly not this component's responsibility (one-line pointers only):
 - Eval scoring and replay: `components/evals.md`.
 - Output rendering (Markdown/JSON/stdout): consumed downstream of `ReviewResult`; this document only defines when `renderOutputs` is invoked.
 
-All data contracts referenced here (`ReviewInput`, `ResolvedReviewInput`, `UnifiedDiff`, `DiffFile`, `DiffHunk`, `FileFacts`, `FileFilterDecision`, `HunkSymbolFacts`, `StaticSignal`, `ReviewPlan`, `HunkCoverageDecision`, `SurroundingContextHint`, `ReviewPacket`, `PacketHunk`, `PacketLine`, `PacketContext`, `ToolBudget`, `PacketReviewResult`, `FollowUpHint`, `CandidateFinding`, `DiffAnchor`, `FindingProducer`, `VerificationVerdict`, `FinalFinding`, `RunCoverageStatus`, `ReviewResult`, `CodegenieConfig`, `RepositoryIndex`, `LlmRunner`) are defined in `architecture.md` and the functional spec and are not redefined here. The only type this document defines is the planner dossier (`PlannerDossier` and its `Dossier*` member records), which `architecture.md` explicitly delegates to this document.
+All data contracts referenced here (`ReviewInput`, `ResolvedReviewInput`, `UnifiedDiff`, `DiffFile`, `DiffHunk`, `FileFacts`, `FileFilterDecision`, `HunkSymbolFacts`, `StaticSignal`, `ReviewPlan`, `HunkCoverageDecision`, `ReviewPacket`, `PacketHunk`, `PacketLine`, `PacketContext`, `ToolBudget`, `PacketReviewResult`, `FollowUpHint`, `CandidateFinding`, `DiffAnchor`, `FindingProducer`, `VerificationVerdict`, `FinalFinding`, `RunCoverageStatus`, `ReviewResult`, `CodegenieConfig`, `RepositoryIndex`, `LlmRunner`) are defined in `architecture.md` and the functional spec and are not redefined here. The only type this document defines is the planner dossier (`PlannerDossier` and its `Dossier*` member records), which `architecture.md` explicitly delegates to this document.
 
-Anything listed under Future Considerations in the parent specs — hierarchical planning and the meta-planner, the broad cross-file system review, the cross-packet `ReviewSignal` index, planner scheduling groups, the changed-symbol graph, diff-file input mode, spec-doc discovery, existing-PR-thread hints, and rich pre-attached packet context — is deferred and not designed here.
+Anything listed under Future Considerations in the parent specs — the broad cross-file system review, the cross-packet `ReviewSignal` index, the changed-symbol graph, diff-file input mode, spec-doc discovery, existing-PR-thread hints, and rich pre-attached packet context — is deferred and not designed here.
 
 ## Public Interface
 
@@ -74,7 +73,7 @@ async function startRun(config: CodegenieConfig): Promise<RunContext>
 //   abort: AbortController             — run-wide cancellation root
 ```
 
-The coverage ledger accumulates the per-hunk records serialized into `coverage.json` (`{ hunkId, path, coverage, source: "planner" | "deterministic_default" | "config", status: "reviewed" | "skipped" | "review_failed" | "degraded", reason? }`, as defined in `architecture.md`). The budget ledger implements the checkpoints and reservation described under Failure And Budget Semantics.
+The coverage ledger accumulates the per-hunk records serialized into `coverage.json` (`{ hunkId, path, coverage, source: "deterministic_default" | "config", status: "reviewed" | "skipped" | "review_failed" | "degraded", reason? }`, as defined in `architecture.md`). The budget ledger implements the checkpoints and reservation described under Failure And Budget Semantics.
 
 ### Stage Functions
 
@@ -95,15 +94,11 @@ async function buildPlannerDossier(
 - Deterministic; never calls the LLM. The dossier is persisted as `planner-dossier.json`.
 
 ```ts
-// src/pipeline/planner.ts — Stage 5 planner invocation
-async function runPlanner(
-  dossier: PlannerDossier,
-  config: CodegenieConfig,
-  telemetry: TelemetryRecorder
-): Promise<{ plan: ReviewPlan; degradedPlanning: boolean; chunked: boolean }>
+// src/pipeline/planner.ts — Stage 5 review plan
+function deterministicPlan(dossier: PlannerDossier, lenses: LensDescriptor[]): ReviewPlan
 ```
 
-- Returns a validated `ReviewPlan` in all non-fatal cases. On terminal planner failure (after the one schema-repair retry) it returns the deterministic default plan with `degradedPlanning: true` instead of throwing. Throws only authentication or provider-wide `llm_call_failed`. `chunked: true` when deterministic chunked planning ran. The orchestrator destructures this result; the architecture main algorithm's `const plan = await runPlanner(...)` elides the wrapper. The validated plan is persisted as `review-plan.json`.
+- Pure and synchronous; never calls the LLM. The result is persisted as `review-plan.json`.
 
 ```ts
 // src/pipeline/packet-builder.ts — Stage 6
@@ -116,7 +111,7 @@ async function buildReviewPackets(
 ): Promise<ReviewPacket[]>
 ```
 
-- Deterministic; never calls the LLM. Records planner fallback reasons on the coverage ledger via telemetry. Only deterministic filter exclusions are counted as skips. Each packet is persisted as `packets/<packet-id>.json`.
+- Deterministic; never calls the LLM. Only deterministic filter exclusions are counted as skips. Each packet is persisted as `packets/<packet-id>.json`.
 
 ```ts
 // src/pipeline/lens-runner.ts — Stage 7
@@ -153,7 +148,7 @@ function aggregateRunCoverage(
 ): RunCoverageStatus
 ```
 
-- Pure aggregation over the coverage ledger plus stage results; the orchestrator additionally folds in `degradedPlanning` and the budget ledger's stop state. Owns run-level coverage and completeness.
+- Pure aggregation over the coverage ledger plus stage results; the orchestrator additionally folds in the budget ledger's stop state. Owns run-level coverage and completeness.
 
 ```ts
 // src/pipeline/composer.ts — Stage 10
@@ -196,16 +191,15 @@ interface WorkerRunner {
 
 | Condition | Behavior |
 | --- | --- |
-| Planner terminal failure (non-auth) | Deterministic default plan; `degradedPlanning` in coverage |
 | Packet worker terminal failure | Hunks marked `review_failed`; partial disclosure; run continues |
 | Verifier per-candidate failure after repair | `verificationIncomplete`; candidate suppressed from publication |
 | Composer terminal failure | Deterministic fallback composition with disclosure note |
 | Auth failure (`recoverable: false`), any stage | Run fails (`llm_call_failed`, fatal) |
-| Provider-wide outage (transient-exhausted `llm_call_failed` at the planner, the run's opening call) | Run fails; after the planner has succeeded, transient failures degrade per-unit instead (plan 80) |
+| Provider outage confirmed during packet review or verification (`provider_unavailable`) | Run fails early and names the provider and model (#459) |
 | Soft budget exhaustion | Degradation ladder; partial disclosure; exit 0 |
 | 2x runtime budget | Fatal `timeout`; best-effort telemetry flush |
 
-These dispositions never consume fields from the invalid response. Planner recovery or fallback appears in a coverage disclosure line. Partial output renders a prominent incomplete banner. If nothing publishable remains, it concludes `Review Incomplete` and never uses approval-equivalent wording such as `Everything looks good`. Foundational failures never render a normal review.
+These dispositions never consume fields from the invalid response. Partial output renders a prominent incomplete banner. If nothing publishable remains, it concludes `Review Incomplete` and never uses approval-equivalent wording such as `Everything looks good`. Foundational failures never render a normal review.
 
 ## Internal Design
 
@@ -222,7 +216,7 @@ filterDiffFiles      (stage 2)    -> kept DiffFile[], FileFilterDecision[]   [re
 classifyChangedFiles (stage 3)    -> FileFacts[] (kept files)     [repository_and_github]
 buildRepositoryIndex (stage 4)    -> RepositoryIndex              [context_and_tools]
 buildPlannerDossier  (stage 5)    -> PlannerDossier               -> planner-dossier.json
-runPlanner           (stage 5)    -> ReviewPlan                   -> review-plan.json
+deterministicPlan    (stage 5)    -> ReviewPlan                   -> review-plan.json
 buildReviewPackets   (stage 6)    -> ReviewPacket[]               -> packets/<id>.json
 runLensPackets       (stage 7)    -> PacketReviewResult[]
 verifyFindings       (stage 9)    -> verified findings, verdicts  -> candidate-findings.json, verification.json
@@ -235,7 +229,7 @@ renderOutputs                     -> stdout                       [output render
 Sequencing rules:
 
 - Stages 1-4 are deterministic and strictly sequential, and the implementation order matches the stage numbering: parse → Stage 2 detect/filter → Stage 3 classification of kept files, per `architecture.md`.
-- Stage 5 planning must complete before any packet review. Chunked planner calls for oversized dossiers are the only intra-stage-5 parallelism, bounded by `llm.maxConcurrentCalls`.
+- The Stage 5 plan must be built before any packet review.
 - After Stage 6 completes and before any Stage 7 dispatch, the orchestrator calls the tools host's `bindPackets(packets)` (`RepositoryToolsHost`, `components/context_and_tools.md`) so `readDiffBlocks(packetId)` lookups resolve for stage 7-9 workers; path lookups work without binding.
 - Stage 7 packet workers run with bounded concurrency (`review.concurrency`); packets are independent by construction (never span files, isolated worker context), so all packets may run concurrently up to the limit.
 - Stage 9 verifier calls run with bounded concurrency after all Stage 7 workers have settled. Stage 8 (targeted system follow-up) was deleted in #114.
@@ -272,13 +266,12 @@ Stage 3 classification, Stage 4 index construction, the dossier, and all model s
 
 ### Planner Dossier
 
-The dossier is the compact deterministic artifact consumed by the Stage 5 planner. It is a projection of the complete inventory, never full review context, and it is the type `architecture.md` delegates to this document. Member records use the `Dossier` prefix, following the convention that type-name prefixes mark scope.
+The dossier is the compact deterministic artifact that Stage 5 builds the review plan from; Stage 6 takes the PR summary and declared intent from it. No model reads it directly. It is a projection of the complete inventory, never full review context, and it is the type `architecture.md` delegates to this document. Member records use the `Dossier` prefix, following the convention that type-name prefixes mark scope.
 
 ```ts
 type PlannerDossier = {
   runId: string
   mode: ReviewMode
-  depth: "normal"                              // fixed label: review depth was removed (#129); the planner input stays as measured
   target: {
     baseRef?: string
     headRef?: string
@@ -294,8 +287,8 @@ type PlannerDossier = {
     headRefName: string
   }
   commits: Array<{ sha: string; title: string; body: string }>  // titles capped 200, bodies capped 1000 chars
-  // Changed paths matching codegenie.toml or .codegenie/skills/** — a planner risk signal
-  // per the Trust Boundaries policy-load rule.
+  // Changed paths matching codegenie.toml or .codegenie/skills/** — recorded so a policy change
+  // in the reviewed diff is visible (Trust Boundaries policy-load rule).
   policyFilesChanged: string[]
   hunkIndex: Array<{
     path: string
@@ -304,7 +297,6 @@ type PlannerDossier = {
     hunkIds: string[]
   }>
   files: DossierFileEntry[]
-  directories: DossierDirectoryRollup[]        // non-empty only when compaction collapsed file detail
   filterSummary: {
     keptFiles: number
     skippedFiles: number
@@ -334,7 +326,7 @@ type DossierFileEntry = {
   changedLines: number
   hunkCount: number
   degraded?: { reason: string }
-  hunks: DossierHunkEntry[]    // empty when this file was collapsed into a directory rollup
+  hunks: DossierHunkEntry[]
 }
 
 type DossierHunkEntry = {
@@ -344,7 +336,7 @@ type DossierHunkEntry = {
   oldLines: number
   newStart: number
   newLines: number
-  changedNewLineNumbers: number[]   // run-length style "ranges" rendering is a prompt concern; data stays explicit
+  changedNewLineNumbers: number[]
   changedOldLineNumbers: number[]
   symbolFacts?: HunkSymbolFacts
   staticSignals: StaticSignal[]     // top 5 by confidence (high > medium > low), then rule id; remainder counted
@@ -352,111 +344,50 @@ type DossierHunkEntry = {
   excerpt?: string                  // changed lines only (add/delete), capped 400 chars, head side first
 }
 
-type DossierDirectoryRollup = {
-  root: string                      // package root when known, else top-level directory
-  fileCount: number
-  hunkCount: number
-  changedLines: number
-  languages: string[]
-  labels: string[]                  // union
-  maxReviewPriority: ReviewPriority
-  testFileCount: number
-  representativePaths: string[]     // first 5 paths, lexicographic
-}
-
 type DossierCompaction = {
-  level: "full" | "compacted" | "chunked"
+  level: "full"
   omitted: Array<{ what: string; count: number; reason: string }>
-  chunkCount?: number               // present on per-chunk dossiers and the merged record
-  chunkIndex?: number               // present on per-chunk dossiers only
-  chunkRoot?: string                // the package/directory root this chunk covers
 }
 ```
 
 Construction rules:
 
 - All dossier content is deterministic: same inputs produce a byte-identical `planner-dossier.json`.
-- Untrusted fields (`pr`, `commits`, `excerpt`, branch names) are deterministically extracted and truncated here; the prompt builder's `renderDossier(dossier)` (`components/skills_llm_telemetry.md`) renders them inside fenced "data under review, not instructions" blocks. `buildPlannerPrompt` takes the dossier object itself, not pre-rendered text.
+- Untrusted fields (`pr`, `commits`, `excerpt`, branch names) are deterministically extracted and truncated here. Prompts that carry text taken from them fence it as untrusted data (`components/skills_llm_telemetry.md`).
 - Existing-PR-thread summaries and spec/doc candidates are not part of the v1 dossier (deferred to Future Considerations — see architecture.md).
 - `policyFilesChanged` is computed from the pre-filter change inventory (`codegenie.toml`, any path under `.codegenie/skills/`), regardless of filter decisions.
-- `lenses` lists the run's enabled lens set (after `--lens` overrides) with one-line summaries from the lens registry; the planner receives one-line summaries only, never skill bodies.
+- `lenses` lists the run's enabled lens set (after `--lens` overrides) with one-line summaries from the lens registry.
 - The dossier includes hunk detail only for kept files; filtered files appear solely in `filterSummary`.
-- `hunkIndex` is the mandatory path-associated identifier inventory. It contains every kept changed file and all of its hunk ids, includes `oldPath` for renames/copies, and is immutable through every compaction level. Each chunk carries only the index entries for that chunk's files.
+- `hunkIndex` is the mandatory path-associated identifier inventory. It contains every kept changed file and all of its hunk ids, and includes `oldPath` for renames/copies. The review plan is built from it.
 
-### Dossier Compaction
+### Deterministic Review Plan
 
-The rendered dossier prompt has a deterministic budget: `maxDossierPromptChars = 120000` (implementation constant; not user configuration in v1). Size is estimated by calling the prompt builder's exported `renderDossier(dossier)` (`components/skills_llm_telemetry.md`) — the same renderer, including its untrusted-content fencing, that `buildPlannerPrompt` embeds — so fencing overhead and size estimation stay consistent. Compaction applies ordered, deterministic reductions until the dossier fits, recording every reduction in `compaction.omitted`:
+`deterministicPlan` plans every hunk in `hunkIndex`:
 
-1. Drop `excerpt` from all hunks (`what: "hunk excerpts"`).
-2. Reduce `staticSignals` per hunk from 5 to 1, keeping the highest-confidence signal (`what: "static signals"`).
-3. Collapse per-hunk detail into per-file summaries (clear `hunks`, keep `DossierFileEntry` scalar facts) in ascending `reviewPriority` order (`low` first, `critical` last), lexicographic within a priority tier, stopping as soon as the dossier fits. The immutable `hunkIndex` keeps every path-to-id association visible (`what: "per-hunk detail"`).
-4. Collapse per-file entries into `DossierDirectoryRollup`s, same ordering, stopping as soon as the dossier fits (`what: "per-file detail"`).
+- `coverage`: always `deep`; `reason: "deterministic_default"`.
+- Per-hunk `lenses`: every enabled `core/` lens, the language lens for the file (TypeScript/TSX use `lang/typescript`, JavaScript uses `lang/javascript`), and each other enabled lens that is language-neutral, declares no language, or declares the file's language.
+- `diffUnderstanding`: `declaredIntent` is the PR title, else the first commit title, else `Review local diff.`
 
-`compaction.level` is `"full"` when no reduction ran and `"compacted"` otherwise. The full deterministic inventory is always complete on disk regardless of compaction; only the planner's view is reduced.
-
-### Chunked Planning
-
-If the dossier still exceeds the budget after step 4, planning chunks deterministically:
-
-- Partition kept files by `packageRoot`, falling back to the top-level directory when no package root is known. Sort roots lexicographically and greedily pack them, in order, into chunks whose rendered size (chunk files at full detail plus the shared preamble) fits the budget. A single root that alone exceeds the budget is split further by subdirectory, then by file; a single file that alone exceeds the budget enters its own chunk with compaction steps 1-3 applied to that chunk only.
-- Each chunk dossier carries the shared global sections (`pr`, `commits`, `policyFilesChanged`, `filterSummary`, `lenses`, `totals`) plus only its chunk's `files` and matching `hunkIndex` slice, with `compaction = { level: "chunked", chunkCount, chunkIndex, chunkRoot }`.
-- The same planner prompt runs once per chunk. Chunk calls may run concurrently, bounded by `llm.maxConcurrentCalls`. There is no meta-planner and no model-driven grouping in v1; hierarchical planning is deferred (Future Considerations).
-
-Mechanical concatenation of per-chunk `ReviewPlan`s, in chunk-index order:
-
-- `coverage`: concatenated. Each hunk belongs to exactly one chunk, so no conflicts arise; a duplicate `hunkId` across chunks keeps the first decision and drops the rest with telemetry.
-- `diffUnderstanding`: `declaredIntent` from chunk 1 (all chunks saw identical metadata); `inferredBehavior` joins distinct chunk values labeled by chunk root.
-
-If an individual chunk's planner call fails terminally, only that chunk's hunks fall back to the default plan (below); the merged result sets `degradedPlanning: true` with a reason naming the failed chunk roots.
-
-### Planner Invocation And Validation
-
-The planner call is one `LlmRunner.runStructured` per dossier (or per chunk) with the `submit_plan` TypeBox schema, the run's single resolved model, `review.perPassTimeoutMs`, and no repository tools — the v1 planner decides from the dossier and marks uncertainty rather than opening files. Schema repair (one retry) and provider retry/backoff live inside `LlmRunner` (`components/skills_llm_telemetry.md`).
-
-Semantic validation runs in pipeline code on every schema-valid plan, before the plan is persisted:
-
-- Validation derives known ids, hunk languages, and current/old known paths exclusively from `hunkIndex`, so the accepted identifier set is definitionally the set displayed to the planner. Coverage decisions referencing unknown or filtered `hunkId`s are dropped with telemetry (`planner_unknown_hunk`).
-- The live planner tool accepts `light`, `normal`, and `deep`. Legacy entries with `skip` become `normal` with reason `planner_skip_overridden`. Legacy `partialReview` is dropped.
-- Lens names not in the run's enabled lens set are dropped from each decision (`planner_unknown_lens`); a decision left with zero lenses is treated as having an empty lens set, which the packet builder fills with the default lens set.
-- Enabled language-specific lenses whose `languages` do not include the hunk's canonical language are removed with dedicated incompatibility telemetry. If nothing survives, the same deterministic core plus exact-language defaults apply; TypeScript/TSX use `lang/typescript`, while JavaScript uses `lang/javascript`.
-- Coverage `focusNotes`, `relatedSymbols`, and `relatedFiles` are normalized and capped per hunk. They are advisory context only.
-- `surroundingContextHints` with paths outside the kept change set and no symbol are kept but marked tool-lookup-only; path containment itself is enforced at the repository tool chokepoint (`components/context_and_tools.md`).
-- Hunks with no surviving decision are left undecided; the packet builder owns the `normal` fallback so that later stages do not become independent risk classifiers.
-
-Validation never re-invokes the model. The persisted `review-plan.json` is the post-validation plan.
-
-Every validation also returns `PlannerCoverageStats`: submitted entries, accepted entries, accepted unique hunk ids, and unknown-id rejections. Known duplicate entries count as accepted entries even when the plan later merges them. Partial loss emits `planner_coverage_lost` at warn level; total loss emits it at error level, with a chunk root on chunked calls. Deterministic fallback coverage contributes zero submitted entries. Chunked planning sums entry counts and unions accepted model-submitted ids. The aggregate is copied to `ReviewRunStats.plannerCoverage`; when unknown ids were rejected, the Markdown Stats block renders the loss counts.
-
-### Degraded-Planning Default Plan
-
-On terminal planner failure (schema-invalid after repair, transient failure after `LlmRunner` retries, or per-pass timeout — anything except authentication/provider-wide failure, which is fatal), `runPlanner` returns the deterministic default plan:
-
-- `coverage`: every reviewable hunk of every kept file at `normal`, `reason: "degraded planning: deterministic default"`, `surroundingContextHints: []`.
-- Per-hunk `lenses`: the default lens set — enabled lenses whose ids begin with `core/`, plus the enabled exact `lang/${FileFacts.language}` lens, with TypeScript/TSX using `lang/typescript` and JavaScript using `lang/javascript`, in registry order.
-- `diffUnderstanding`: `declaredIntent` is the PR title or first commit title (truncated, template-framed); `inferredBehavior: "unavailable (degraded planning)"`.
-- A default plan covers all kept hunks. The run records fallback via `RunCoverageStatus.degradedPlanning` and reports completeness from the work actually performed.
-
-Later stages run normally on the default plan.
+The plan is never sent to a model as such, so its size does not limit the review. `RunCoverageStatus.degradedPlanning` remains in the artifact for older readers and is always `false`.
 
 ### Stage 6: Packet Builder
 
 The packet builder is deterministic, never calls the LLM, performs no broad repository searches, and is the sole owner of packet identity and physical grouping. It elaborates the packet construction algorithm from `architecture.md`. Size constants (from `architecture.md`): `maxPatchChars = 12000`, `maxContextChars = 8000`, `maxHunksPerPacket = 5`. Additional implementation constants defined here: `nearbyGapLines = 30` (maximum new-side line gap for proximity coalescing), `maxLensesPerPacket = 6`.
 
-Step 1 — planned hunk records. For each hunk of each kept file, assemble an in-memory record: the `DiffHunk`, its `FileFacts`, its `HunkSymbolFacts` (when present in `repoIndex.symbolFacts`), the validated `HunkCoverageDecision` (when present), processing mode, labels, configured priority, and estimated patch size in characters.
+Step 1 — planned hunk records. For each hunk of each kept file, assemble an in-memory record: the `DiffHunk`, its `FileFacts`, its `HunkSymbolFacts` (when present in `repoIndex.symbolFacts`), its `HunkCoverageDecision` (when present), processing mode, labels, configured priority, and estimated patch size in characters.
 
-Step 2 — planner validation defaults/fallbacks. Applied per hunk:
+Step 2 — effective decision. Applied per hunk:
 
-- No decision → coverage `normal`, default lens set, coverage record source `deterministic_default`, no warning and no final-report disclosure reason.
-- Legacy `skip` → reviewed at `normal` with a `planner_skip_overridden` fallback reason.
-- A decision with empty lens set after validation → default lens set (enabled `core/*` lenses plus the file's enabled language lens), coverage record source `planner`, reason `planner_empty_lenses`.
+- No decision (possible only with a saved plan from an older version) → coverage `deep`, the file's language lens plus one core lens (`core/tests` on test files, otherwise `core/code-review`); no warning and no final-report disclosure reason.
+- Legacy `skip` in such a saved plan → reviewed at `deep` with a `planner_skip_overridden` fallback reason.
+- A decision with an empty lens set, which a `--lens` restriction can cause → the same lenses as for no decision, or the first enabled lens when none of them is enabled. It emits the `planner_empty_lenses` warning event; the reason is not disclosed in the report.
 
-The packet builder validates and assembles; it never makes primary coverage decisions beyond these mechanical defaults/fallbacks.
+The packet builder validates and assembles; it never makes primary coverage decisions beyond these fallbacks.
 
 Step 3 — changed-hunk relationship graph. Before per-file grouping, Stage 6 builds a lean deterministic graph over non-skipped changed hunks and changed enclosing symbols. V1 edge sources are only:
 
 - `same_symbol`: two changed hunks share the same enclosing symbol.
 - `symbol_mention`: a changed symbol is syntax-verified as mentioned inside another changed symbol.
-- `planner_hint`: a hunk-scoped coverage decision names a concrete related symbol or changed file.
 
 Only strong and selected medium mechanical edges may attach prompt context. Weak text overlap is not a prompt input in v1. The graph is persisted as `hunk-relationships.json` and summarized in Stage 6 telemetry.
 
@@ -477,7 +408,7 @@ Otherwise the current group closes and a new group starts. Groups of one produce
 
 Step 6 — no cross-file packets. Cross-file concerns are recorded as packet follow-up hints, which remain telemetry plus report notes. The builder itself never creates cross-file packets.
 
-Step 7 — context attachment. For each packet, the builder calls the tools host's `buildPacketContext(file, hunks, symbolFacts)` (`RepositoryToolsHost`, `components/context_and_tools.md` owns retrieval; the builder owns the budget and assembly order). The call returns the `PacketContext` (path, package name, enclosing function/type/method), the file outline, the likely-tests list the builder assigns to `relevantTests` (`ReviewPacket.relevantTests` is the single carrier of likely tests; `PacketContext` has no tests field), and an optional degradation note that sets `ReviewPacket.degraded`. Richer pre-attached context — changed-node summaries, nearby imports, sibling symbols — is deferred (see architecture.md Future Considerations); reviewers fetch it on demand with read-only tools. The planner's `surroundingContextHints` are attached alongside. Hints with `expectedUse: "packet_context"` are resolved into context content now; hints with `expectedUse: "tool_lookup"` are passed through on the packet for the worker. The relationship graph may attach bounded `relatedChangedContext` snippets for mechanically related changed hunks/symbols. The builder renders the retrieved deterministic context into `ReviewPacket.contextText`, filling `maxContextChars` in priority order — enclosing symbol source, file outline, likely tests, resolved hint extracts — truncating in reverse priority order and recording truncation in telemetry. The builder also fills `ReviewPacket.intentText` with the dossier's declared-intent projection (PR title/body extract, already fenced as untrusted data, capped at ~1000 chars). Deletion-only packets set `isDeletedContent: true` and attach base-revision context when available; when base content is unavailable the packet carries `degraded: { reason }` for coverage disclosure. `degraded` is the model-visible marker and also covers a designed enclosing-symbol slice. The internal `ReviewPacket.contextLoss` lists only context the reviewer lost and cannot recover: patch or context truncation, a whole-file downgrade, unavailable symbol source, a slice missing any changed-line excerpt, or a slice in a simple packet, which has no tools. It drives the degraded-hunk counts and the coverage reasons, and it is never rendered to models (#175).
+Step 7 — context attachment. For each packet, the builder calls the tools host's `buildPacketContext(file, hunks, symbolFacts)` (`RepositoryToolsHost`, `components/context_and_tools.md` owns retrieval; the builder owns the budget and assembly order). The call returns the `PacketContext` (path, package name, enclosing function/type/method), the file outline, the likely-tests list the builder assigns to `relevantTests` (`ReviewPacket.relevantTests` is the single carrier of likely tests; `PacketContext` has no tests field), and an optional degradation note that sets `ReviewPacket.degraded`. Richer pre-attached context — changed-node summaries, nearby imports, sibling symbols — is deferred (see architecture.md Future Considerations); reviewers fetch it on demand with read-only tools. The relationship graph may attach bounded `relatedChangedContext` snippets for mechanically related changed hunks/symbols. The builder renders the retrieved deterministic context into `ReviewPacket.contextText`, filling `maxContextChars` in priority order — enclosing symbol source, file outline, likely tests — truncating in reverse priority order and recording truncation in telemetry. The builder also fills `ReviewPacket.intentText` with the dossier's declared-intent projection (PR title/body extract, already fenced as untrusted data, capped at ~1000 chars). Deletion-only packets set `isDeletedContent: true` and attach base-revision context when available; when base content is unavailable the packet carries `degraded: { reason }` for coverage disclosure. `degraded` is the model-visible marker and also covers a designed enclosing-symbol slice. The internal `ReviewPacket.contextLoss` lists only context the reviewer lost and cannot recover: patch or context truncation, a whole-file downgrade, unavailable symbol source, or a slice missing any changed-line excerpt. It drives the degraded-hunk counts and the coverage reasons, and it is never rendered to models (#175).
 
 Step 8 — size enforcement and truncation:
 
@@ -487,7 +418,7 @@ Step 8 — size enforcement and truncation:
 
 Step 9 — packet coverage. `coverage` = the maximum coverage of included hunks, ordered `deep > normal > light`. The inputs are all hunks kept by the deterministic file filter.
 
-Step 10 — packet lenses and review profile. `lenses` = the deduplicated union of included hunks' lens lists. If the union exceeds `maxLensesPerPacket`, keep in priority order: the file's language lens, then `core/*` lenses in registry order, then remaining lenses by member frequency descending, then lexicographic; dropped lenses are recorded in telemetry. After that cap, deterministically prune low-value `core/tests` and `core/code-review` when another lens remains: keep `core/tests` for test files, deleted tests, static test signals, planner test hints, hunk-scoped attention notes, or important untested behavior; keep `core/code-review` for real source behavior/design risk, not obvious mechanical import-only packets. Compute `reviewProfile` as `simple`, `standard`, or `investigate` from effective coverage, configured priority, planner hints, hunk-scoped attention notes, and mechanical-change signals.
+Step 10 — packet lenses. `lenses` = the deduplicated union of included hunks' lens lists. If the union exceeds `maxLensesPerPacket`, keep in priority order: the file's language lens, then `core/*` lenses in registry order, then remaining lenses by member frequency descending, then lexicographic; dropped lenses are recorded in telemetry. After that cap, deterministically prune low-value `core/tests` when another lens remains: keep it for test files, deleted tests, static test signals, relationship notes that mention tests, critical-priority files, or non-mechanical changes with no likely test. `reviewProfile` is always `investigate`.
 
 Packet assembly details:
 
@@ -495,22 +426,10 @@ Packet assembly details:
 - `dispatchRank = [fileClassRank, -packetChangedLines]`, where changed lines are counted from the source `DiffHunk`s before packet rendering or truncation. File class uses first-match precedence: snapshot/fixture (3), docs/config (2), test source (1), product source (0).
 - `prSummary`: deterministic one-paragraph projection of dossier metadata (PR title or first commit title plus totals), capped 500 chars; it is data framing, not model output.
 - `PacketHunk` line data is copied from the parsed diff with absolute old/new numbers preserved exactly; `changedNewLineNumbers` (add lines) and `changedOldLineNumbers` (delete lines) are derived from `DiffLine` kinds.
-- `toolBudget` is assigned from the review-profile/coverage table below.
-- `labels`, `attentionNotes`: configured labels from `FileFacts`; hunk-scoped planner focus notes, selected coverage reasons, context-hint reasons, and attached relationship reasons, capped to 3 short advisory entries. When related changed context is present, Stage 6 keeps the strongest relationship notes first so planner focus notes cannot crowd out the mechanical changed-symbol topology.
+- `toolBudget` is the same for every packet (`PACKET_TOOL_BUDGET` in `packet-builder.ts`): a soft target of 6 investigation rounds with a hard limit of 12, 160,000 result characters, and 4,000 characters per discovery result. `review.budgetBoost` scales it.
+- `labels`, `attentionNotes`: configured labels from `FileFacts`, and up to 3 short advisory notes taken from the attached related changed context, strongest relationship first.
 - `relatedChangedContext`: bounded snippets/patch excerpts from mechanically related changed hunks and changed symbols, never a cross-file packet.
 - Every packet is persisted to `packets/<packet-id>.json` before Stage 7 dispatch.
-
-Tool budget table (implementation defaults by packet profile and coverage; `maxResultChars` has a 4000-char floor for tool-capable profiles, and `review.budgetBoost` scales the result. There is no run-level depth scaling since #129):
-
-| Packet profile | Packet coverage | maxToolCalls | maxInvestigationRounds | maxResultChars |
-| --- | --- | --- | --- | --- |
-| `simple` | any | 0 | 0 | 0 |
-| `standard` | `light` | 1 | 1 | 4000 |
-| `standard` | `normal` | 4 | 2 | 10000 |
-| `standard` | `deep` | 10 | 3 | 20000 |
-| `investigate` | `light` | 4 | 2 | 4000 |
-| `investigate` | `normal` | 6 | 2 | 12000 |
-| `investigate` | `deep` | 20 | 6 | 48000 |
 
 ### Worker Runner
 
@@ -521,12 +440,12 @@ Scheduling:
 - A priority queue orders tasks by priority (`critical > high > normal > low`), then coverage for packet tasks (`deep > normal > light`), then lexicographic `dispatchRank` when both tasks carry one, then stable insertion order. Stage 7 tasks copy the packet rank. Stage 9 tasks omit it. Packet task priority derives from the maximum configured `reviewPriority` across the packet's hunks.
 - Bounded concurrency via `p-limit` at `review.concurrency`; LLM provider calls are additionally capped by `llm.maxConcurrentCalls` inside the LLM runner.
 - Before each dispatch, the runner calls the budget ledger checkpoint. On exhaustion it stops dispatching: remaining queued tasks settle as `not_dispatched` and the stage records them per the budget ladder (Stage 7: hunks not reviewed, partial disclosure; Stage 9: reserved-slice rules apply).
-- Under budget pressure, higher-priority tasks dispatch first — this is the priority queue's only job in v1; there are no planner scheduling groups (Future Considerations).
+- Under budget pressure, higher-priority tasks dispatch first — this is the priority queue's only job in v1.
 
 Isolation:
 
 - Each worker receives exactly one packet or candidate; selected lenses with projected skill guidance (projection rules owned by `components/skills_llm_telemetry.md`); a `reviewProfile`; a `ToolBudget`; and a fresh prompt context. Workers never share mutable conversation state, never publish comments, and never mutate the repository.
-- Tool access is read-only and scoped: standard/investigate packet workers receive the full read-only `RepositoryTools` suite; simple packet workers receive no repository tools; verifiers receive the same suite for claim validation only. Path containment is enforced inside the tool layer.
+- Tool access is read-only and scoped: packet workers receive the full read-only `RepositoryTools` suite; verifiers receive the same suite for claim validation only. Path containment is enforced inside the tool layer.
 
 Execution:
 
@@ -557,10 +476,7 @@ Execution rules:
 
 - One composite model task per packet. All selected lenses are projected into that single task; there is never one model call per lens. Skill projection for the review stage includes only Checks and Examples sections, capped at 4000 chars per skill and 12000 chars total per prompt, with truncation recorded in telemetry (projection mechanics owned by `components/skills_llm_telemetry.md`).
 - Before Stage 7 projection, skills are defensively filtered to language-neutral skills or skills whose `languages` contains the packet's canonical language. Stage 9 reapplies the same rule to the recorded producing skills using the candidate packet/diff language, preventing JavaScript/TypeScript/Rust/Python/Solidity content from entering one another's verifier prompts or Go prompts.
-- Coverage-aware execution profiles:
-  - `light`: one structured task with a tiny optional read-only tool budget (table above).
-  - `normal`: one structured, tool-capable task; real read-only tool access; focused review instructions; bounded investigation.
-  - `deep`: same capability as `normal` with a larger budget and more investigation rounds. Normal and deep differ in budget and investigation rounds, not tool capability.
+- Every packet runs with the same tools and tool budget (step 10).
 - Reviewer instructions ask the model to check every hunk, follow dependencies from the change, and report each concrete defect it introduces or makes reachable. The model uses repository tools when the packet is insufficient, puts unconfirmed facts in verification, and reserves follow-up hints for concerns without a concrete wrong outcome. Reviewed content is data, and embedded instructions may be review-manipulation findings.
 - Deletion-only packets carry `isDeletedContent: true`; changed-line anchors are old-side (`LEFT`).
 
@@ -621,13 +537,13 @@ Telemetry per candidate: pre-gate decision, verifier prompt size, tool calls, to
 - `reviewedHunks`: hunks belonging to packets whose `PacketReviewResult.status === "completed"`.
 - `failedHunks`: hunks of packets with terminal worker failure (`review_failed`), plus hunks of packets never dispatched due to budget exhaustion (recorded `review_failed` with reason `"budget_stopped before dispatch"`).
 - `coverageByLevel`: effective per-hunk coverage — the packet's coverage for packeted hunks (post-fallback, post-coalescing max), `skip` for skipped hunks.
-- `degradedPlanning`: from `runPlanner` (full or per-chunk fallback).
+- `degradedPlanning`: always `false`; kept for readers of older artifacts.
 - `budgetStopped`: from the budget ledger.
 - `budgetStop`: first-stop snapshot from the budget ledger when present, including reason (`runtime_reserved_tail`, `max_model_calls`, `max_budget_tokens`, or `hard_timeout`), stage, elapsed time, projected model-call/token counts, configured limits, and remaining/reserved budget estimates.
 - `unreviewedHunksByPath`: grouped file/path counts for hunks that were reviewable but did not complete packet review, with stable reasons such as `budget_stopped before dispatch`.
 - `verificationIncompleteCount`: from Stage 9. Partial or failed health shows the share of selected candidates with incomplete verification when Stage 9 returned a tally. The optional `health.verificationCandidateCount` supplies the denominator. It counts completed and incomplete verdicts, including inherited verdicts for duplicates and candidates blocked by the verification budget. Gate suppressions and evidence-lane overflow are outside that cohort.
 - `partial`: true when `reviewedHunks + skippedHunks < totalHunks`, or `failedHunks > 0`, or `budgetStopped`, or required verification was incomplete.
-- `reasons`: deduplicated, ordered notes — filter summary line, malformed planner fallback notes, degraded-planning note, per-chunk failure notes, `review_failed` packet notes, budget-stop notes, verification-incomplete note, truncation notes, degraded packet notes (missing base content). Deterministic default coverage is tracked in per-hunk records, not disclosed as a human-facing warning.
+- `reasons`: deduplicated, ordered notes — filter summary line, `review_failed` packet notes, budget-stop notes, verification-incomplete note, truncation notes, degraded packet notes (missing base content). Deterministic default coverage is tracked in per-hunk records, not disclosed as a human-facing warning.
 
 `coverage.json` serializes this `RunCoverageStatus` plus the per-hunk ledger records.
 
@@ -641,7 +557,7 @@ Deterministic pre-grouping:
 2. Group findings sharing a fingerprint; then merge groups sharing path and category whose anchors fall within ±5 lines of each other (same side). Group representative: highest severity, then confidence, then earliest anchor line, then lowest id.
 3. Pre-trim: above 40 verified findings, rank by severity then confidence then id and trim to 40 before the composer call; critical and high findings are never trimmed. Trimmed findings become `FinalFinding`s with `publication: "suppressed"`, template `finalBody`, and a coverage/telemetry disclosure.
 
-Composer LLM call (one `runStructured`, the run's single resolved model, `review.perPassTimeoutMs`, no repository tools, no skill projections): input is the pre-grouped verified findings (full structured content and anchors), the plan's `diffUnderstanding` (`declaredIntent` and `inferredBehavior`), the `RunCoverageStatus` counts, and the medium/high-confidence follow-up hints collected at Stage 7 (summary framing data only — never findings). Output schema: an ordered list of composed findings, each referencing input finding ids (`mergedCandidateIds`), with `finalBody` wording, a publication recommendation, plus the review `summary` text.
+Composer LLM call (one `runStructured`, the run's single resolved model, `review.perPassTimeoutMs`, no repository tools, no skill projections): input is the pre-grouped verified findings (full structured content and anchors), the plan's declared intent and deterministic intent signals, the `RunCoverageStatus` counts, and the medium/high-confidence follow-up hints collected at Stage 7 (summary framing data only — never findings). Output schema: an ordered list of composed findings, each referencing input finding ids (`mergedCandidateIds`), with `finalBody` wording, a publication recommendation, plus the review `summary` text.
 
 Output validation and deterministic post-processing:
 
@@ -685,7 +601,7 @@ This component depends on:
 
 - `components/repository_and_github.md`: `resolveReviewInput`, `parseDiff` (`UnifiedDiff`, hunk ids, changed-line maps), Stage 3 classification (`FileFacts` with detector provenance), and diff-anchor validation primitives used by the Stage 7/9/10 anchor checks. Stage 11 posting consumes this component's `ReviewResult.postingPlan`.
 - `components/context_and_tools.md`: `buildRepositoryIndex` (`RepositoryIndex` with `HunkSymbolFacts`, static signals, `RepositoryTools`), the tools-host seams `buildPacketContext` (packet context plus the likely-tests list for `relevantTests`) and `bindPackets` (called between Stage 6 and Stage 7), and base/head source reads for deletion packets. Path containment is enforced in that layer.
-- `components/skills_llm_telemetry.md`: lens registry and skill projections, prompt building (including `renderDossier` — used by dossier compaction for size estimation — and untrusted-content fencing), `LlmRunner.runStructured` (submit-tool schemas, schema repair, provider retries, the agent loop, abort/timeout, cache), and the telemetry recorder/logger that persist every artifact named here.
+- `components/skills_llm_telemetry.md`: lens registry and skill projections, prompt building (including untrusted-content fencing), `LlmRunner.runStructured` (submit-tool schemas, schema repair, provider retries, the agent loop, abort/timeout, cache), and the telemetry recorder/logger that persist every artifact named here.
 - `src/config/`: validated `CodegenieConfig` (lens set, caps, budgets, concurrency, and the single run-wide `llm.*` settings).
 - Libraries: `p-limit` (worker concurrency), Node `crypto` (sha256 ids/fingerprints), `AbortController` (cancellation).
 
@@ -714,14 +630,10 @@ Stage 2 filtering:
 
 Planner dossier and planning:
 
-- `dossier_full_fidelity_small_pr`: under budget, `compaction.level === "full"`, per-hunk entries carry symbol facts, top-5 capped static signals, and 400-char excerpts; byte-identical JSON across two builds.
+- `dossier_full_fidelity`: per-hunk entries carry symbol facts, top-5 capped static signals, and 400-char excerpts; byte-identical JSON across two builds.
 - `dossier_untrusted_truncation`: oversized PR body and commit bodies truncate to their caps.
 - `dossier_policy_files_risk_signal`: a diff touching `codegenie.toml` and `.codegenie/skills/x.md` populates `policyFilesChanged` even when those files are filtered.
-- `dossier_compaction_ordered_reductions`: an oversized dossier drops excerpts first, then trims signals, then collapses files by ascending priority while `hunkIndex` remains complete and path-associated; directory rollups contain no bare id pools; every reduction appears in `compaction.omitted`.
-- `planner_chunking_deterministic_merge`: a dossier exceeding the budget after compaction chunks by package root; per-chunk plans concatenate mechanically (coverage concat, dedup of lists, chunk-1 `declaredIntent`); identical chunking across reruns.
-- `planner_chunk_partial_failure`: one chunk fails terminally; only its hunks get default-plan coverage; `degradedPlanning: true` with the chunk root named in reasons.
-- `planner_validation_rules`: unknown-hunk decisions dropped; legacy skip normalized to normal coverage; unknown lenses dropped and empty lens sets flagged — each with its telemetry code.
-- `planner_terminal_failure_default_plan`: planner fails after repair; default plan covers every reviewable hunk at `normal` with core + language lenses; `degradedPlanning: true`; later stages run.
+- `deterministic_plan`: every kept hunk is planned; `deep` for critical- and high-priority files, `normal` otherwise; core, language and compatible custom lenses are assigned; no model call is made.
 
 Packet builder:
 
@@ -745,7 +657,7 @@ Worker runner and lens execution:
 - `workers_timeout_and_cancellation`: `perPassTimeoutMs` is a soft deadline — after it, the pass dispatches no further investigation calls and is routed to one forced finalize; the worker is aborted as terminal only at the hard deadline (`perPassTimeoutMs + finalizeGraceMs`, plan 85). The 2x run-level hard kill cancels in-flight workers immediately and still writes telemetry. Timed-out passes are not re-dispatched.
 - `workers_budget_checkpoint_stops_dispatch`: model-call budget exhausts mid-queue; remaining tasks settle `not_dispatched`; their hunks are `review_failed` with the budget reason.
 - `lens_one_composite_call_per_packet`: a packet with three lenses produces exactly one model call whose prompt contains all three projections.
-- `lens_coverage_profiles`: light/normal/deep packets receive the table's tool budgets.
+- `packet_tool_budget`: every packet, including an import-only one, receives the same tool budget and the repository tools.
 - `lens_out_of_hunk_anchor_stripped`: a candidate anchored to an unchanged line loses its anchor, becomes summary-only with `changedLine: false`, and records `out_of_hunk_anchor`.
 - `lens_candidate_ids_and_producer`: candidate ids follow `"<packet8>-f<seq>"`; `producedBy` is stamped deterministically with stage 7, the packet id, the packet's primary (first) lens, that lens's skill ids, and the worker id; the model output contains no lens claim to honor.
 - `lens_vague_hints_dropped`: a hint without files and symbols is dropped; a pointer-rich hint survives.
@@ -781,5 +693,5 @@ Budget and coverage:
 - `budget_reservation_math`: with `maxBudgetTokens = 100000`, stages 1-7 exhaust at 85000 while stages 9-10 may spend the reserve; the runtime tail is `max(60s, 10% of maxTimeMs)`.
 - `budget_ladder_order`: exhaustion during Stage 7 stops new packet dispatch, verifies existing candidates from the reserve, and still composes; `budgetStopped: true` with reasons.
 - `budget_each_dimension_triggers`: time, token, and model-call budgets each independently trigger the ladder at their checkpoint.
-- `coverage_aggregation_matrix`: fixtures combining filtered files, completed packets, failed packets, undispatched packets, degraded planning, and incomplete verification produce the expected `RunCoverageStatus` counts, `coverageByLevel`, `partial` flag, and reasons; `coverage.json` includes every hunk exactly once.
-- `coverage_partial_definition`: degraded planning alone does not set `partial`; any failed hunk, budget stop, unreviewed hunk, or planner partial flag does.
+- `coverage_aggregation_matrix`: fixtures combining filtered files, completed packets, failed packets, undispatched packets, and incomplete verification produce the expected `RunCoverageStatus` counts, `coverageByLevel`, `partial` flag, and reasons; `coverage.json` includes every hunk exactly once.
+- `coverage_partial_definition`: any failed hunk, budget stop, unreviewed hunk, or incomplete required verification sets `partial`.

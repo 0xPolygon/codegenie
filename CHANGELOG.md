@@ -2,9 +2,22 @@
 
 ## Unreleased
 
+### Changed
+
+- Removed the Stage 5 planner model call. The review plan is now deterministic: every kept hunk is planned at deep coverage. The declared intent is the PR or commit title. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- Every packet now gets the review depth that only `deep` packets had: a target of 6 investigation rounds and 160,000 result characters before `budgetBoost`, and repository tools. A packet whose changes sit in a single symbol can also get more of that symbol's source. Mechanical packets are no longer reviewed without tools. Configured file priority still decides the review order. [#700](https://github.com/0xPolygon/codegenie/issues/700)
+- Raised the default review token ceiling (`review.maxBudgetTokens`) from 32 million to 48 million, so large reviews at the new depth have room to finish verification. 15% is still reserved for verification and composition. [#700](https://github.com/0xPolygon/codegenie/issues/700)
+- Every enabled custom lens is now assigned to every file it fits. The planner used to choose among them. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- When no enabled lens fits a file, the fallback to the default lenses is recorded in telemetry and no longer appears in the report. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+- `llm.stages.plan` and a `plan` entry in `--stage-models` or the Action's `stage-models` are accepted and ignored with one warning. [#686](https://github.com/0xPolygon/codegenie/issues/686)
+
 ### Fixed
 
 - Verified findings no longer carry stand-ins such as `x` or `placeholder` as a title, failure mode, impact or verification. The original finding's text is used instead, or, for a finding promoted from an open question, the verifier is asked for real text. [#683](https://github.com/0xPolygon/codegenie/issues/683)
+
+### Removed
+
+- The `runStats.plannerCoverage` field in JSON output and the "Planner coverage" line in the Markdown report. [#686](https://github.com/0xPolygon/codegenie/issues/686)
 
 ## 0.16.0
 

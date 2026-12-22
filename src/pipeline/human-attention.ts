@@ -338,9 +338,6 @@ function knownAttentionPaths(packets: ReviewPacket[], diff: UnifiedDiff | undefi
     for (const symbol of packet.packetSymbols ?? []) {
       add(symbol.path);
     }
-    for (const hint of packet.surroundingContextHints) {
-      add(hint.path);
-    }
     if (packet.context.enclosingFunction !== undefined) {
       add(packet.context.enclosingFunction.path);
     }

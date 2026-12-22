@@ -166,13 +166,13 @@ The GitHub Action uses pi-ai's built-in catalog and Codegenie's bundled OpenRout
 
 ### Advanced: per-stage Action models
 
-Use `stage-models` with the Action's global `model` on a release that documents this input. Each of `plan`, `review`, `verify`, and `compose` can set `model` (a `provider/model` ID) or `reasoning`. Omitted fields inherit the global choice independently.
+Use `stage-models` with the Action's global `model` on a release that documents this input. Each of `review`, `verify`, and `compose` can set `model` (a `provider/model` ID) or `reasoning`. Omitted fields inherit the global choice independently. A `plan` entry is accepted and ignored with one warning, because the plan stage no longer calls a model.
 
 ```yaml
         with:
           model: openrouter/openai/gpt-6-luna:high
           stage-models: |
-            plan:
+            verify:
               reasoning: medium
             compose:
               reasoning: low
@@ -224,7 +224,7 @@ An approval can include a **Questions for a human** section. The questions are a
 | Reason | Meaning |
 | --- | --- |
 | `findings` | The current or a previous review has open findings. The review body lists findings omitted from inline comments. |
-| `incomplete` | Required review work did not complete, including planner-skipped work. |
+| `incomplete` | Required review work did not complete. |
 | `failed` | Required review work failed. |
 | `no-hunks` | No changed hunk was reviewed. |
 | `prior-unknown` | Previous verdict evidence could not be read or verified. |
@@ -344,23 +344,24 @@ Per-stage selection is an advanced option. Mixed-model review quality has not be
 For example, put the following in `~/.codegenie/config.toml`:
 
 ```toml
-[llm.stages.plan] # also review, verify and compose
+[llm.stages.review] # also verify and compose
 model = "provider/model-id"
 reasoning = "low"
 ```
 
 - Each field is optional and inherits the global setting when omitted.
+- `[llm.stages.plan]` still loads but is ignored with one warning. The plan stage no longer calls a model.
 - A stage model must include the provider and cannot include a reasoning suffix.
 - These settings are user-scoped; repo configuration cannot set them.
 - Per-run CLI, environment or eval-case model and reasoning settings override matching fields for every stage, with a warning. Stored provider defaults remain fallbacks.
-- An eval case can also set `llm.stages` using the same `plan`, `review`, `verify`, and `compose` fields. Its stage map is applied after the case's global model and reasoning settings and replaces an inherited stage map.
+- An eval case can also set `llm.stages` using the same `review`, `verify`, and `compose` fields. Its stage map is applied after the case's global model and reasoning settings and replaces an inherited stage map.
 - The Action's selected `model` is a per-run setting and overrides matching stage fields. Action-specific stage mappings are not yet available.
 - Explicit composition reasoning is used as written. Inherited composition reasoning may run one supported level lower by default; repairs and location clarification use the selected model's lowest supported level.
 - Every selected model and reasoning level is validated before model calls. Smaller models may lack the context window for large prompts.
 
 ## How a review runs
 
-Ten active stages, each with a telemetry and artifact boundary. Four stages make LLM calls (shaded); everything else is deterministic code. Stage 8 was removed and its ID remains unused.
+Ten active stages, each with a telemetry and artifact boundary. Three stages make LLM calls (shaded); everything else is deterministic code. Stage 8 was removed and its ID remains unused.
 
 ```mermaid
 flowchart TB
@@ -368,7 +369,7 @@ flowchart TB
     S2["2 · Parse & filter diff<br/>skip generated / vendor / binary"]
     S3["3 · Classify files<br/>language, test vs source, priority"]
     S4["4 · Index symbols<br/>tree-sitter parse, static signals"]
-    S5(["5 · Plan (LLM)<br/>intent, coverage depth, lenses"])
+    S5["5 · Plan<br/>intent, coverage depth, lenses"]
     S6["6 · Build review packets<br/>hunks + symbols + tests + context"]
     S7(["7 · Review packets (LLM × packet)<br/>parallel, read-only repo tools"])
     S9(["9 · Verify (LLM × candidate)<br/>fresh context, never sees reviewer reasoning"])
@@ -380,7 +381,7 @@ flowchart TB
     S9 --> S10 --> S11
 
     classDef llm fill:#fdf3d8,stroke:#c8963e,color:#5b4a1e;
-    class S5,S7,S9,S10 llm;
+    class S7,S9,S10 llm;
 ```
 
 | # | Stage | What it does | LLM calls |
@@ -389,7 +390,7 @@ flowchart TB
 | 2 | Parse & filter | Parse the unified diff; skip generated/vendor/lock/binary files; short-circuit zero-work runs. | — |
 | 3 | Classify | Assign language, test-vs-source status, review priority, and path-rule labels. | — |
 | 4 | Index | Build the symbol index (tree-sitter), extract changed-symbol facts and static risk signals. | — |
-| 5 | Plan | Decide intent framing, per-hunk coverage and lenses. Doesn't hunt bugs. | 1 or more for chunked plans |
+| 5 | Plan | Take the declared intent from the PR or commit title. Give every hunk deep coverage and every lens that fits its file. | — |
 | 6 | Build packets | Assemble focused packets: changed hunks, enclosing symbols, file outline, likely tests, bounded related context. | — |
 | 7 | Review | Parallel reviewers examine each packet with read-only repo tools (`read_symbol`, `find_definition`, …) and return candidate findings + uncertainties. | 1 per packet |
 | 9 | Verify | Every candidate is independently re-examined in a fresh context that never saw the reviewer's reasoning. | 1 per candidate |
@@ -404,7 +405,7 @@ Published findings are grouped by severity, then listed by file and line within 
 
 ## Design and philosophy
 
-**Judgment in the model, invariants in the harness.** codegenie has four primary LLM decision points — planner, reviewer, verifier, composer — and everything else is deterministic plumbing. A fully autonomous agent is one decision point making hundreds of unauditable micro-decisions; we'd rather have a few auditable ones. The value of a review tool isn't "finds bugs" (frontier models do that for free) — it's the guarantees around the findings:
+**Judgment in the model, invariants in the harness.** codegenie has three primary LLM decision points — reviewer, verifier, composer — and everything else is deterministic plumbing. A fully autonomous agent is one decision point making hundreds of unauditable micro-decisions; we'd rather have a few auditable ones. The value of a review tool isn't "finds bugs" (frontier models do that for free) — it's the guarantees around the findings:
 
 - **Coverage honesty.** Every hunk gets a decision or a disclosed skip reason. An autonomous agent cannot tell you what it *didn't* look at.
 - **Independent verification.** Verifiers never see the reviewer's reasoning, so they can't anchor on it — that separation only exists because the workflow enforces it.
@@ -447,9 +448,9 @@ For optional judge calibration, `scripts/calibrate-recommendations.ts` loads one
 
 **Reviewing untrusted code is a security problem.** A PR is attacker-controlled input flowing into tool-equipped LLMs whose output gets posted publicly. Untrusted content is structurally delimited as data-not-instructions; tools enforce repo-root containment; repo config can never enable command execution or posting; comments pass deterministic sanitization before posting.
 
-**Fail honestly, degrade predictably.** The planner ranks attention across all hunks kept by the deterministic file filter. Omitted hunks get normal coverage. A failed planner falls back to a deterministic plan; a failed packet marks its hunks in coverage; budget exhaustion stops future dispatch without discarding completed work. Partial reviews exit `0` and *say they're partial*.
+**Fail honestly, degrade predictably.** Every hunk kept by the deterministic file filter is planned for review, with no model call that could fail or leave one out. A failed packet marks its hunks in coverage; budget exhaustion stops future dispatch without discarding completed work. Partial reviews exit `0` and *say they're partial*.
 
-**Build when evidence demands it.** Richer designs (hierarchical planning, cross-packet indexes) are specified but deferred behind written triggers — machinery is added when telemetry shows it improves review quality, never speculatively.
+**Build when evidence demands it.** Richer designs (broad cross-file review, cross-packet indexes) are specified but deferred behind written triggers — machinery is added when telemetry shows it improves review quality, never speculatively.
 
 Eval cases can opt into stricter reliability checks:
 
@@ -460,13 +461,13 @@ expect:
   recoveryFidelity: preserved
 ```
 
-The planning check rejects degraded plans even when every hunk was reviewed. The composition check rejects degraded report synthesis separately from coverage completeness. The recovery check requires complete telemetry, no unresolved structured-output obligations, and demonstrated preservation; regenerated or revised content is reported as `unknown`, not assumed preserved. Repairs retain draft progress across retries and validate the whole merged submission. For unreadable JSON, repair prompts include a bounded, redacted syntax excerpt and parser diagnostic when available. Fragments remain untrusted diagnostics, never accepted data or proof that a replacement preserved the original.
+The planning check rejects artifacts from older versions that recorded a degraded plan, even when every hunk was reviewed. New reviews always report `non-degraded`. The composition check rejects degraded report synthesis separately from coverage completeness. The recovery check requires complete telemetry, no unresolved structured-output obligations, and demonstrated preservation; regenerated or revised content is reported as `unknown`, not assumed preserved. Repairs retain draft progress across retries and validate the whole merged submission. For unreadable JSON, repair prompts include a bounded, redacted syntax excerpt and parser diagnostic when available. Fragments remain untrusted diagnostics, never accepted data or proof that a replacement preserved the original.
 
 SVG files are skipped by default. Set `[review] skipSvgReview = false` in `codegenie.toml`, or run `codegenie review --no-skip-svg-review`, to include them subject to other exclusion rules. `--skip-svg-review` enables the skip explicitly. This controls changed-file review; repository evidence searches can still find SVG content and disclose oversized matches they omit.
 
-Local investigation budgets are soft targets, with hard ceilings of **2×** the target for aggregate tool calls, investigation rounds, and result characters. This applies to packet review and verification. With `budgetBoost = 1`, investigate packets target 20 calls / 6 rounds / 48,000 characters for deep coverage, 6 / 2 / 12,000 for normal coverage, and 4 / 2 / 4,000 for light coverage. Verification targets 8 / 3 / 32,000. Budget scaling applies before deriving the ceilings. Zero budgets remain disabled. Existing source extensions are subsumed by this allowance and cannot add capacity beyond it. Per-result caps, explicit spending limits, provider context limits, stage deadlines, and repair budgets are unchanged.
+Investigation round budgets are soft targets, with a hard ceiling of **2×** the target. The result-character budget is a hard limit. This applies to packet review and verification. With `budgetBoost = 1`, every review packet targets 6 rounds with 160,000 result characters, and verification targets 3 rounds with 96,000. Budget scaling applies before deriving the ceilings. Zero budgets remain disabled. Existing source extensions are subsumed by this allowance and cannot add capacity beyond it. Per-result caps, explicit spending limits, provider context limits, stage deadlines, and repair budgets are unchanged.
 
-Before the first request and after each repository-tool batch, models receive remaining soft targets and guidance when a target is reached. There is no additional close-out instruction after a fixed number of rounds. Traces record soft targets, hard ceilings, and remaining capacity in `tool_budget_initial` / `tool_budget_remaining`, plus a single `tool_budget_soft_target_reached` event per investigation. Crossing a target alone is not a refusal or an incomplete-review diagnostic. Executed calls and cache hits each count; invalid arguments and pre-execution refusals do not consume those calls, but a separate refusal limit and the round ceiling bound repeated invalid requests. Source allocations are guidance within the shared character allowance. Discovery results retain their per-result cap of 4,000 characters (2,000 for light investigations), subject to existing budget scaling. Searches and file lists keep whole entries and disclose omissions. Invalid raw tool arguments receive correction feedback before SDK coercion. `read_range` requires both inclusive 1-based bounds; requests entirely beyond EOF return empty text, not a different line.
+Before the first request and after each repository-tool batch, models receive remaining soft targets and guidance when a target is reached. There is no additional close-out instruction after a fixed number of rounds. Traces record soft targets, hard ceilings, and remaining capacity in `tool_budget_initial` / `tool_budget_remaining`, plus a single `tool_budget_soft_target_reached` event per investigation. Crossing a target alone is not a refusal or an incomplete-review diagnostic. Executed calls and cache hits each count; invalid arguments and pre-execution refusals do not consume those calls, but a separate refusal limit and the round ceiling bound repeated invalid requests. Source allocations are guidance within the shared character allowance. Discovery results retain their per-result cap of 4,000 characters, subject to existing budget scaling. Searches and file lists keep whole entries and disclose omissions. Invalid raw tool arguments receive correction feedback before SDK coercion. `read_range` requires both inclusive 1-based bounds; requests entirely beyond EOF return empty text, not a different line.
 
 For formats without a syntax adapter, outlines explicitly mark symbol extraction as unavailable. Small files include complete source text; larger files provide a `read_range` hint. Empty symbol arrays do not establish that definitions are absent. Complete source supplied through an outline can also serve as evidence during attention reconciliation.
 

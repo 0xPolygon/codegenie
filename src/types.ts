@@ -73,7 +73,7 @@ export type CodegenieConfig = {
     provider?: string;
     model?: string;
     reasoning?: ReasoningLevel;
-    stages?: Partial<Record<"plan" | "review" | "verify" | "compose", { model?: string; reasoning?: ReasoningLevel }>>;
+    stages?: Partial<Record<"review" | "verify" | "compose", { model?: string; reasoning?: ReasoningLevel }>>;
     maxConcurrentCalls: number;
   };
   cache: {
@@ -532,13 +532,6 @@ export type PacketHunk = {
   plannerFallbackReason?: string;
 };
 
-// Plan 92 layer 2: a deterministic structural escalator raised this packet's
-// coverage floor (recorded for provenance and attention telemetry).
-export type CoverageEscalation = {
-  rule: "test_coverage_delta";
-  reason: string;
-};
-
 export type CoverageLevel = "deep" | "normal" | "light" | "skip";
 export type PacketKind = "hunk" | "coalesced-hunks" | "file-diff" | "whole-file";
 export type ReviewProfile = "simple" | "standard" | "investigate";
@@ -552,28 +545,6 @@ export type ToolBudget = {
   maxResultChars: number;
   maxSingleToolResultChars?: number;
   maxDiscoveryResultChars?: number;
-};
-
-export type SurroundingContextHintKind =
-  | "enclosing_symbol"
-  | "call_site"
-  | "test"
-  | "line_range"
-  | "other";
-
-export type SurroundingContextHint = {
-  /**
-   * `enclosing_symbol` asks Stage 6 to read the named symbol body.
-   * `call_site` asks Stage 6 to find caller/usage bodies for the named callee/helper.
-   * `line_range` names an explicit line range.
-   * Use `other` only when a mechanical retrieval mode does not fit; put semantic intent in `reason`.
-   */
-  kind: SurroundingContextHintKind;
-  path?: string;
-  symbol?: string;
-  lineRange?: [number, number];
-  reason: string;
-  expectedUse: "packet_context" | "tool_lookup";
 };
 
 export type PacketContext = {
@@ -593,7 +564,7 @@ export type RelatedChangedContext = {
   symbol?: string | undefined;
   lineRange?: [number, number] | undefined;
   reason: string;
-  relationshipSource?: "same_symbol" | "symbol_mention" | "planner_hint" | undefined;
+  relationshipSource?: "same_symbol" | "symbol_mention" | undefined;
   relationshipStrength?: "strong" | "medium" | "weak" | undefined;
   sourceKind?: "source" | "test" | "docs" | "unknown" | undefined;
   sourceSnippet?: string | undefined;
@@ -637,7 +608,6 @@ export type ReviewPacket = {
   id: string;
   dispatchRank: [number, number];
   kind: PacketKind;
-  coverageEscalation?: CoverageEscalation;
   prSummary: string;
   intentText?: string;
   reviewerHints?: string;
@@ -662,7 +632,8 @@ export type ReviewPacket = {
   testCoverageDelta?: TestCoverageDelta;
   packetSymbols?: SymbolInfo[];
   relevantTests: SymbolInfo[];
-  surroundingContextHints: SurroundingContextHint[];
+  /** Always empty. Kept because Stage 7 serializes it into the review prompt. */
+  surroundingContextHints: never[];
   labels: string[];
   attentionNotes: string[];
   relatedChangedContext: RelatedChangedContext[];
@@ -673,28 +644,6 @@ export type ReviewPacket = {
   contextLoss?: string[];
   fileContext?: {
     mode: "file-diff" | "whole-file";
-    reason: string;
-  };
-};
-
-export type PlannerRecoveryTelemetry = {
-  usedSchemaRepair: boolean;
-  usedDeterministicRecovery: boolean;
-  firstSubmitValid: boolean;
-  unwrappedPlanStringCount: number;
-  unwrappedPlanObjectCount: number;
-  emptySubmitCount: number;
-  invalidSubmitCallCount: number;
-  strippedRootKeys: string[];
-  misplacedRootKeys: string[];
-  recoveredRootKeys: number;
-  sparseRecoveredPlan: boolean;
-  degraded: boolean;
-  reason?: string;
-  reviewableSourceHunks: number;
-  explicitSourceCoverageEntries: number;
-  safetyCoverageApplied?: {
-    upgradedHunks: number;
     reason: string;
   };
 };
@@ -867,7 +816,6 @@ export type IntentSignals = {
 
 export type DiffUnderstanding = {
   declaredIntent: string;
-  inferredBehavior: string;
 };
 
 export type HunkCoverageDecision = {
@@ -875,25 +823,13 @@ export type HunkCoverageDecision = {
   path: string;
   coverage: CoverageLevel; // Saved plans from older versions can contain "skip".
   lenses: string[];
-  surroundingContextHints: SurroundingContextHint[];
   reason: string;
-  focusNotes?: string[];
-  relatedSymbols?: string[];
-  relatedFiles?: string[];
 };
 
 export type ReviewPlan = {
   diffUnderstanding: DiffUnderstanding;
   intentSignals?: IntentSignals;
   coverage: HunkCoverageDecision[];
-  plannerRecovery?: PlannerRecoveryTelemetry;
-  // Legacy artifact field. Review completeness now comes from actual run coverage.
-  partialReview?: {
-    isPartial: boolean;
-    reason: string;
-    reviewedHunks: number;
-    totalHunks: number;
-  };
 };
 
 export type FindingProducer = {
@@ -1116,7 +1052,7 @@ export type PostingPlan = {
 export type ReviewRunStats = {
   usedModels?: Array<{ provider: string; id: string }>;
   reviewContext?: { descriptionChars?: number; hintsChars?: number };
-  stageModels?: Partial<Record<"plan" | "review" | "verify" | "compose", { provider: string; id: string; reasoning: ReasoningLevel }>>;
+  stageModels?: Partial<Record<"review" | "verify" | "compose", { provider: string; id: string; reasoning: ReasoningLevel }>>;
   model?: {
     provider?: string;
     id?: string;
@@ -1138,14 +1074,6 @@ export type ReviewRunStats = {
     label: string;
     runtimeMs: number;
   }>;
-  plannerCoverage?: PlannerCoverageStats;
-};
-
-export type PlannerCoverageStats = {
-  submittedEntries: number;
-  acceptedEntries: number;
-  acceptedUniqueHunks: number;
-  rejectedUnknownHunk: number;
 };
 
 export type ReviewDiagnostic = {
@@ -1242,7 +1170,8 @@ export type EvalCase = {
     provider?: string;
     model?: string;
     reasoning?: ReasoningLevel;
-    stages?: CodegenieConfig["llm"]["stages"];
+    // `plan` is accepted for older cases and ignored.
+    stages?: NonNullable<CodegenieConfig["llm"]["stages"]> & { plan?: { model?: string; reasoning?: ReasoningLevel } };
     maxConcurrentCalls?: number;
   };
   logs?: {
@@ -1384,7 +1313,7 @@ export type AttentionRecord = {
   packetId: string;
   path: string;
   coverage: Exclude<CoverageLevel, "skip">;
-  coverageSource: "planner" | "deterministic_default" | `escalated:${string}`;
+  coverageSource: "deterministic_default" | `escalated:${string}`;
   directCandidates: number;
   promotedCandidates: number;
   hintsEmitted: number;
@@ -1710,18 +1639,6 @@ export type DossierFileEntry = {
   hunks: DossierHunkEntry[];
 };
 
-export type DossierDirectoryRollup = {
-  root: string;
-  fileCount: number;
-  hunkCount: number;
-  changedLines: number;
-  languages: string[];
-  labels: string[];
-  maxReviewPriority: ReviewPriority;
-  testFileCount: number;
-  representativePaths: string[];
-};
-
 export type DossierHunkIndexEntry = {
   path: string;
   oldPath?: string;
@@ -1730,20 +1647,14 @@ export type DossierHunkIndexEntry = {
 };
 
 export type DossierCompaction = {
-  level: "full" | "compacted" | "chunked";
+  level: "full";
   omitted: Array<{ what: string; count: number; reason: string }>;
-  chunkCount?: number;
-  chunkIndex?: number;
-  chunkRoot?: string;
 };
 
 export type PlannerDossier = {
   runId: string;
   requesterDescription?: string;
   mode: ReviewMode;
-  // The single review mode keeps the planner input measured as "normal" in
-  // the plan 128 campaign; changing this label is a prompt change.
-  depth: "normal";
   target: {
     baseRef?: string;
     headRef?: string;
@@ -1762,7 +1673,6 @@ export type PlannerDossier = {
   policyFilesChanged: string[];
   hunkIndex: DossierHunkIndexEntry[];
   files: DossierFileEntry[];
-  directories: DossierDirectoryRollup[];
   filterSummary: {
     keptFiles: number;
     skippedFiles: number;

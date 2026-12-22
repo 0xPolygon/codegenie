@@ -55,9 +55,9 @@ codegenie review --ci
 codegenie review --no-progress
 ```
 
-Codegenie runs one review mode using the budgets, close nudge and planner input that plan 128 measured as `normal`. When upgrading from 0.9.0, remove `--depth` from CLI invocations, `review.depth` from TOML and eval cases, and `depth` from GitHub Action inputs. A legacy `defaultDepth` in provider `settings.json` is silently ignored and dropped on the next save.
+Codegenie runs one review mode using the budgets and close nudge that plan 128 measured as `normal`. When upgrading from 0.9.0, remove `--depth` from CLI invocations, `review.depth` from TOML and eval cases, and `depth` from GitHub Action inputs. A legacy `defaultDepth` in provider `settings.json` is silently ignored and dropped on the next save.
 
-`--lens` restricts the run to the named lenses and may be repeated. It overrides the config-enabled lens set for the run, and it may explicitly enable a lens that is disabled by default, such as a lint/style lens. The planner still decides which of the selected lenses apply to each hunk.
+`--lens` restricts the run to the named lenses and may be repeated. It overrides the config-enabled lens set for the run, and it may explicitly enable a lens that is disabled by default, such as a lint/style lens. The deterministic plan assigns every selected lens that fits a hunk's file.
 
 `--format` selects the stdout output format. The default is `markdown`. `json` prints the final review object instead of the Markdown report.
 
@@ -80,7 +80,7 @@ Behavior:
 - List codegenie's own prior review comments through `gh` for rerun duplicate avoidance (see Stage 11).
 - Fetch the PR head and base commits into the local repository through `gh` or git when they are not already present locally, and fail clearly when they cannot be fetched.
 - Compute changed files, commit metadata, commit messages/descriptions, and unified diff from local git whenever possible.
-- Include commit titles and commit descriptions across the reviewed range as planner input.
+- Include commit titles and commit descriptions across the reviewed range for the declared intent and intent signals.
 - Use the local repository for source inspection, diff mapping, and repository tooling, with source reads resolved against the reviewed base/head revisions through git plumbing.
 - Support posting inline GitHub comments only when `--post-github-comments` is passed.
 - Do not support GitLab in v1.
@@ -98,7 +98,7 @@ Behavior:
   - A local or remote `master` branch, if it exists.
   - A local or remote `main` branch, if it exists.
 - If no base branch can be resolved, fail with a clear error asking the user to pass `--base` or configure the default base branch.
-- Collect commit titles and commit descriptions across the reviewed range as planner input.
+- Collect commit titles and commit descriptions across the reviewed range for the declared intent and intent signals.
 - Prefer merge-base semantics for branch review so the reviewed diff matches pull-request-style changes.
 - Prefer branch interpretation for a single positional target that resolves as a branch. If the target does not resolve as a branch, fall back to single-commit review.
 - Allow `--base` with the single positional shorthand only when the target resolves as a branch; otherwise fail clearly and ask for `<base>...<head>` when the user intended explicit head/base review.
@@ -115,7 +115,7 @@ Behavior:
 - Resolve both refs locally and fail clearly if either ref is missing.
 - Compute the merge base between base and head.
 - Diff `mergeBase..head` so the output matches pull-request-style changes from base to head.
-- Collect commit titles and commit descriptions across `mergeBase..head` as planner input.
+- Collect commit titles and commit descriptions across `mergeBase..head` for the declared intent and intent signals.
 - Treat this as distinct from one-commit review: `codegenie review <commit>` reviews that single commit against its first parent, while `<base>...<head>` reviews the full merge-base comparison.
 - Do not attempt to post GitHub comments in v1 from explicit head/base mode.
 
@@ -127,7 +127,7 @@ Behavior:
 
 - With one positional target that does not resolve as a branch, review the changes introduced by that commit.
 - With two commits, review the range from the first commit to the second commit.
-- Collect commit titles and commit descriptions across the reviewed commit or range as planner input.
+- Collect commit titles and commit descriptions across the reviewed commit or range for the declared intent and intent signals.
 - Do not attempt to post GitHub comments in v1 from commit or commit-range mode.
 
 ## GitHub Action Mode
@@ -139,7 +139,7 @@ Behavior:
 - Comment-author identity resolves as `bot-login` input → `/user` lookup → `github-actions[bot]`; status-comment reclaim requires an exact case-insensitive author match against it.
 - A non-triggering event is a skip: exit `0`, one-line stdout reason, nothing posted. Review and posting failures keep their existing nonzero exit semantics.
 - Inline posting maps to the existing `--post-github-comments` flag; the status comment is enabled only by this entrypoint. Repo-resident config can enable neither.
-- The workflow can supply `stage-models` alongside `model`. It is a map of `plan`, `review`, `verify`, and `compose` to optional `model` and `reasoning` fields. Missing fields inherit the global selection. An authorized comment that selects an alias applies that alias's selection to every stage and logs that the stage map was skipped. The generic key check includes explicit stage models alongside the global default and all aliases.
+- The workflow can supply `stage-models` alongside `model`. It is a map of `review`, `verify`, and `compose` to optional `model` and `reasoning` fields. Missing fields inherit the global selection. A `plan` entry is accepted and ignored with one warning. An authorized comment that selects an alias applies that alias's selection to every stage and logs that the stage map was skipped. The generic key check includes explicit stage models alongside the global default and all aliases.
 - The global `model` is a workflow alias or a `provider/model[:reasoning]` spec. Reasoning defaults to `high`, and a suffix outside the reasoning vocabulary stays in the model ID. `llm-api-key` or `LLM_API_KEY` takes precedence over the credential env var it targets. With no generic key, provider-native credentials apply.
 - Telemetry remains disabled by default. Gate decisions and bounded terminal lifecycle/status counters are logged in CI. Terminal pre/post-cap body sizes are UTF-8 byte counts over the complete attempted payload including the status marker. The same terminal lifecycle object is persisted as `github-action.json` only when telemetry is enabled and the review exposes a run directory; preflight/skips are log-only because no review run exists.
 
@@ -192,7 +192,7 @@ CLI flags > environment variables > ~/.codegenie/settings.json > ~/.codegenie/co
 
 Within user scope, `settings.json` outranks `config.toml` because the dedicated `provider config set-*` commands write `settings.json`.
 
-If no authenticated model can be resolved, codegenie should fail before Stage 5 with a clear `config_error`, for example: `no authenticated provider model is available; run: codegenie provider login <provider>`.
+If no authenticated model can be resolved, codegenie should fail before any model call with a clear `config_error`, for example: `no authenticated provider model is available; run: codegenie provider login <provider>`.
 
 ## Review Pipeline
 
@@ -202,7 +202,7 @@ codegenie should use a staged review pipeline:
 2. Filter ignored, generated, vendored, binary, and lock files.
 3. Classify files into simple processing facts: language, processing mode, package root, test/generated/vendor/lock/binary status, configured labels, and configured priority.
 4. Build syntax-aware changed-symbol information where supported.
-5. Run the planning pass.
+5. Build the deterministic review plan.
 6. Build compact review packets per hunk or file.
 7. Run selected lenses on relevant packets, with bounded parallelism where packets can be reviewed independently.
 8. Unused: the targeted system follow-up stage was deleted in #114.
@@ -214,7 +214,7 @@ Stage ids are stable for telemetry and evals. Mentally, the pipeline is six phas
 
 The unit of candidate review is the changed hunk or file. The unit of understanding is the affected system.
 
-The planner should choose coverage and lenses based on language, changed symbols, touched subsystems, tests touched or missing, configured labels/priorities, and the actual diff content. It should not run every lens on every hunk by default.
+The deterministic plan gives every hunk deep coverage and assigns the lenses that fit each file. Stage 6 prunes low-value lenses per packet, so a hunk does not run every lens by default.
 
 The v1 pipeline should remain useful even when syntax intelligence is incomplete. Basic diff parsing, file filtering, file classification, seed context, selected lenses, structured findings, verification, deduplication, and telemetry are required. Tree-sitter changed-symbol extraction for Go, TypeScript/TSX, JavaScript, Rust, Python, and Solidity should improve packet quality, but parser gaps should degrade gracefully rather than block review.
 
@@ -252,13 +252,13 @@ Stage 2 should filter or mark:
 - Mode-only files when v1 cannot review them usefully.
 - Deleted generated/vendor/lock/binary files when they match ordinary skip rules.
 
-Filtering decisions must be recorded in telemetry and surfaced in coverage summaries when they affect review completeness. Filtered files should not produce candidate findings, but their counts and paths may still be visible to the planner as review-scope facts.
+Filtering decisions must be recorded in telemetry and surfaced in coverage summaries when they affect review completeness. Filtered files should not produce candidate findings, but their counts and paths stay recorded in the review dossier as review-scope facts.
 
 Deleted reviewable source, test, config, migration, or documentation files should remain in scope by default. Preserve their old paths and line numbers for reviewing removed behavior. If deleted-file context cannot be reconstructed from local git or the diff, codegenie should mark the file as degraded or partially reviewed rather than pretending it was reviewed normally.
 
 ## Stage 3: File Classification
 
-File classification should be deterministic, narrow, and auditable by default. It should not require an LLM. The classifier runs on kept files only — skip decisions already happened in Stage 2 — and produces processing facts for the planner; it does not produce findings and should not try to infer business risk from a built-in keyword taxonomy.
+File classification should be deterministic, narrow, and auditable by default. It should not require an LLM. The classifier runs on kept files only — skip decisions already happened in Stage 2 — and produces processing facts for later stages; it does not produce findings and should not try to infer business risk from a built-in keyword taxonomy.
 
 Each kept file should receive a processing mode:
 
@@ -277,13 +277,13 @@ Each kept file should also receive reliable facts when available:
 - Configured labels and review priority from `codegenie.toml`.
 - Reasons and provenance for every processing-mode decision and configured label.
 
-The core classifier should not ship with hardcoded domain/risk keyword lists such as payments, auth, routes, or database. Those concerns belong in the planner's model reasoning, language/static signals, bundled or repo-owned skills, and explicit project configuration.
+The core classifier should not ship with hardcoded domain/risk keyword lists such as payments, auth, routes, or database. Those concerns belong in the reviewer's model reasoning, language/static signals, bundled or repo-owned skills, and explicit project configuration.
 
-`codegenie.toml` should allow teams to define path-based handling rules. For example, a team can mark `lib/payments/**` as `critical`, attach labels such as `payments` and `critical-path`, force whole-file or per-hunk review, or skip generated folders. Configured rules should be recorded in telemetry and used by the planner, but the labels are user-provided facts rather than codegenie-inferred risk truth.
+`codegenie.toml` should allow teams to define path-based handling rules. For example, a team can mark `lib/payments/**` as `critical`, attach labels such as `payments` and `critical-path`, force whole-file or per-hunk review, or skip generated folders. Configured rules should be recorded in telemetry and used by the review plan, but the labels are user-provided facts rather than codegenie-inferred risk truth.
 
 ## Stage 4: Syntax-Aware Changed-Symbol Extraction
 
-Changed-symbol extraction must be deterministic in v1. It should not call the LLM. It parses changed files locally, maps changed hunk lines to enclosing symbols, and emits compact per-hunk metadata for the planner and packet builder. The goal is to reduce token waste and improve review targeting, not to perform semantic proof.
+Changed-symbol extraction must be deterministic in v1. It should not call the LLM. It parses changed files locally, maps changed hunk lines to enclosing symbols, and emits compact per-hunk metadata for the packet builder. The goal is to reduce token waste and improve review targeting, not to perform semantic proof.
 
 Stage 4 should use tree-sitter where a grammar is available and fall back to simple line or regex-based detection when parsing is unavailable. Parser gaps should degrade the quality of packet context, not block the review.
 
@@ -315,7 +315,7 @@ Example per-hunk symbol metadata:
 
 Static signals are deterministic hints produced by syntax, diff, or language-specific checks. They are not findings and must not be published directly.
 
-Static signals should help the planner and reviewers notice patterns worth investigating, such as deleted tests, exported API changes, context/lifecycle-sensitive code, concurrency primitives, migration files, ignored errors, resource cleanup patterns, or configured critical paths. They should be conservative, traceable, and cheap to compute.
+Static signals should help reviewers notice patterns worth investigating, such as deleted tests, exported API changes, context/lifecycle-sensitive code, concurrency primitives, migration files, ignored errors, resource cleanup patterns, or configured critical paths. They should be conservative, traceable, and cheap to compute.
 
 V1 ships exactly two cross-language rules: `core/deleted-test-file` and `core/exported-api-change`. Per-language signal packs are a Future Consideration.
 
@@ -331,36 +331,23 @@ Each static signal should include:
 
 The LLM decides whether a signal matters in the context of the PR. A static signal without reviewer and verifier evidence is not a candidate finding.
 
-## Stage 5: PR Scout / Planning Pass
+## Stage 5: Deterministic Review Plan
 
-The planning pass is the first LLM reasoning stage, but it is not a review pass and must not produce publishable findings.
+Stage 5 makes no model call. Code builds a compact dossier and derives the review plan from it. It produces no findings.
 
-V1 planner input should be a compact deterministic dossier: PR metadata, commit messages, changed file inventory, file processing facts, the fixed review-mode label (`normal`), configured labels/priorities, hunk ranges, `HunkSymbolFacts`, changed symbol summaries, touched tests, static signals, and available lenses.
+The dossier holds PR metadata, commit messages, the requester's description, intent signals, changed file inventory, file processing facts, configured labels/priorities, hunk ranges, `HunkSymbolFacts`, changed symbol summaries, touched tests, static signals, and available lenses.
 
-The planner should explicitly build a diff understanding before assigning coverage and lenses. It should distinguish declared intent from inferred behavior:
+The plan contains:
 
-```ts
-type DiffUnderstanding = {
-  declaredIntent: string
-  inferredBehavior: string
-}
-```
+- **Declared intent:** the PR title, or the first commit title when there is no PR. Later stages also receive the dossier's intent signals.
+- **One coverage decision per hunk:** always `deep`. Configured file priority decides the review order, not the depth.
+- **Lenses:** all enabled core lenses, the file's language lens, and every enabled custom lens that is language-neutral, lists no languages, or lists the file's language.
 
-Declared intent comes from PR title/body, commit titles/descriptions, and branch names when useful. Inferred behavior comes from the changed files, changed symbols, tests, static signals, and diff summary.
-
-The v1 planner should not receive repository exploration tools by default. If it cannot decide from the dossier, it should mark uncertainty and schedule deeper hunk/file review rather than opening files itself.
-
-Planner output should include the diff understanding, risk areas, targeted per-hunk coverage overrides, selected lenses, and partial-review disclosure when needed. The planner is not required to emit one coverage decision for every hunk; omitted reviewable hunks receive deterministic `normal` coverage with default core/language lenses in Stage 6.
+The deterministic file filter owns exclusions. Every hunk in a kept file is planned and eligible for packet review. When no enabled lens fits a file, Stage 6 falls back to the core and language lenses and records the reason in telemetry.
 
 Findings claiming the implementation contradicts its declared intent must cite both the intent evidence and the changed-code behavior.
 
-The planner should also identify where surrounding-code inspection matters. It should not broadly read files itself by default; instead it should name the hunks, symbols, files, tests, or existing patterns that later stages should inspect. Examples include sibling methods that establish a consistency pattern, call sites affected by a changed API, tests for the changed behavior, or nearby lifecycle/resource-management code.
-
-The deterministic file filter owns exclusions. Every hunk in a kept file is eligible for packet review.
-
-The planner ranks attention with `light`, `normal`, or `deep` coverage and may suggest lenses and context hints for specific hunks. Later stages may validate malformed planner output or apply deterministic default coverage to omitted hunks, but they should not become independent risk classifiers.
-
-Budgets follow each packet's coverage and profile; there is no run-level depth (#129). Deterministic file exclusions always apply.
+Every packet gets the same tool budget, scaled only by `review.budgetBoost`; there is no run-level depth (#129). Deterministic file exclusions always apply.
 
 ## Large Review Handling
 
@@ -369,17 +356,16 @@ codegenie must handle large PRs and large commit ranges without trying to fit th
 V1 large-review handling is deliberately simple:
 
 1. Build a complete deterministic inventory of changed files, hunks, languages, file processing facts, tests, generated files, configured labels/priorities, and any available changed symbols or static signals. The inventory is always complete even when model context is limited.
-2. Compact the planner dossier deterministically when it exceeds the planner budget: summarize per directory/package instead of per hunk, and record omitted detail with counts and reasons.
-3. If even the compacted dossier does not fit, split the inventory deterministically by package/directory and run the same planner prompt once per chunk, mechanically concatenating the per-hunk decisions. There is no meta-planner and no model-driven grouping in v1.
+2. Plan every hunk deterministically. The plan never enters a model context, so its size does not limit the review.
+3. Review the hunks in bounded packets.
 
-Hierarchical planning — compact group summaries, per-group sub-planners, and a meta-planner that merges group plans — is deferred (see Future Considerations) until telemetry shows chunked planning degrading plan quality on real reviews.
+Every changed hunk receives an explicit coverage decision:
 
-Every changed hunk should receive an explicit coverage decision:
+- `deep` in files configured `critical` or `high` priority.
+- `normal` for everything else that is kept.
+- `skip` for files excluded by the deterministic filter, with a reason.
 
-- `deep` for changes with strong risk evidence, such as configured critical paths, exported API/interface changes, migrations, lifecycle/concurrency-sensitive code identified by symbols or skills, or planner-inferred risks backed by concrete diff evidence.
-- `normal` for ordinary application logic.
-- `light` for low-risk or mostly mechanical changes.
-- `skip` for generated, vendored, or irrelevant changes, with a reason.
+`light` remains a valid level when reading older plans; new plans do not assign it.
 
 If codegenie cannot review the full change set within the configured time or token budget, it should produce a partial-review result rather than pretending the review is complete. The stdout report and GitHub summary, when posted, must disclose reviewed hunk counts, skipped hunk counts, coverage levels, and the reason for partial coverage.
 
@@ -390,7 +376,6 @@ codegenie should degrade predictably when model calls fail or budgets run out. C
 Per-stage LLM failure policy:
 
 - Every structured LLM call gets one schema-repair retry.
-- Stage 5 planner: if the planner call fails terminally, codegenie must fall back to a deterministic default plan — all reviewable hunks at `normal` coverage, core lenses plus the file's language lens — and mark the run as degraded-planning in coverage disclosure. Later stages run normally.
 - Stage 7 packet workers: transient or schema failures get one retry. Terminal failure marks the packet's hunks as `review_failed` in coverage accounting, counts toward partial-review disclosure, and never silently drops hunks.
 - Stage 9: verification failure rules are unchanged from the Stage 9 section.
 - Stage 10 composer: one repair retry. Terminal failure triggers a deterministic fallback composition — verified findings rendered with template wording, fingerprint-level grouping only, ranked by severity and confidence — with a disclosure note that semantic composition was skipped.
@@ -403,7 +388,7 @@ Budget exhaustion ladder, applying to resolved `maxTimeMs`, `maxBudgetTokens`, a
 - Stage 7 work stopped by budget counts as skipped work, distinct from configuration exclusions and packet failures. Stage 9 budget stops leave the affected verifications incomplete and retain findings from completed verification.
 - codegenie should reserve approximately 15% of the configured token and model-call budgets, and a fixed tail of the runtime budget, for Stages 9-10 so completed review work is never lost to exhaustion.
 - A hard kill at 2x the configured runtime budget is fatal; even then codegenie should attempt to write telemetry artifacts before exiting.
-- The run-level coverage status is owned by the orchestrator. It aggregates plan-time coverage, runtime failures, budget stops, and verification incompleteness into the final coverage summary, not only the planner's partial-review flag.
+- The run-level coverage status is owned by the orchestrator. It aggregates plan-time coverage, runtime failures, budget stops, and verification incompleteness into the final coverage summary.
 - Successful runs should finalize as either `completed_full` or `completed_partial` in `run.json`. A partial run still exits `0` by default, but `run.json`, `telemetry.json`, `coverage.json`, and the Markdown report must include the budget stop reason and grouped unreviewed hunk paths when budget exhaustion caused the partial review.
 
 Provider rate limiting: 429 and transient 5xx responses should get up to 3 retries with exponential backoff, and retries count against budgets.
@@ -414,12 +399,12 @@ Zero-work path: if the resolved diff is empty, or every changed file is filtered
 
 codegenie should parallelize review work when doing so does not reduce review quality.
 
-V1 should support bounded concurrency for independent hunk/file review packets. Packets are independent by construction in v1 — workers have isolated context and packets never span files — so all packets may run concurrently up to the configured limit. Stage 7 scheduling orders configured priority, then coverage, then a deterministic product-source/test/docs/snapshot class rank and larger packet-local changed-line count; stable input order breaks final ties. This rank is Stage-7-only, so verification ordering is unchanged. The planner does not emit scheduling groups in v1 (see Future Considerations).
+V1 should support bounded concurrency for independent hunk/file review packets. Packets are independent by construction in v1 — workers have isolated context and packets never span files — so all packets may run concurrently up to the configured limit. Stage 7 scheduling orders configured priority, then coverage, then a deterministic product-source/test/docs/snapshot class rank and larger packet-local changed-line count; stable input order breaks final ties. This rank is Stage-7-only, so verification ordering is unchanged.
 
 Parallel execution rules:
 
 - Hunk/file candidate-generation passes may run concurrently.
-- The planning pass must run before parallel packet review.
+- The review plan must be built before parallel packet review.
 - Verification may run concurrently per candidate finding.
 - Deduplication and final composition must run after verification.
 - Concurrency must be configurable and have a safe default.
@@ -432,13 +417,13 @@ For each relevant hunk or file, codegenie should construct a deterministic revie
 
 A `ReviewPacket` is the unit of model review. Every packet contains one or more changed hunks. The packet kind explains why those hunks are reviewed together, such as a single hunk, nearby coalesced hunks, a small file diff, or a whole-file review.
 
-Review packet construction is deterministic in v1. It must not call the LLM and should not perform broad repository exploration. It assembles planned hunk/file work orders from the diff, file facts, `HunkSymbolFacts`, compact local context, configured labels, hunk-scoped planner notes, selected lenses, and tool budgets. It may use bounded repository tools to resolve exact symbol bodies, explicit planner context hints, and a lean changed-hunk relationship graph.
+Review packet construction is deterministic in v1. It must not call the LLM and should not perform broad repository exploration. It assembles planned hunk/file work orders from the diff, file facts, `HunkSymbolFacts`, compact local context, configured labels, selected lenses, and tool budgets. It may use bounded repository tools to resolve exact symbol bodies and a lean changed-hunk relationship graph.
 
 Default packet construction should be hunk-first. Coalesce only nearby hunks in the same file or same enclosing symbol. Use file/whole-file packets for single-hunk files, small added files, small configured files, or explicit `processingMode = "whole-file"` rules.
 
-The packet builder validates and assembles planner decisions; it does not make primary risk decisions. If a reviewable hunk has no planner coverage, the packet builder quietly applies deterministic `normal` coverage with default core/language lenses. A legacy `skip` decision is treated as `normal` coverage. The coverage report marks unfinished eligible hunks as incomplete.
+The packet builder assembles the plan; it does not make primary risk decisions. If a reviewable hunk has no plan entry (possible only in older saved plans), the packet builder quietly applies `deep` coverage with default core/language lenses. A legacy `skip` decision is treated as `deep` coverage. The coverage report marks unfinished eligible hunks as incomplete.
 
-Planner notes must be hunk-scoped. Stage 5 may include short `focusNotes`, concrete `relatedSymbols`, concrete `relatedFiles`, and `surroundingContextHints` on a coverage decision. Stage 6 carries those notes into the packet only as advisory `attentionNotes`; it must not turn broad planner prose into review obligations. When deterministic related changed context is attached, the strongest relationship notes should be preserved ahead of planner notes under the attention-note cap so caller/callee/output topology remains visible to Stage 7.
+When deterministic related changed context is attached, the packet carries one short `attentionNotes` entry per related item, so caller/callee/output topology is visible to Stage 7. These notes are advisory, not review obligations.
 
 Packet grouping should stay conservative in v1:
 
@@ -450,7 +435,7 @@ Packet grouping should stay conservative in v1:
 - Cross-file concerns are recorded as follow-up hints (see Follow-Up Hints).
 - Split packets back into smaller packets when patch or context size limits would be exceeded.
 
-Stage 6 also builds a small deterministic relationship graph among changed hunks and changed symbols. V1 edges are limited to same enclosing symbol, changed-symbol mention, and explicit planner symbol/file hints. The graph is not a semantic risk classifier. It is used only to attach bounded `relatedChangedContext` snippets to packets when another changed hunk/symbol is mechanically related. Cross-file packets are still forbidden.
+Stage 6 also builds a small deterministic relationship graph among changed hunks and changed symbols. V1 edges are limited to same enclosing symbol and changed-symbol mention. The graph is not a semantic risk classifier. It is used only to attach bounded `relatedChangedContext` snippets to packets when another changed hunk/symbol is mechanically related. Cross-file packets are still forbidden.
 
 Each packet should include:
 
@@ -458,7 +443,7 @@ Each packet should include:
 - The declared intent of the change, fenced as data.
 - File path and language.
 - Packet kind: `hunk`, `coalesced-hunks`, `file-diff`, or `whole-file`.
-- Coverage: `light`, `normal`, or `deep`.
+- Coverage: `deep` (`light` and `normal` appear only in older saved plans).
 - Selected lenses.
 - One or more hunks with unified diff content.
 - Absolute new-file line numbers for changed lines.
@@ -467,7 +452,6 @@ Each packet should include:
 - Changed line numbers.
 - Deterministic enclosing symbol metadata when available.
 - Rendered enclosing-symbol source, file outline, and likely tests when available.
-- Surrounding-context hints from the planner or deterministic repository intelligence.
 - Configured labels and advisory hunk-scoped attention notes from Stage 5.
 - Bounded related changed context when the changed-symbol graph mechanically links another changed hunk/symbol.
 
@@ -495,15 +479,9 @@ Each packet worker should have:
 - Isolated prompt context so workers do not share mutable conversation state.
 - Telemetry and logs tied to the worker id, packet id, stage, and run id.
 
-Execution should be coverage-aware:
+Every packet, including mechanical and import-only ones, runs with the `investigate` profile: the full read-only tool suite and the same tool budget.
 
-- `simple`: one structured call with no repository tools, used for light packets or obvious mechanical changes.
-- `standard`: real read-only tool access with focused review instructions and a reduced normal-mode tool budget.
-- `investigate`: real read-only tool access, larger budget, and more focused investigation rounds for deep/high-risk packets.
-
-Standard and investigate packet reviewers may use the same read-only tool suite. The difference is budget, investigation depth, and prompting, not capability. Simple packets receive no repository tools and should return no findings unless the issue is clear from packet text.
-
-Stage 6 should deterministically prune low-value lenses before Stage 7. The language lens remains the broad default for supported languages. `core/tests` should be kept for test files, deleted tests, static test signals, planner test hints, hunk-scoped attention notes, or important untested behavior; it should not be attached to every routine source packet. `core/code-review` should be kept for real source behavior/design risk, but mechanical import-only packets should usually be language-only/simple unless a configured priority, deep coverage, planner hint, or hunk-scoped attention note promotes them.
+Stage 6 should deterministically prune low-value lenses before Stage 7. The language lens remains the broad default for supported languages. `core/tests` should be kept for test files, deleted tests, static test signals, hunk-scoped attention notes, or changed source behavior with no likely test; it should not be attached to mechanical packets. `core/code-review` is always kept.
 
 Reviewer workers should submit an empty finding list when the packet evidence is insufficient. They should use tools only to support, narrow, or reject a concrete changed-code concern, not for broad repository exploration. If Stage 6 attached related changed context, a no-findings result should account for why that related caller/callee/output context does not change the packet's observable behavior.
 
@@ -951,12 +929,12 @@ If no config exists, codegenie should run with sensible defaults:
 - Core correctness-oriented lenses enabled.
 - Independent verification enabled.
 - Value-set dependent tracing enabled.
-- Dynamic reasoning effort. Ordinary Stage 5, 7, and 9 calls use the configured effort. Structured repairs and location clarification use the lowest supported effort. Composition steps down one supported level by default. An explicit composition effort or `compositionReasoningStepDown = false` keeps the configured effort for ordinary composition calls. Provider restrictions still apply.
+- Dynamic reasoning effort. Ordinary Stage 7 and 9 calls use the configured effort. Structured repairs and location clarification use the lowest supported effort. Composition steps down one supported level by default. An explicit composition effort or `compositionReasoningStepDown = false` keeps the configured effort for ordinary composition calls. Provider restrictions still apply.
 - Style/lint lenses disabled.
 - Low-confidence findings suppressed.
 - GitHub posting disabled.
 - Runtime budget of 45 minutes.
-- Review token ceiling of 32 million (15% reserved for verification and composition).
+- Review token ceiling of 48 million (15% reserved for verification and composition).
 - Safe bounded concurrency.
 - Local review cache disabled unless explicitly enabled.
 - External telemetry disabled.
@@ -999,7 +977,7 @@ Config trust partitioning:
 - Out-of-repo or provider-routing settings — `lenses.extraSkillPaths` outside the repo, `telemetry.runDir` / `cache.dir` outside the repo, and LLM provider/model/reasoning defaults — take effect only with user-level opt-in: a CLI flag, `~/.codegenie/settings.json`, or the user-scoped config file `~/.codegenie/config.toml` (all under `CODEGENIE_HOME`). Repo-config values for these are ignored with a warning.
 - Repo-config-relative paths are constrained to the repo root.
 
-Policy load revision: `codegenie.toml` and `.codegenie/skills/` always load from the trusted local checkout (the user's working copy), never from the PR head revision. If the PR under review modifies policy files (config or skills), that should be surfaced to the planner as a risk signal and noted in the report.
+Policy load revision: `codegenie.toml` and `.codegenie/skills/` always load from the trusted local checkout (the user's working copy), never from the PR head revision. If the PR under review modifies policy files (config or skills), that should be recorded in the review dossier and noted in the report.
 
 Subprocess hygiene for git, GitHub, and tool subprocess invocations:
 
@@ -1043,10 +1021,8 @@ CI failure thresholds such as `--fail-on high` are out of scope for v1 unless ex
 
 These designs are deliberately deferred from v1. They are recorded as target shapes to build only when telemetry or evals show the simple v1 behavior falling short — never speculatively.
 
-- Hierarchical planning. Compact group summaries, per-group sub-planners, and a meta-planner that merges group plans into one prioritized review plan. V1 uses a single planner call with deterministic dossier compaction and, when necessary, deterministic chunked planning with mechanical concatenation. Build when chunked planning measurably degrades plan quality on large reviews.
 - Cross-packet review-signal index. Normalizing planner tasks, packet hints, candidate findings, and uncertainties into typed `ReviewSignal` records indexed by symbol, file, category, and configured labels, with graded promotion rules. Build when evals attribute missed findings to unexamined cross-file hints.
 - Broad cross-file/system review. A narrow repeated-hint Stage 8 shipped earlier and was deleted in #114. The broader target shape remains deferred: the planner may emit `systemFollowUpTasks`; packet hints, candidate findings, and uncertainties may be promoted through a typed signal index; each task carries a stable topic, sources, related packet ids, bounded file/symbol sets, lenses, priority, and a tool budget; system workers may inspect wider subsystem relationships under explicit constraints. Build when telemetry shows recurring medium/high-confidence hints left unresolved, or evals attribute missed findings to them.
-- Planner scheduling groups. Planner-emitted hunk groups carrying parallelism and ordering intent. V1 packets are independent by construction and scheduling is priority-only; groups become meaningful only if cross-packet context sharing or dependent review ordering is introduced.
 - Changed-symbol graph edges. Caller, implements, imports, and test relationships between changed symbols (`SymbolEdge`, `ChangedSymbolGraph`). V1 ships `HunkSymbolFacts` and file outlines only; reviewers answer relationship questions on demand with `find_symbol_mentions` and `find_likely_tests`. Build when evals show reviewer or verifier misses attributable to missing precomputed relationship data.
 - Language analyzer backends. Optional semantic enrichment (gopls, TypeScript compiler API, Rust Analyzer) behind the same repository tool contract, already anticipated by the tool layer's backend and precision metadata.
 - Richer Rust test discovery. Same-file `#[cfg(test)]` modules and arbitrary-name Cargo integration-test scanning remain deferred; v1 deliberately links only the deterministic sibling and stem-matched package conventions.

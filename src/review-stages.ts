@@ -14,7 +14,7 @@ export const STAGES = [
   { stage: 2, slug: "02-diff", label: "parsing diff" },
   { stage: 3, slug: "03-classify", label: "classifying files" },
   { stage: 4, slug: "04-index", label: "indexing symbols" },
-  { stage: 5, slug: "05-planner", label: "planning review" },
+  { stage: 5, slug: "05-planner", label: "planning review (deterministic)" },
   { stage: 6, slug: "06-packets", label: "building review packets" },
   { stage: 7, slug: "07-review", label: "reviewing hunks" },
   { stage: 9, slug: "09-verification", label: "verifying findings" },

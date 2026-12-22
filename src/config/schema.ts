@@ -9,6 +9,11 @@ const stageModelSchema = z.string().regex(/^[^/\s]+\/[^\s]+$/u).refine(value => 
 const stageSelectionSchema = z.object({ model: stageModelSchema.optional(), reasoning: reasoningLevelSchema.optional() }).strict();
 export const stageSelectionsSchema = z.object({ plan: stageSelectionSchema.optional(), review: stageSelectionSchema.optional(),
   verify: stageSelectionSchema.optional(), compose: stageSelectionSchema.optional() }).strict();
+export const PLAN_STAGE_IGNORED = "the plan stage no longer calls a model; its settings are ignored";
+/** Existing configs may still select a plan model. The selection is accepted and dropped. */
+export function withoutPlanStage({ plan, ...stages }: z.infer<typeof stageSelectionsSchema>): CodegenieConfig["llm"]["stages"] {
+  return plan !== undefined && Object.keys(stages).length === 0 ? undefined : stages as CodegenieConfig["llm"]["stages"];
+}
 export const severitySchema = z.enum(["critical", "high", "medium", "low"]);
 export const confidenceSchema = z.enum(["high", "medium", "low"]);
 export const logLevelSchema = z.enum(["debug", "info", "warn", "error"]);
@@ -221,10 +226,10 @@ export const defaultConfig: CodegenieConfig = {
     perPassTimeoutMs: 8 * 60 * 1000,
     budgetBoost: 1,
     // Primary coverage budget (plan 90), measured in tokens. Per-packet
-    // investigation limits govern normal reviews; the 32M ceiling prevents
-    // large PRs from stopping early as partial (27.2M early-stage admission,
-    // 4.8M reserved for verification and composition).
-    maxBudgetTokens: 32_000_000
+    // investigation limits govern normal reviews; the 48M ceiling prevents
+    // large PRs from stopping early as partial (40.8M early-stage admission,
+    // 7.2M reserved for verification and composition).
+    maxBudgetTokens: 48_000_000
   },
   github: {
     summaryWhenNoFindings: false,

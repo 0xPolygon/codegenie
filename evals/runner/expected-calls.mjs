@@ -13,7 +13,7 @@ function isPhasedStage7Templates(value) {
 export function deriveExpectedCalls(config, templates) {
   if (!config?.llm || !config?.review || !templates || typeof templates !== 'object') throw new Error('effective call configuration missing');
   const models = getCodegeniePiModels(), calls = [];
-  for (const [stage, name] of [[5, 'plan'], [7, 'review'], [9, 'verify'], [10, 'compose']]) {
+  for (const [stage, name] of [[7, 'review'], [9, 'verify'], [10, 'compose']]) {
     if (templates[stage] === undefined) continue;
     const selection = config.llm.stages?.[name], qualified = selection?.model;
     const slash = typeof qualified === 'string' ? qualified.indexOf('/') : -1;

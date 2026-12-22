@@ -221,8 +221,8 @@ describe("run telemetry", () => {
     });
     run.recorder.recordModelCall({
       callId: "mc-1",
-      stage: 5,
-      role: "planner",
+      stage: 10,
+      role: "composer",
       model: "model",
       provider: "provider",
       kind: "initial",
@@ -242,8 +242,8 @@ describe("run telemetry", () => {
     });
     run.recorder.recordModelCall({
       callId: "mc-2",
-      stage: 5,
-      role: "planner",
+      stage: 10,
+      role: "composer",
       model: "model",
       provider: "provider",
       kind: "repair",
@@ -260,8 +260,8 @@ describe("run telemetry", () => {
     });
     run.recorder.recordModelCall({
       callId: "mc-3",
-      stage: 5,
-      role: "planner",
+      stage: 10,
+      role: "composer",
       model: "model",
       provider: "provider",
       kind: "initial",
@@ -471,7 +471,7 @@ describe("run telemetry", () => {
       repairCalls: 1,
       schemaInvalidCalls: 1
     });
-    expect(modelSummary.byStage["5"]).toMatchObject({
+    expect(modelSummary.byStage["10"]).toMatchObject({
       recordCount: 3,
       count: 2,
       providerCalls: 2,
@@ -675,9 +675,9 @@ describe("run telemetry", () => {
     const attached = await run.attachRunDirectory(repoRoot);
 
     run.recorder.recordModelCall({
-      callId: "mc-planner-invalid",
-      stage: 5,
-      role: "planner",
+      callId: "mc-composer-invalid",
+      stage: 10,
+      role: "composer",
       model: "model",
       provider: "provider",
       kind: "initial",
@@ -694,9 +694,9 @@ describe("run telemetry", () => {
       errorCode: "llm_schema_invalid"
     });
     run.recorder.recordModelCall({
-      callId: "mc-planner-repair-invalid",
-      stage: 5,
-      role: "planner",
+      callId: "mc-composer-repair-invalid",
+      stage: 10,
+      role: "composer",
       model: "model",
       provider: "provider",
       kind: "repair",
@@ -724,7 +724,7 @@ describe("run telemetry", () => {
       deterministicSchemaRecovered: 0,
       schemaRecoveryFailed: 1
     });
-    expect(modelSummary.byStage["5"].schemaRecovery).toMatchObject({
+    expect(modelSummary.byStage["10"].schemaRecovery).toMatchObject({
       schemaInvalidCalls: 2,
       schemaInvalidUnrecovered: 2,
       schemaRepairAttempts: 1,

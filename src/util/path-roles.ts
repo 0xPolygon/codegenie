@@ -18,13 +18,6 @@ export function isCompositionTestPath(filePath: string): boolean {
     /\.t\.sol$/u.test(normalized);
 }
 
-export function isCoverageEscalationTestPath(filePath: string): boolean {
-  const normalized = normalizePathRoleInput(filePath);
-  return /(?:^|\/)(?:__tests__|tests?|spec)(?:\/|$)|(?:\.test|\.spec|_test)\.[^/]+$/u.test(normalized) ||
-    /(?:^|\/)test_[^/]+\.py$/u.test(normalized) ||
-    /\.t\.sol$/u.test(normalized);
-}
-
 export function isPacketReviewTestPath(filePath: string): boolean {
   const normalized = normalizePathRoleInput(filePath);
   return /(^|\/)(__tests__|tests?|specs?)(\/|$)/u.test(normalized) ||

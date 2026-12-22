@@ -13,7 +13,7 @@ const rawDiff = [
   "diff --git a/src/example.ts b/src/example.ts", "--- a/src/example.ts", "+++ b/src/example.ts",
   "@@ -1 +1 @@", "-export const retries = 3;", "+export const retries = 0;", ""
 ].join("\n");
-const plan = { diffUnderstanding: { declaredIntent: "Update retries", inferredBehavior: "Removes retries" }, coverage: [] };
+const plan = { diffUnderstanding: { declaredIntent: "Update retries" }, coverage: [] };
 const coverage = { totalHunks: 1, reviewedHunks: 1, skippedHunks: 0, failedHunks: 0, verificationIncompleteCount: 0,
   coverageByLevel: { deep: 0, normal: 1, light: 0, skip: 0 }, degradedPlanning: false, budgetStopped: false, partial: false, reasons: [] };
 const noFindings = { reviewStatus: "no_findings", noFindingReason: "Fixture review complete.", findings: [], followUpHints: [], uncertainties: [] };
@@ -35,10 +35,9 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 async function capture(dist) {
   const load = (relative) => import(pathToFileURL(path.resolve(dist, relative)));
   const [{ defaultConfig }, { parseDiff }, { createPromptBuilder }, { createPiRunner }, { runLensPackets },
-    { clarifyFindingLocations }, { verifyFindings }, { dedupeRankAndComposeReview }, { buildPlannerDossier, runPlanner }] = await Promise.all([
+    { clarifyFindingLocations }, { verifyFindings }, { dedupeRankAndComposeReview }] = await Promise.all([
     load("config/schema.js"), load("git/diff-parser.js"), load("skills/prompt-builder.js"), load("llm/pi-runner.js"),
-    load("pipeline/lens-runner.js"), load("pipeline/finding-location.js"), load("pipeline/verifier.js"), load("pipeline/composer.js"),
-    load("pipeline/planner.js")
+    load("pipeline/lens-runner.js"), load("pipeline/finding-location.js"), load("pipeline/verifier.js"), load("pipeline/composer.js")
   ]);
   const diff = parseDiff(rawDiff), hunk = diff.files[0].hunks[0];
   const packet = {
@@ -98,21 +97,6 @@ async function capture(dist) {
       };
     }
   }
-  await exercise("plan", [
-    call("invalid-plan", "submit_plan", { coverage: "unexpected shape" }),
-    call("plan", "submit_plan", plan)
-  ], ["initial", "repair"], async (runner, telemetry) => {
-    const resolved = { mode: "branch", headSha: "fixture-head", commits: [] };
-    const repoIndex = { symbolFacts: [], staticSignals: [] };
-    const args = [resolved, diff.files, [], [], repoIndex];
-    // Older compiled baselines accepted an unused config argument.
-    assert([6, 7].includes(buildPlannerDossier.length));
-    const dossier = await buildPlannerDossier(...args,
-      ...(buildPlannerDossier.length === 7 ? [defaultConfig] : []), telemetry);
-    const result = await runPlanner(dossier, defaultConfig, telemetry,
-      { runner, promptBuilder: createPromptBuilder(registry), lenses: [], skills: [] });
-    assert.equal(result.plan.diffUnderstanding.declaredIntent, plan.diffUnderstanding.declaredIntent);
-  });
   for (const toolSurface of ["current", "six"]) {
     const baseConfig = structuredClone(defaultConfig);
     const config = { ...baseConfig, review: { ...baseConfig.review, toolSurface, verify: true, concurrency: 1 } };

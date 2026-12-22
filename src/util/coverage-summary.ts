@@ -1,5 +1,5 @@
 import type { RunCoverageStatus } from "../types.js";
-import { BUDGET_SKIPPED_REASON, isDisclosableCoverageReason, PLANNER_DEGRADED_REASON } from "./coverage-reasons.js";
+import { BUDGET_SKIPPED_REASON, isDisclosableCoverageReason } from "./coverage-reasons.js";
 import { inlineCode } from "./markdown.js";
 
 export function renderCoverageSummaryLines(coverage: RunCoverageStatus): string[] {
@@ -62,9 +62,6 @@ export function renderBudgetStopNotice(coverage: RunCoverageStatus): string {
 
 export function coverageDisclosureLines(coverage: RunCoverageStatus): string[] {
   const lines: string[] = [];
-  if (coverage.degradedPlanning) {
-    lines.push("- Planning needed deterministic recovery or fallback. This changes how review attention is allocated while keeping every eligible hunk in scope.");
-  }
   if (coverage.budgetStopped) {
     lines.push(`- Budget stopped review work${coverage.budgetStop ? ` (${humanizeBudgetReason(coverage.budgetStop.reason)})` : ""}.`);
   }
@@ -156,7 +153,7 @@ function humanizeCoverageReason(reason: string): string {
 }
 
 function shouldRenderCoverageReason(reason: string, coverage: RunCoverageStatus): boolean {
-  if (reason === PLANNER_DEGRADED_REASON || !isDisclosableCoverageReason(reason)) {
+  if (!isDisclosableCoverageReason(reason)) {
     return false;
   }
   if (coverage.budgetStopped && reason === "budget exhausted before all review work completed") {

@@ -37,7 +37,7 @@ import * as reviewRunner from "../src/pipeline/review-runner.js";
 import type { ReviewResult } from "../src/types.js";
 import { CodegenieError } from "../src/util/errors.js";
 import { createPiRunner } from "../src/llm/pi-runner.js";
-import { SubmitPlanSchema } from "../src/llm/schemas.js";
+import { SCHEMA_VERSIONS, SubmitPacketReviewSchema } from "../src/llm/schemas.js";
 import { renderCodegenieError } from "../src/cli/render-error.js";
 import { nullTelemetry } from "./helpers/git.js";
 
@@ -427,7 +427,7 @@ describe("status comment controller", () => {
       const updates = fake.calls.filter((call) => call.kind === "update") as Array<{ body: string }>;
       expect(updates).toHaveLength(1);
       expect(updates[0]?.body).toContain("- [x] Resolving input");
-      expect(updates[0]?.body).toContain("- [ ] **Planning review**");
+      expect(updates[0]?.body).toContain("- [ ] **Planning review (deterministic)**");
       expect(updates[0]?.body).toContain("- [ ] Verifying findings");
       expect(controller.stats().editCount).toBe(1);
     } finally {
@@ -969,14 +969,14 @@ describe("github-action entrypoint", () => {
         context: {
           structuredSubmitFailure: {
             schemaVersion: 1,
-            stage: 5,
-            role: "planner",
-            submitTool: "submit_plan",
-            submitSchemaVersion: 5,
+            stage: 9,
+            role: "verifier",
+            submitTool: "submit_verdict",
+            submitSchemaVersion: SCHEMA_VERSIONS.submit_verdict,
             attempt: "repair",
             classification: "schema_invalid",
             issues: [
-              { path: "coverage", rule: "required" },
+              { path: "reason", rule: "required" },
               { path: `${repositoryText}.private`, rule: "attacker-controlled-rule", expectedLimit: -7 },
               ...Array.from({ length: 20 }, (_, index) => ({ path: `unsafe-${index}`, rule: "type" }))
             ]
@@ -1019,12 +1019,13 @@ describe("github-action entrypoint", () => {
       prNumber: 7,
       errorCode: "llm_schema_invalid",
       structuredSubmitFailure: {
-        stage: 5,
-        submitTool: "submit_plan",
+        stage: 9,
+        submitTool: "submit_verdict",
+        submitSchemaVersion: SCHEMA_VERSIONS.submit_verdict,
         attempt: "repair",
         classification: "schema_invalid",
         issues: expect.arrayContaining([
-          { path: "coverage", rule: "required" },
+          { path: "reason", rule: "required" },
           { path: "root", rule: "schema" }
         ])
       }
@@ -1476,16 +1477,16 @@ describe("github-action entrypoint", () => {
   }
 
   const MODEL_ARGS = ["--model", "luna", "--models", MODELS];
-  const STAGE_YAML = "plan: {model: openrouter/z-ai/glm-5.3}\nverify: {reasoning: medium}\ncompose: {reasoning: low}";
+  const STAGE_YAML = "review: {model: openrouter/z-ai/glm-5.3}\nverify: {reasoning: medium}\ncompose: {reasoning: low}";
 
   it.each([
     ["unknown stage", "verifier: {reasoning: low}", /unrecognized key.*verifier/iu],
-    ["duplicate key", "plan: {reasoning: low}\nplan: {reasoning: high}", /duplicate key at line 2/u],
-    ["missing model provider", "plan: {model: luna}", /plan\.model: must be provider\/model/u],
-    ["reasoning suffix", "plan: {model: openrouter/luna:low}", /put the reasoning level in reasoning/u],
-    ["unknown reasoning", "plan: {reasoning: extreme}", /plan\.reasoning/u],
-    ["non-mapping YAML", "- plan", /must be a mapping/u],
-    ["extra field", "plan: {provider: openrouter}", /unrecognized key.*provider/iu]
+    ["duplicate key", "verify: {reasoning: low}\nverify: {reasoning: high}", /duplicate key at line 2/u],
+    ["missing model provider", "verify: {model: luna}", /verify\.model: must be provider\/model/u],
+    ["reasoning suffix", "verify: {model: openrouter/luna:low}", /put the reasoning level in reasoning/u],
+    ["unknown reasoning", "verify: {reasoning: extreme}", /verify\.reasoning/u],
+    ["non-mapping YAML", "- verify", /must be a mapping/u],
+    ["extra field", "verify: {provider: openrouter}", /unrecognized key.*provider/iu]
   ])("rejects a stage map with %s", (_name, yaml, error) => {
     expect(() => parseStageModels(yaml)).toThrow(error);
   });
@@ -1499,19 +1500,29 @@ describe("github-action entrypoint", () => {
     }
   });
 
+  it("ignores a plan stage model with one warning, whatever its provider or key", async () => {
+    const run = await runWithModels(issueCommentPayload(), "issue_comment", [
+      "--model", "openrouter/openai/gpt-6-luna",
+      "--stage-models", "plan: {model: retired-provider/planner}\nverify: {reasoning: medium}"
+    ], { env: { LLM_API_KEY: "explicit-key" } });
+    expect(run.output.match(/plan stage no longer calls a model/gu)).toHaveLength(1);
+    expect(run.output).toContain('"stageModels":{"verify":{"reasoning":"medium"}}');
+    expect(run.argv).toContain("openai/gpt-6-luna");
+  });
+
   it("validates Action stages in preflight before touching GitHub and skips unrelated events", async () => {
     const fake = createFakeComments();
     const args = ["--preflight-only", "true", "--stage-models", STAGE_YAML];
     await expect(runWithModels(issueCommentPayload(), "issue_comment", args, { comments: fake }))
       .rejects.toThrow(/--stage-models requires --model/u);
     await expect(runWithModels(issueCommentPayload(), "issue_comment", [
-      "--preflight-only", "true", "--stage-models", "plan: [", ...MODEL_ARGS
+      "--preflight-only", "true", "--stage-models", "verify: [", ...MODEL_ARGS
     ], { comments: fake })).rejects.toThrow(/--stage-models invalid YAML/u);
     await expect(runWithModels(issueCommentPayload(), "issue_comment", [
-      "--preflight-only", "true", "--stage-models", "plan: {model: openroutre/planner}", ...MODEL_ARGS
+      "--preflight-only", "true", "--stage-models", "verify: {model: openroutre/verifier}", ...MODEL_ARGS
     ], { comments: fake })).rejects.toMatchObject({
       code: "invalid_args",
-      message: "--stage-models plan.model names unknown provider openroutre"
+      message: "--stage-models verify.model names unknown provider openroutre"
     });
     const skip = await runWithModels(issueCommentPayload({ body: "LGTM" }), "issue_comment", args, { comments: fake });
     expect(skip.argv).toBeUndefined();
@@ -1528,7 +1539,7 @@ describe("github-action entrypoint", () => {
     vi.stubEnv("CODEGENIE_HOME", home);
     const run = vi.spyOn(reviewRunner, "runReview");
     const expectedStages = {
-      plan: { model: "openrouter/z-ai/glm-5.3" },
+      review: { model: "openrouter/z-ai/glm-5.3" },
       verify: { reasoning: "medium" },
       compose: { reasoning: "low" }
     };
@@ -1553,7 +1564,7 @@ describe("github-action entrypoint", () => {
               degradedPlanning: false, budgetStopped: false, verificationIncompleteCount: 0, partial: false, reasons: []
             },
             findings: [], summaryOnlyFindings: [], needsHumanAttention: [], noFindings: true,
-            ...(usesStages ? { runStats: { stageModels: { plan: { provider: "openrouter", id: "z-ai/glm-5.3", reasoning: "xhigh" } } } } : {})
+            ...(usesStages ? { runStats: { stageModels: { review: { provider: "openrouter", id: "z-ai/glm-5.3", reasoning: "xhigh" as const } } } } : {})
           };
         });
         await executeGitHubActionCommand([...MODEL_ARGS, "--stage-models", STAGE_YAML], {
@@ -1678,17 +1689,17 @@ describe("github-action entrypoint", () => {
     const fake = createFakeComments();
     await expect(runWithModels(issueCommentPayload(), "issue_comment", [
       "--model", "openrouter/openai/gpt-6-luna",
-      "--stage-models", "plan: {model: anthropic/claude-opus-5}"
+      "--stage-models", "verify: {model: anthropic/claude-opus-5}"
     ], { comments: fake, env: { LLM_API_KEY: "explicit-key" } }))
       .rejects.toThrow(/llm-api-key is a single key, but models use providers openrouter, anthropic/u);
     expect(fake.calls).toEqual([{ kind: "permission", login: "alice" }]);
 
     const native = await runWithModels(issueCommentPayload(), "issue_comment", [
       "--model", "openrouter/openai/gpt-6-luna",
-      "--stage-models", "plan: {model: anthropic/claude-opus-5}"
+      "--stage-models", "verify: {model: anthropic/claude-opus-5}"
     ], { env: { OPENROUTER_API_KEY: "global-key", ANTHROPIC_API_KEY: "stage-key" } });
     expect(native.env).toMatchObject({ OPENROUTER_API_KEY: "global-key", ANTHROPIC_API_KEY: "stage-key" });
-    expect(native.output).toContain('"stageModels":{"plan":{"model":"anthropic/claude-opus-5"}}');
+    expect(native.output).toContain('"stageModels":{"verify":{"model":"anthropic/claude-opus-5"}}');
   });
 
   it("rejects a stored login for a stage provider that reads the same generic-key variable", async () => {
@@ -1853,7 +1864,7 @@ describe("github-action entrypoint", () => {
             hooks: { checkpoint: () => "ok", onUsage() {} }
           });
           try {
-            await runner.runStructured({ stage: 5, prompt: "fixture", schema: SubmitPlanSchema,
+            await runner.runStructured({ stage: 7, prompt: "fixture", schema: SubmitPacketReviewSchema,
               templateVersion: "fixture", timeoutMs: 1000 });
           } catch (cause) {
             error = cause;

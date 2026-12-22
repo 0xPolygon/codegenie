@@ -477,7 +477,7 @@ Config layering for a case run, reusing the existing precedence chain (CLI flags
 
 | Case field | Engine setting | Notes |
 | --- | --- | --- |
-| `lenses` | run lens set | Same semantics as repeated `--lens`: restricts the run to the named lenses and may enable default-disabled lenses; the planner still routes lenses per hunk. |
+| `lenses` | run lens set | Same semantics as repeated `--lens`: restricts the run to the named lenses and may enable default-disabled lenses; the deterministic plan assigns the named lenses that fit each file. |
 | `maxFindings` | `review.maxFindings` | Engine report cap, distinct from the `expect.maxFindings` assertion. |
 | `concurrency` | `review.concurrency` | |
 | `verify` | `review.verify` | |
@@ -637,7 +637,7 @@ When the walk bottoms out at rung 5, attribution sub-diagnoses why nothing was e
 - `file-filtered`: the path appears in filter decisions (`coverage.json` / filter records) with action `skip` (generated/vendored/lock/ignored/config-skipped); the filter reason is included.
 - `hunk-skipped-by-planner` (historical runs): `review-plan.json` shows coverage `skip` for the hunks overlapping the expectation's `lineRange` (or any hunk of the file when no `lineRange`); the planner's reason is included.
 - `packet-review-failed`: covering hunks have coverage status `review_failed`.
-- `reviewed-no-candidate`: packets covering the expected path/lines were reviewed and produced no matching candidate — the true model-miss case. The detail lists `coveringPacketIds`, the lenses selected for those packets (`coveringPacketLenses`), and the planner coverage level, so a human can spot "the tests lens never ran on this hunk" without evals needing lens-to-category knowledge.
+- `reviewed-no-candidate`: packets covering the expected path/lines were reviewed and produced no matching candidate — the true model-miss case. The detail lists `coveringPacketIds`, the lenses selected for those packets (`coveringPacketLenses`), and the planned coverage level (`plannerCoverage`), so a human can spot "the tests lens never ran on this hunk" without evals needing lens-to-category knowledge.
 - `unknown`: enrichment artifacts unavailable; label stands without a sub-reason.
 
 Covering packets are located deterministically: packets whose `path` matches the expectation's path predicate and, when `lineRange` is present, whose hunks' new-line or old-line ranges overlap it.

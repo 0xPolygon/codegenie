@@ -16,7 +16,7 @@ describe('effective campaign calls', () => {
       base.llm.provider = 'openrouter'; base.llm.model = 'openai/gpt-6-luna'; base.llm.reasoning = 'high';
       const control = resolveEvalCaseConfig(base, {} as EvalCase, dir, false).config;
       const treatment = resolveEvalCaseConfig(base, { llm: { stages: { review: { model: 'openrouter/openai/gpt-6.1-terra', reasoning: 'high' } } } } as EvalCase, dir, false).config;
-      const templates = { 5: 'p5.10', 7: 'p7.34', 9: 'p9.35', 10: 'p10.27' };
+      const templates = { 7: 'p7.34', 9: 'p9.35', 10: 'p10.27' };
       const a = deriveExpectedCalls(control, templates), b = deriveExpectedCalls(treatment, templates);
       expect(() => assertExpectedCalls(treatment, b)).not.toThrow();
       expect(() => assertExpectedCalls(treatment, a)).toThrow('effective expected calls mismatch');

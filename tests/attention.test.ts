@@ -108,7 +108,6 @@ describe("plan 92 layer 1: attention records", () => {
 
     const records = buildAttentionRecords({
       packets: [deep, defaulted],
-      plannedHunkIds: new Set(["h1"]),
       packetResults: [packetResult("packet-deep", [directA, directB], 1, 0), packetResult("packet-default", [], 2, 1)],
       candidateFindings: [directA, directB, promoted],
       verdicts,
@@ -119,7 +118,7 @@ describe("plan 92 layer 1: attention records", () => {
       expect.objectContaining({
         packetId: "packet-deep",
         coverage: "deep",
-        coverageSource: "planner",
+        coverageSource: "deterministic_default",
         directCandidates: 2,
         promotedCandidates: 0,
         hintsEmitted: 1,
@@ -142,7 +141,7 @@ describe("plan 92 layer 1: attention records", () => {
 
   it("aggregates attention efficiency by coverage", () => {
     const records: AttentionRecord[] = [
-      { packetId: "p1", path: "a", coverage: "deep", coverageSource: "planner", directCandidates: 0, promotedCandidates: 0, hintsEmitted: 0, uncertaintiesEmitted: 0, keptVerified: 0, published: 0 },
+      { packetId: "p1", path: "a", coverage: "deep", coverageSource: "escalated:test_coverage_delta", directCandidates: 0, promotedCandidates: 0, hintsEmitted: 0, uncertaintiesEmitted: 0, keptVerified: 0, published: 0 },
       { packetId: "p2", path: "b", coverage: "normal", coverageSource: "deterministic_default", directCandidates: 1, promotedCandidates: 0, hintsEmitted: 1, uncertaintiesEmitted: 0, keptVerified: 1, published: 1 }
     ];
     expect(aggregateAttentionEfficiency(records)).toEqual({
@@ -167,7 +166,7 @@ describe("plan 92 layer 1: attention records", () => {
       hintEvents: [],
       metricsSources: {},
       attention: [
-        { packetId: "p1", path: "a", coverage: "deep", coverageSource: "planner", directCandidates: 1, promotedCandidates: 0, hintsEmitted: 0, uncertaintiesEmitted: 0, keptVerified: 1, published: 1 }
+        { packetId: "p1", path: "a", coverage: "deep", coverageSource: "escalated:test_coverage_delta", directCandidates: 1, promotedCandidates: 0, hintsEmitted: 0, uncertaintiesEmitted: 0, keptVerified: 1, published: 1 }
       ]
     }, "live");
 

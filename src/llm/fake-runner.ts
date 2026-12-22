@@ -8,13 +8,6 @@ import type {
   Severity
 } from "../types.js";
 
-type FakePlannerDossier = {
-  files?: Array<{
-    path?: string;
-    hunks?: Array<{ hunkId?: string }>;
-  }>;
-};
-
 type FakeGroupedFinding = {
   representative?: CandidateFinding;
   sourceComponents?: CompositionSource[];
@@ -29,8 +22,6 @@ export function createFakeRunner(): LlmRunner {
   return {
     runStructured: async <T>(request: LlmStructuredRequest<T>): Promise<T> => {
       switch (request.stage) {
-        case 5:
-          return fakePlan(request.prompt) as T;
         case 7:
           return fakePacketReview(request.prompt) as T;
         case 9:
@@ -45,34 +36,6 @@ export function createFakeRunner(): LlmRunner {
       text: fakePacketReviewText(request.prompt),
       investigationRounds: 0
     })
-  };
-}
-
-function fakePlan(prompt: string): unknown {
-  const dossier = extractJsonBlock<FakePlannerDossier>(prompt, "planner-dossier") ?? {};
-  const coverage = (dossier.files ?? []).flatMap((file) =>
-    (file.hunks ?? []).flatMap((hunk) =>
-      file.path && hunk.hunkId
-        ? [
-            {
-              hunkId: hunk.hunkId,
-              path: file.path,
-              coverage: "normal",
-              lenses: defaultFakeLenses(file.path),
-              surroundingContextHints: [],
-              reason: "fake planner default coverage"
-            }
-          ]
-        : []
-    )
-  );
-
-  return {
-    diffUnderstanding: {
-      declaredIntent: "Exercise the review pipeline without provider API calls.",
-      inferredBehavior: "Deterministic fake planning pass."
-    },
-    coverage
   };
 }
 

@@ -637,8 +637,7 @@ function fakePromptBuilder() {
 function fakePlan(): ReviewPlan {
   return {
     diffUnderstanding: {
-      declaredIntent: "Update a.ts and z.ts",
-      inferredBehavior: "Changes values in a.ts and z.ts"
+      declaredIntent: "Update a.ts and z.ts"
     },
     coverage: []
   };

@@ -56,7 +56,7 @@ inputs:
     description: "Optional named models, one `alias: provider/model[:reasoning]` per line. A collaborator comment `<trigger-phrase> <alias>` reviews with that model; an unlisted alias gets a reply listing the configured ones. Model specs only — never put keys here."
     default: ""
   stage-models:
-    description: "Optional YAML mapping for plan, review, verify, and compose. Each stage can set model (provider/model) and/or reasoning. Requires model. A comment that selects an alias overrides all stages."
+    description: "Optional YAML mapping for review, verify, and compose. Each stage can set model (provider/model) and/or reasoning. Requires model. A comment that selects an alias overrides all stages."
     default: ""
   llm-api-key:
     description: "Generic LLM API key. When set it overrides the provider's env vars, and `model`, every alias in `models`, and every model in `stage-models` must read the same credential variable. When unset, provider credentials (see models.md#credentials) are used."

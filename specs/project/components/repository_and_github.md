@@ -27,7 +27,7 @@ This component is responsible for:
 This component is explicitly not responsible for:
 
 - The `RepositoryTools` layer, `SourceSelector` resolution, the path-containment chokepoint for tool calls, and revision-read tools — `components/context_and_tools.md` (it consumes this component's `GitClient` as its git plumbing primitive).
-- Pipeline orchestration, planner dossier construction, packet construction, coverage aggregation, and the budget ladder — `components/review_pipeline.md`.
+- Pipeline orchestration, review dossier construction, packet construction, coverage aggregation, and the budget ladder — `components/review_pipeline.md`.
 - Skill loading, the LLM runner, the model-call cache, and telemetry/artifact writing — `components/skills_llm_telemetry.md` (this component emits events through the `TelemetryRecorder` interface defined there).
 - The eval harness and artifact replay — `components/evals.md`.
 - Deciding which findings publish inline versus summary-only: Stage 10 composition owns `FinalFinding.publication` and `FinalFinding.fingerprint`; this component validates, sanitizes, deduplicates, and posts.
@@ -326,7 +326,7 @@ git log --no-show-signature --date=iso-strict \
   --format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e <range> --
 ```
 
-Records split on `\x1e`, fields on `\x1f`, mapped to `CommitInfo { sha, title, body, authorName, authoredAt }`. The resolver composes ranges internally: `<base>..<head>` for ranges, `<sha>^!` for a single commit (also correct for root commits). No count cap is applied; planner dossier compaction owns commit-list budgeting (`components/review_pipeline.md`).
+Records split on `\x1e`, fields on `\x1f`, mapped to `CommitInfo { sha, title, body, authorName, authoredAt }`. The resolver composes ranges internally: `<base>..<head>` for ranges, `<sha>^!` for a single commit (also correct for root commits). No count cap is applied; the review dossier caps each title and body (`components/review_pipeline.md`).
 
 ### Review Input Resolver
 
@@ -392,7 +392,7 @@ The `--diff <path>` loose-diff input mode and its resolver flow are deferred to 
 
 1. Preflight `gh`: locate the binary (`gh_missing`) and check `gh auth status` (`gh_auth_failed`). Resolve `viewerLogin` once (`gh api user`, `.login`) and cache for the run.
 2. `viewPr(n)`: collect title, body, url, `baseRefName`/`headRefName` (display-only), and `baseRefOid`/`headRefOid`. The reviewed revisions are exactly these OIDs so the reviewed diff matches GitHub's PR diff; the merge base is computed between them and the diff uses the fixed flag set. REST fallback when the JSON fields are unavailable. `owner`/`repo` come from `gh repo view --json owner,name`.
-3. List codegenie's own prior review comments (`listOwnComments(n)`) for rerun duplicate avoidance, consumed by the publisher's duplicate detection. Human review threads are never fetched in v1; existing-PR-thread planner hints are deferred to Future Considerations — see architecture.md.
+3. List codegenie's own prior review comments (`listOwnComments(n)`) for rerun duplicate avoidance, consumed by the publisher's duplicate detection. Human review threads are never fetched in v1; existing-PR-thread hints are deferred to Future Considerations — see architecture.md.
 4. Locality check: `commitExists(baseRefOid)` and `commitExists(headRefOid)`.
 5. Fetch what is missing (see PR Ref Fetching), failing `git_fetch_failed` with the attempted refspec when fetch fails.
 6. `mergeBase = mergeBase(baseRefOid, headRefOid)`; `rawDiff = diff(mergeBase, headRefOid)`; `commits = log(mergeBase..headRefOid)`.
@@ -543,7 +543,7 @@ Content source rule: detectors that read file content read it at the reviewed re
 
 Each decision carries the decisive reason and the detection provenance of the matching rule.
 
-It returns the kept `DiffFile[]` and exactly one `FileFilterDecision` per changed file (`action: "keep" | "skip"`, the decisive reason, and the detection provenance), memoizing detection results per file for `classifyChangedFiles` to reuse — nothing detects twice. Decisions flow to the planner dossier as counts/paths and into `coverage.json` (orchestrator-owned). Filtered files produce no packets, no candidate findings, and no further classification or parsing work; they remain visible to the planner as review-scope facts.
+It returns the kept `DiffFile[]` and exactly one `FileFilterDecision` per changed file (`action: "keep" | "skip"`, the decisive reason, and the detection provenance), memoizing detection results per file for `classifyChangedFiles` to reuse — nothing detects twice. Decisions flow to the review dossier as counts/paths and into `coverage.json` (orchestrator-owned). Filtered files produce no packets, no candidate findings, and no further classification or parsing work; they stay recorded in the dossier as review-scope facts.
 
 #### FileFacts Assembly
 
@@ -561,7 +561,7 @@ It returns the kept `DiffFile[]` and exactly one `FileFilterDecision` per change
 
 Deleted-file rule: deleted reviewable source/test/config/migration/docs files keep their ordinary processing mode (review of removed behavior happens old-side); deleted generated/vendor/lock/binary files match ordinary skip rules. When deleted-file content cannot be read at base, facts degrade: `degraded = { reason: "base content unavailable for deleted file" }` rather than pretending normal classification.
 
-Policy-file change signal: when the diff touches `codegenie.toml` or `.codegenie/skills/**`, the classifier attaches the label `policy-change` with config-source provenance. Policy itself always loads from the trusted local checkout (Trust Boundaries; loading is the config component's job) — this label is how the modification is surfaced to the planner as a risk signal and noted in the report.
+Policy-file change signal: when the diff touches `codegenie.toml` or `.codegenie/skills/**`, the classifier attaches the label `policy-change` with config-source provenance. Policy itself always loads from the trusted local checkout (Trust Boundaries; loading is the config component's job) — this label is how the modification is recorded and noted in the report.
 
 #### Configured Path Rules
 
@@ -636,7 +636,7 @@ Skipped findings are not demoted to the body (skip means "already said"); each d
    The marker is appended after sanitization so HTML-comment stripping cannot remove it, and the stdout renderer hides markers from normal Markdown output where possible (`src/output/`, one-line reference).
 7. Establish verdict mode from the configured value or a verified own-history marker under a bot identity. A v2 marker records event, reason, commit and open entries keyed by fingerprint, path and recording-time blob ID. A malformed marker, unreadable verdict history, or markerless standing change request blocks approval. The latest human dismissal cuts off previous carried issues. A complete, nonzero-hunk review clears a carried issue when the blob changes and the fingerprint is not raised again. Preserve the recording-time blob through blocked or incomplete reviews. When the path disappears, inspect changed paths for a matching blob to follow a pure rename.
 8. Submit `createReview(n, { body, event, commitId, comments })` after refreshing the PR snapshot and validate the returned review ID, state and commit. Matching event, commit, reason and open set reuse the last review's ID. Approval can carry advisory questions. Recheck after approval and submit a head-moved change request if the snapshot advanced. A classified GitHub refusal posts a neutral comment and fails the command.
-9. Persist the actual event, reason, commit from the GitHub receipt, GitHub review ID and any refused event in `github-posting.json`. The CLI can render the receipt and the Action emits these values as outputs. Repo-controlled policy paths or exclusions block approval. Planner-skipped work is incomplete.
+9. Persist the actual event, reason, commit from the GitHub receipt, GitHub review ID and any refused event in `github-posting.json`. The CLI can render the receipt and the Action emits these values as outputs. Repo-controlled policy paths or exclusions block approval.
 
 
 #### Comment Sanitization

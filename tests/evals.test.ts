@@ -1321,13 +1321,12 @@ describe("eval scoring", () => {
       finalSelection: [],
       finalFindings: [],
       reviewPlan: {
-        diffUnderstanding: { declaredIntent: "test", inferredBehavior: "test" },
+        diffUnderstanding: { declaredIntent: "test" },
         coverage: [{
           hunkId: "h-skip",
           path: "src/planner.ts",
           coverage: "skip",
           lenses: [],
-          surroundingContextHints: [],
           reason: "planner skipped generated hunk"
         }]
       },
@@ -2291,17 +2290,28 @@ describe("eval command fixture suite", () => {
 
     const config = {
       ...defaultConfig,
-      llm: { ...defaultConfig.llm, provider: "fake", model: "fake-model", stages: { plan: { model: "provider/model", reasoning: "low" as const } } },
+      llm: { ...defaultConfig.llm, provider: "fake", model: "fake-model", stages: { verify: { model: "provider/model", reasoning: "low" as const } } },
       cache: { ...defaultConfig.cache, enabled: true }
     };
     const suite = await loadEvalSuite(suiteDir);
     const result = await runEvalCase(suite, suite.cases[0]!, { config });
 
     expect(result.status).toBe("pass");
-    expect(result.info.effectiveConfig?.llm.stages).toEqual({ plan: { model: "provider/model", reasoning: "low" } });
+    expect(result.info.effectiveConfig?.llm.stages).toEqual({ verify: { model: "provider/model", reasoning: "low" } });
     expect(JSON.parse(readFileSync(path.join(result.runDir, "info.json"), "utf8")).effectiveConfig.llm.stages)
-      .toEqual({ plan: { model: "provider/model", reasoning: "low" } });
+      .toEqual({ verify: { model: "provider/model", reasoning: "low" } });
     expect(result.info.cache).toMatchObject({ enabled: true, source: "config" });
+  });
+
+  it("accepts and ignores a plan stage in the case config with one warning", () => {
+    const resolve = (stages: NonNullable<NonNullable<EvalCase["llm"]>["stages"]>) => {
+      const { config, warnings } = resolveEvalCaseConfig(defaultConfig, { name: "stages", llm: { stages } }, tmpdir(), false);
+      return { stages: config.llm.stages, warnings };
+    };
+    const warning = { source: "eval-case", key: "llm.stages.plan", message: expect.stringContaining("no longer calls a model") };
+    expect(resolve({ plan: { reasoning: "low" }, verify: { reasoning: "medium" } }))
+      .toEqual({ stages: { verify: { reasoning: "medium" } }, warnings: [warning] });
+    expect(resolve({ plan: { reasoning: "low" } })).toEqual({ stages: undefined, warnings: [warning] });
   });
 
   it("applies eval llm overrides over legacy review llm fields and records effective concurrency", async () => {

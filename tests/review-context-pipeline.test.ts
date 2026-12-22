@@ -74,7 +74,7 @@ it.each(["commit intent", "no intent"] as const)("keeps all no-context prompts b
   const home = mkdtempSync(path.join(tmpdir(), "codegenie-context-baseline-"));
   try {
     const { prompts, review, runDir } = await runFakeReview(repo, home, args);
-    expect(prompts.map(({ stage }) => stage)).toEqual([5, 7, 7, 9, 10]);
+    expect(prompts.map(({ stage }) => stage)).toEqual([7, 7, 9, 10]);
     if (kind === "no intent") {
       expect(prompts.find(({ stage }) => stage === 10)?.prompt).toContain("No explicit intent signals were detected from PR or commit text.");
     }
@@ -101,7 +101,7 @@ it("routes description and hints through the CLI, reporting counts and redacting
     const expectedHints = `${hints}\n\`\`\`\``;
 
     const { prompts, runDir, review } = await runFakeReview(repo, home, [...args, "--context", file]);
-    expect(prompts.map(({ stage }) => stage)).toEqual([5, 7, 7, 9, 10]);
+    expect(prompts.map(({ stage }) => stage)).toEqual([7, 7, 9, 10]);
     const packetPrompt = prompts.find(({ stage }) => stage === 7)!.prompt;
     expect(packetPrompt).toContain(`\`\`\`\`\`untrusted-data label=reviewer-hints\n${expectedHints}\n\`\`\`\`\``);
     expect(packetPrompt.indexOf("untrusted-data label=declared-intent")).toBeLessThan(packetPrompt.indexOf("untrusted-data label=reviewer-hints"));
@@ -110,9 +110,6 @@ it("routes description and hints through the CLI, reporting counts and redacting
       expect(prompt, `Stage ${stage}`).not.toContain("label=reviewer-hints");
     }
 
-    const planner = prompts.find(({ stage }) => stage === 5)!.prompt;
-    expect(planner).toContain(`"requesterDescription": "${shortDescription}`);
-    expect(planner).not.toContain("LONG_DESCRIPTION_END");
     const dossier = JSON.parse(artifactText(runDir, "planner-dossier.json")) as PlannerDossier;
     expect(dossier.requesterDescription).toBe(description);
     const intent = JSON.parse(artifactText(runDir, "intent-signals.json")) as IntentSignals;

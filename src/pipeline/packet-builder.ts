@@ -8,9 +8,8 @@ import { withRepositoryToolCallContext } from "../repo/repository-index.js";
 import { packetDiffLine as packetLine, renderNumberedDiffLine } from "../repo/numbered-diff.js";
 import { MAX_PATCH_CHARS, packPacketPatch } from "./packet-patch.js";
 import { packetSource, packetTextRanges, CONTEXT_CUT_MARKER, joinPacketText, packetText, truncatePacketText, type PacketText } from "./packet-text.js";
-import { changedModuleBinding } from "./module-binding-change.js";
 import { buildTestCoverageDelta } from "../repo/test-coverage-delta.js";
-import { coverageEscalationReason } from "./coverage-escalation.js";
+import { deterministicDeclaredIntent } from "./planner.js";
 import type {
   CodegenieConfig,
   CoverageLevel,
@@ -28,24 +27,17 @@ import type {
   RepositoryToolsHost,
   ReviewPacket,
   ReviewPlan,
-  ReviewProfile,
   ReviewPriority,
   SearchResult,
   SourceSelector,
   StaticSignal,
-  SurroundingContextHint,
-  SymbolRef,
   SymbolInfo,
   PacketContextQuality,
   ToolBudget,
-  ToolResultMeta,
   IntentSignals
 } from "../types.js";
 import { sha256Hex } from "../util/hashing.js";
 import { scaleToolBudget } from "../util/budget.js";
-import { isDisclosableCoverageReason } from "../util/coverage-reasons.js";
-import { isProsePath } from "../util/path-roles.js";
-import { numberSourceLine, renderSourceBlockHeader } from "../llm/repository-tool-guidance.js";
 
 type PacketBuildOptions = {
   config: CodegenieConfig;
@@ -80,7 +72,7 @@ type PacketGroup = {
   degradationReason?: string;
 };
 
-type HunkRelationshipSource = "same_symbol" | "symbol_mention" | "planner_hint";
+type HunkRelationshipSource = "same_symbol" | "symbol_mention";
 type HunkRelationshipStrength = "strong" | "medium" | "weak";
 
 type HunkRelationshipEdge = {
@@ -114,8 +106,6 @@ type RelatedContextTarget = {
 };
 
 type PacketBuildMetrics = {
-  relatedContextBudgetNudges: number;
-  relatedContextBudgetNudgeSources: Set<string>;
   packetContextTruncations: number;
 };
 
@@ -127,14 +117,12 @@ type RelationshipAttentionCandidate = {
   index: number;
 };
 
-type AttentionNoteSelection = {
-  notes: PacketText[];
-  plannerNoteCount: number;
-  relationshipNoteCount: number;
-  keptRelationshipNotes: RelationshipAttentionCandidate[];
-  omittedRelationshipNotes: RelationshipAttentionCandidate[];
+// Every packet gets the same review depth (Plan 160). The runner's hard round limit is 2x this target.
+export const PACKET_TOOL_BUDGET: ToolBudget = {
+  maxInvestigationRounds: 6,
+  maxResultChars: 160_000,
+  maxDiscoveryResultChars: 4_000
 };
-
 const MAX_HUNKS_PER_PACKET = 5;
 const MAX_LENSES_PER_PACKET = 6;
 const MAX_CONTEXT_CHARS = 8_000;
@@ -143,13 +131,8 @@ const MAX_ADAPTIVE_SYMBOL_CONTEXT_CHARS = 6_000;
 const SYMBOL_EXCERPT_WINDOW = 8;
 const MAX_SYMBOL_EXCERPT_RANGES = 4;
 const MAX_SYMBOL_EXCERPT_CHARS = 2_500;
-const MAX_HINT_CONTEXT_CHARS = 2_000;
-const MAX_HINT_CONTEXT_LINES = 80;
-const CALL_SITE_MENTION_LOOKUP_LIMIT = 50;
-const CALL_SITE_CONTEXT_SYMBOL_LIMIT = 4;
 const MAX_STATIC_SIGNALS_PER_PACKET_HUNK = 5;
 const NEARBY_GAP_LINES = 30;
-const MAX_ATTENTION_NOTES = 3;
 const MAX_ATTENTION_NOTE_CHARS = 300;
 const MAX_RELATED_CONTEXTS_PER_PACKET = 3;
 const MAX_RELATED_CONTEXT_SNIPPET_CHARS = 2_500;
@@ -172,8 +155,6 @@ export async function buildReviewPackets(
   const packets: ReviewPacket[] = [];
   const symbolContextMetrics = emptySymbolContextMetrics();
   const packetBuildMetrics: PacketBuildMetrics = {
-    relatedContextBudgetNudges: 0,
-    relatedContextBudgetNudgeSources: new Set(),
     packetContextTruncations: 0
   };
   const plannedByFile = new Map<string, PlannedHunk[]>();
@@ -201,7 +182,7 @@ export async function buildReviewPackets(
   const traceMode = opts.config.review.traceDependents ?? DEFAULT_TRACE_DEPENDENTS;
   const trace = traceMode === "leads" ? await repoIndex.traceDependents?.(filtered, opts.signal) : undefined;
   const perPacket = [];
-  const relationshipGraph = await buildHunkRelationshipGraph(allPlanned, effectiveByHunk, repoIndex, telemetry);
+  const relationshipGraph = await buildHunkRelationshipGraph(allPlanned, repoIndex, telemetry);
 
   for (const file of filtered) {
     const planned = plannedByFile.get(file.path) ?? [];
@@ -254,10 +235,7 @@ export async function buildReviewPackets(
     message: "stage_completed",
     data: {
       packets: packets.length,
-      symbolContext: symbolContextMetrics,
-      relatedContextBudgetNudges: packetBuildMetrics.relatedContextBudgetNudges,
-      relatedContextBudgetNudgeRatio: packets.length === 0 ? 0 : packetBuildMetrics.relatedContextBudgetNudges / packets.length,
-      relatedContextBudgetNudgeSources: [...packetBuildMetrics.relatedContextBudgetNudgeSources].sort()
+      symbolContext: symbolContextMetrics
     }
   });
   return packets;
@@ -336,7 +314,7 @@ async function buildPacket(
   );
   const kind = packetKind(group, planned, first.file);
   const packetId = sha256Hex(`${first.file.path}\n${[...hunkIds].sort().join("\n")}\n${kind}`);
-  const plannedCoverage = maxCoverage(decisions.map((decision) => decision.coverage));
+  const coverage = maxCoverage(decisions.map((decision) => decision.coverage));
   const reviewPriority = maxReviewPriority(planned.map((entry) => entry.facts.reviewPriority));
   const symbolFacts = planned.flatMap((entry) => entry.symbolFacts);
   const patchWindows = planned.map((entry, index) =>
@@ -345,27 +323,10 @@ async function buildPacket(
   const packetHunks = patchWindows.map(window => window.hunk);
   const patchChars = patchWindows.reduce((sum, window) => sum + window.decisionChars, 0);
   const testCoverageDelta = buildTestCoverageDelta(first.file, planned.map((entry) => entry.hunk), first.facts, symbolFacts);
-  // Decide the coverage floor (plan 92 E1) before context, profile, lenses and
-  // tool budget, so an escalated packet is built as the deep packet it is.
-  const escalationReason = plannedCoverage === "deep" ? undefined : coverageEscalationReason(testCoverageDelta);
-  const coverage = escalationReason === undefined ? plannedCoverage : "deep";
-  if (escalationReason !== undefined) {
-    telemetry.event({
-      stage: 6,
-      level: "info",
-      message: "coverage_escalated",
-      packetId,
-      file: first.file.path,
-      data: { rule: "test_coverage_delta", from: plannedCoverage, reason: escalationReason }
-    });
-  }
   const relatedChangedContext = await buildRelatedChangedContext(planned, relationshipGraph, repoIndex, telemetry);
-  const plannerNotes = attentionNotesForDecisions(decisions);
-  const plannerAttentionNotes = plannerNotes.map(note => note.decisionText);
-  const attentionNoteSelection = mergeAttentionNotes(plannerNotes, relatedChangedContext);
-  const attentionNotes = attentionNoteSelection.notes.map(note => note.text);
-  const decisionAttentionNotes = attentionNoteSelection.notes.map(note => note.decisionText);
-  emitRelationshipAttentionTelemetry(telemetry, first.file.path, attentionNoteSelection);
+  const attentionNoteTexts = relationshipAttentionNotes(relatedChangedContext);
+  const attentionNotes = attentionNoteTexts.map(note => note.text);
+  const decisionAttentionNotes = attentionNoteTexts.map(note => note.decisionText);
   const context = await buildContext(repoIndex, first.file, planned.map((entry) => entry.hunk), symbolFacts, telemetry, {
     coverage,
     reviewPriority,
@@ -375,19 +336,8 @@ async function buildPacket(
     attentionNotes: decisionAttentionNotes,
     labels: first.facts.labels
   }, symbolContextMetrics, group.wholeFileText);
-  const hintContext = await resolvePacketContextHints(repoIndex, first.file, decisions.flatMap((decision) => decision.surroundingContextHints), telemetry);
   const truncationReason = truncationReasons(packetHunks).join("; ");
-  const auxiliaryContextText = joinPacketText(
-    [context.content, hintContext.content].filter(text => text.decisionText.trim().length > 0), "\n\n"
-  );
-  const renderedContext = renderPacketContextText(first.file.path, group.wholeFileText, auxiliaryContextText, group.wholeFileRange);
-  for (const entry of hintContext.emitted) {
-    if (!renderedContext.content.decisionText.includes(entry.content.decisionText)) {
-      hintContext.workerHints.push(toToolLookupHint(entry.hint));
-      telemetry.event({ stage: 6, level: "warn", message: "packet_context_hint_unresolved", file: entry.hint.path ?? first.file.path,
-        data: { kind: entry.hint.kind, reason: entry.hint.reason, outcome: "context_truncated" } });
-    }
-  }
+  const renderedContext = renderPacketContextText(first.file.path, group.wholeFileText, context.content, group.wholeFileRange);
   const contextDropReason = renderedContext.auxiliaryContextDropped
     ? "auxiliary packet context omitted to preserve complete whole-file content"
     : undefined;
@@ -399,7 +349,6 @@ async function buildPacket(
   const contextDegradationReasons = [
     ...context.contextDegradationReasons,
     ...(truncationReason.length > 0 ? [truncationReason] : []),
-    ...(hintContext.degradation !== undefined ? [hintContext.degradation] : []),
     ...(contextDropReason !== undefined ? [contextDropReason] : []),
     ...(contextTruncationReason !== undefined ? [contextTruncationReason] : [])
   ];
@@ -413,62 +362,6 @@ async function buildPacket(
       data: { maxContextChars: MAX_CONTEXT_CHARS, ...retreatMetric(renderedContext.content) }
     });
   }
-  const strongRelatedContext = hasStrongRelatedChangedContext(planned, relatedChangedContext);
-  const hasRelatedChangedContext = relatedChangedContext.length > 0;
-  const hasOmittedChangedLines = packetHunks.some(hunk => (hunk.omittedChangedLineCount ?? 0) > 0);
-  const baseReviewProfile = packetReviewProfile({
-    coverage,
-    reviewPriority,
-    planned,
-    attentionNotes: plannerAttentionNotes,
-    hintCount: decisions.reduce((sum, decision) => sum + decision.surroundingContextHints.length, 0),
-    hasRelatedChangedContext,
-    hasOmittedChangedLines,
-    strongRelatedContext: false
-  });
-  const initialProfile = packetReviewProfile({
-    coverage,
-    reviewPriority,
-    planned,
-    attentionNotes: plannerAttentionNotes,
-    hintCount: decisions.reduce((sum, decision) => sum + decision.surroundingContextHints.length, 0),
-    hasRelatedChangedContext,
-    hasOmittedChangedLines,
-    strongRelatedContext
-  });
-  const moduleBinding = initialProfile === "simple"
-    ? changedModuleBinding(planned.map(entry => entry.hunk), first.facts.language) : undefined;
-  const reviewProfile = moduleBinding ? "standard" : initialProfile;
-  if (moduleBinding) {
-    telemetry.event({
-      stage: 6,
-      level: "debug",
-      message: "packet_module_binding_tools_enabled",
-      packetId,
-      file: first.file.path,
-      data: moduleBinding
-    });
-  }
-  if (strongRelatedContext && baseReviewProfile !== "investigate" && reviewProfile === "investigate") {
-    const relationshipSources = cleanStrings(relatedChangedContext.flatMap((context) => context.relationshipSource ?? []));
-    packetBuildMetrics.relatedContextBudgetNudges += 1;
-    for (const source of relationshipSources) {
-      packetBuildMetrics.relatedContextBudgetNudgeSources.add(source);
-    }
-    telemetry.event({
-      stage: 6,
-      level: "info",
-      message: "related_context_budget_nudged",
-      file: first.file.path,
-      data: {
-        coverage,
-        baseReviewProfile,
-        reviewProfile,
-        relatedContextCount: relatedChangedContext.length,
-        relationshipSources
-      }
-    });
-  }
   const lenses = routedPacketLenses({
     lenses: decisions.flatMap((decision) => decision.lenses),
     language: first.facts.language,
@@ -479,19 +372,16 @@ async function buildPacket(
     attentionNotes: decisionAttentionNotes,
     coverage,
     reviewPriority,
-    reviewProfile,
     telemetry
   });
   // #175: count only context the reviewer lost and cannot recover. A designed
-  // symbol slice keeps the changed lines and leaves the rest to review tools,
-  // except in the simple profile, which has none.
+  // symbol slice keeps the changed lines and leaves the rest to review tools.
   const contextLoss = [
     ...context.contextLoss,
     truncationReason,
     contextDropReason,
     contextTruncationReason,
-    group.degradationReason,
-    context.symbolSliced === true && reviewProfile === "simple" ? "enclosing symbol source sliced with no review tools" : undefined
+    group.degradationReason
   ].filter((reason): reason is string => reason !== undefined && reason.length > 0);
   const summary = truncatePacketText(packetText(reviewContext?.prSummary ?? "Review local diff."), 500, "");
   recordBoundaryRetreat(telemetry, "prSummary", summary, { packetId });
@@ -511,8 +401,7 @@ async function buildPacket(
     language: first.facts.language,
     reviewPriority,
     coverage,
-    ...(escalationReason !== undefined ? { coverageEscalation: { rule: "test_coverage_delta" as const, reason: escalationReason } } : {}),
-    reviewProfile,
+    reviewProfile: "investigate",
     lenses,
     hunks: packetHunks,
     symbolFacts,
@@ -527,11 +416,11 @@ async function buildPacket(
     ...(testCoverageDelta !== undefined ? { testCoverageDelta } : {}),
     ...(context.packetSymbols.length > 0 ? { packetSymbols: context.packetSymbols } : {}),
     relevantTests: context.relevantTests,
-    surroundingContextHints: hintContext.workerHints,
+    surroundingContextHints: [],
     labels: first.facts.labels,
     attentionNotes,
     relatedChangedContext,
-    toolBudget: scaleToolBudget(toolBudget(coverage, reviewProfile), config.review.budgetBoost),
+    toolBudget: scaleToolBudget(PACKET_TOOL_BUDGET, config.review.budgetBoost),
     ...(reviewContext?.intentText !== undefined ? { intentText: reviewContext.intentText } : {}),
     ...(reviewContext?.reviewerHints !== undefined ? { reviewerHints: reviewContext.reviewerHints } : {}),
     ...(reviewContext?.intentSignals !== undefined ? { intentSignals: reviewContext.intentSignals } : {}),
@@ -545,7 +434,7 @@ async function buildPacket(
         ? { fileContext: { mode: "file-diff", reason: "grouped file hunks" } }
         : {})
   };
-  for (const [index, note] of attentionNoteSelection.notes.entries()) {
+  for (const [index, note] of attentionNoteTexts.entries()) {
     if (note.text !== note.decisionText) {
       recordBoundaryRetreat(telemetry, "attentionNotes", note, { packetId, index });
     }
@@ -599,84 +488,8 @@ export function packetReviewContextFromDossier(dossier: PlannerDossier, hints?: 
   };
 }
 
-function attentionNotesForDecisions(decisions: EffectiveDecision[]): PacketText[] {
-  const notes = [
-    ...decisions.flatMap((decision) => {
-      const hunkScopedAttention =
-        (decision.focusNotes ?? []).length > 0 ||
-        (decision.relatedSymbols ?? []).length > 0 ||
-        (decision.relatedFiles ?? []).length > 0 ||
-        decision.surroundingContextHints.length > 0;
-      return [
-        hunkScopedAttention && isDisclosableCoverageReason(decision.reason) ? decision.reason : "",
-        ...(decision.focusNotes ?? []),
-        ...decision.surroundingContextHints.map((hint) => hint.reason)
-      ];
-    })
-  ];
-  return selectAttentionNotes(notes.map(normalizeNote));
-}
-
-function mergeAttentionNotes(
-  plannerAttentionNotes: PacketText[],
-  relatedChangedContext: RelatedChangedContext[]
-): AttentionNoteSelection {
-  // The legacy second pass collapses the planner note's marker newline.
-  const plannerNotes = selectAttentionNotes(plannerAttentionNotes.map(note => ({
-    text: normalizeWhitespace(note.text), decisionText: normalizeWhitespace(note.decisionText)
-  })));
-  const relationshipNotes = relationshipAttentionCandidates(relatedChangedContext);
-  if (relationshipNotes.length === 0) {
-    return {
-      notes: plannerNotes,
-      plannerNoteCount: plannerNotes.length,
-      relationshipNoteCount: 0,
-      keptRelationshipNotes: [],
-      omittedRelationshipNotes: []
-    };
-  }
-  if (plannerNotes.length === 0) {
-    const keptRelationshipNotes = relationshipNotes.slice(0, MAX_ATTENTION_NOTES);
-    return {
-      notes: keptRelationshipNotes.map((candidate) => candidate.note),
-      plannerNoteCount: 0,
-      relationshipNoteCount: relationshipNotes.length,
-      keptRelationshipNotes,
-      omittedRelationshipNotes: relationshipNotes.slice(keptRelationshipNotes.length)
-    };
-  }
-
-  const selectedRelationshipNotes = relationshipNotes.slice(0, Math.min(2, MAX_ATTENTION_NOTES));
-  const selectedRelationshipSet = new Set(selectedRelationshipNotes.map((candidate) => candidate.note.decisionText));
-  const selectedPlannerNotes = plannerNotes
-    .filter((note) => !selectedRelationshipSet.has(note.decisionText))
-    .slice(0, MAX_ATTENTION_NOTES - selectedRelationshipNotes.length);
-  const selectedPlannerSet = new Set(selectedPlannerNotes.map(note => note.decisionText));
-  const extraRelationshipNotes = relationshipNotes
-    .slice(selectedRelationshipNotes.length)
-    .filter((candidate) => !selectedRelationshipSet.has(candidate.note.decisionText) && !selectedPlannerSet.has(candidate.note.decisionText))
-    .slice(0, MAX_ATTENTION_NOTES - selectedRelationshipNotes.length - selectedPlannerNotes.length);
-  const keptRelationshipNotes = [...selectedRelationshipNotes, ...extraRelationshipNotes];
-  const keptRelationshipSet = new Set(keptRelationshipNotes.map((candidate) => candidate.note.decisionText));
-  return {
-    notes: [...keptRelationshipNotes.map((candidate) => candidate.note), ...selectedPlannerNotes].slice(0, MAX_ATTENTION_NOTES),
-    plannerNoteCount: plannerNotes.length,
-    relationshipNoteCount: relationshipNotes.length,
-    keptRelationshipNotes,
-    omittedRelationshipNotes: relationshipNotes.filter((candidate) => !keptRelationshipSet.has(candidate.note.decisionText))
-  };
-}
-
-function selectAttentionNotes(notes: PacketText[]): PacketText[] {
-  const seen = new Set<string>();
-  return notes.filter(note => {
-    if (!note.decisionText || seen.has(note.decisionText)) return false;
-    seen.add(note.decisionText);
-    return true;
-  }).slice(0, MAX_ATTENTION_NOTES);
-}
-
-function relationshipAttentionCandidates(relatedChangedContext: RelatedChangedContext[]): RelationshipAttentionCandidate[] {
+// At most one note per related context, so MAX_RELATED_CONTEXTS_PER_PACKET caps these too.
+function relationshipAttentionNotes(relatedChangedContext: RelatedChangedContext[]): PacketText[] {
   const candidates = relatedChangedContext
     .map((context, index): RelationshipAttentionCandidate => ({
       note: normalizeNote(context.reason),
@@ -688,13 +501,13 @@ function relationshipAttentionCandidates(relatedChangedContext: RelatedChangedCo
     .filter((candidate) => candidate.note.decisionText.length > 0)
     .sort(compareRelationshipAttentionCandidates);
   const seen = new Set<string>();
-  const result: RelationshipAttentionCandidate[] = [];
+  const result: PacketText[] = [];
   for (const candidate of candidates) {
     if (seen.has(candidate.note.decisionText)) {
       continue;
     }
     seen.add(candidate.note.decisionText);
-    result.push(candidate);
+    result.push(candidate.note);
   }
   return result;
 }
@@ -720,82 +533,11 @@ function relationshipAttentionStrengthRank(strength: RelatedChangedContext["rela
 }
 
 function relationshipAttentionSourceRank(source: RelatedChangedContext["relationshipSource"] | undefined): number {
-  return { symbol_mention: 0, same_symbol: 1, planner_hint: 2 }[source ?? "planner_hint"];
-}
-
-function emitRelationshipAttentionTelemetry(
-  telemetry: TelemetryRecorder,
-  file: string,
-  selection: AttentionNoteSelection
-): void {
-  if (
-    selection.relationshipNoteCount === 0 ||
-    selection.keptRelationshipNotes.length === 0 ||
-    selection.plannerNoteCount + selection.relationshipNoteCount <= MAX_ATTENTION_NOTES
-  ) {
-    return;
-  }
-  telemetry.event({
-    stage: 6,
-    level: "debug",
-    message: "relationship_attention_notes_preserved",
-    file,
-    data: {
-      plannerNoteCount: selection.plannerNoteCount,
-      relationshipNoteCount: selection.relationshipNoteCount,
-      finalNoteCount: selection.notes.length,
-      relationshipNotesKept: selection.keptRelationshipNotes.map(relationshipAttentionTelemetryEntry),
-      relationshipNotesOmitted: selection.omittedRelationshipNotes.map(relationshipAttentionTelemetryEntry)
-    }
-  });
-}
-
-function relationshipAttentionTelemetryEntry(candidate: RelationshipAttentionCandidate): Record<string, unknown> {
-  return {
-    note: candidate.note.text,
-    ...(candidate.sourceKind !== undefined ? { sourceKind: candidate.sourceKind } : {}),
-    ...(candidate.relationshipStrength !== undefined ? { relationshipStrength: candidate.relationshipStrength } : {}),
-    ...(candidate.relationshipSource !== undefined ? { relationshipSource: candidate.relationshipSource } : {})
-  };
-}
-
-function hasStrongRelatedChangedContext(
-  planned: PlannedHunk[],
-  relatedChangedContext: RelatedChangedContext[]
-): boolean {
-  if (relatedChangedContext.length === 0) {
-    return false;
-  }
-  const primarySymbols = new Set(cleanStrings(planned.flatMap((entry) => primarySymbolName(entry) ?? [])));
-  return relatedChangedContext.some((context) => {
-    if (context.sourceKind !== "source" || context.relationshipStrength !== "strong") {
-      return false;
-    }
-    if (context.relationshipSource !== "symbol_mention" && context.relationshipSource !== "planner_hint") {
-      return false;
-    }
-    if (context.hunkId === undefined || planned.some((entry) => entry.hunk.id === context.hunkId)) {
-      return false;
-    }
-    return context.symbol !== undefined && !primarySymbols.has(context.symbol);
-  });
-}
-
-function deterministicDeclaredIntent(dossier: PlannerDossier): string {
-  const prTitle = dossier.pr?.title?.trim();
-  if (prTitle && prTitle.length > 0) {
-    return prTitle;
-  }
-  const commitTitle = dossier.commits[0]?.title?.trim();
-  if (commitTitle && commitTitle.length > 0) {
-    return commitTitle;
-  }
-  return "Review local diff.";
+  return source === undefined ? 2 : { symbol_mention: 0, same_symbol: 1 }[source];
 }
 
 async function buildHunkRelationshipGraph(
   planned: PlannedHunk[],
-  effectiveByHunk: Map<string, EffectiveDecision>,
   repoIndex: RepositoryIndex,
   telemetry: TelemetryRecorder
 ): Promise<HunkRelationshipGraph> {
@@ -808,7 +550,6 @@ async function buildHunkRelationshipGraph(
     relatedContextOmitted: []
   };
   addSameSymbolEdges(graph, planned);
-  addPlannerHintEdges(graph, planned, effectiveByHunk);
   await addSymbolMentionEdges(graph, planned, repoIndex, telemetry);
   telemetry.event({
     stage: 6,
@@ -847,62 +588,6 @@ function addSameSymbolEdges(graph: HunkRelationshipGraph, planned: PlannedHunk[]
           source: "same_symbol",
           strength: "strong",
           reason: `Related changed hunk in the same enclosing symbol ${primarySymbolName(to) ?? "unknown"}.`
-        });
-      }
-    }
-  }
-}
-
-function addPlannerHintEdges(
-  graph: HunkRelationshipGraph,
-  planned: PlannedHunk[],
-  effectiveByHunk: Map<string, EffectiveDecision>
-): void {
-  const changedBySymbol = changedHunksBySymbol(planned);
-  const changedByPath = changedHunksByPath(planned);
-  for (const entry of planned) {
-    const decision = effectiveByHunk.get(entry.hunk.id);
-    if (decision === undefined) {
-      continue;
-    }
-    const symbolHints = cleanStrings([
-      ...(decision.relatedSymbols ?? []),
-      ...decision.surroundingContextHints.flatMap((hint) => hint.symbol ?? [])
-    ]);
-    for (const symbol of symbolHints) {
-      for (const target of changedBySymbol.get(normalizedSymbolKey(symbol)) ?? []) {
-        if (target.hunk.id === entry.hunk.id) {
-          continue;
-        }
-        addRelationshipEdge(graph, {
-          fromHunkId: entry.hunk.id,
-          toHunkId: target.hunk.id,
-          toPath: target.file.path,
-          toSymbol: primarySymbolName(target),
-          source: "planner_hint",
-          strength: "strong",
-          reason: `Planner context hint links this hunk to changed symbol ${primarySymbolName(target) ?? symbol}.`
-        });
-      }
-    }
-
-    const fileHints = cleanStrings([
-      ...(decision.relatedFiles ?? []),
-      ...decision.surroundingContextHints.flatMap((hint) => hint.path ?? [])
-    ]).map(stripLocationSuffix);
-    for (const filePath of fileHints) {
-      for (const target of changedByPath.get(filePath) ?? []) {
-        if (target.hunk.id === entry.hunk.id) {
-          continue;
-        }
-        addRelationshipEdge(graph, {
-          fromHunkId: entry.hunk.id,
-          toHunkId: target.hunk.id,
-          toPath: target.file.path,
-          toSymbol: primarySymbolName(target),
-          source: "planner_hint",
-          strength: "medium",
-          reason: `Planner context hint names changed file ${target.file.path}.`
         });
       }
     }
@@ -1231,17 +916,6 @@ function changedHunksBySymbol(planned: PlannedHunk[]): Map<string, PlannedHunk[]
   return bySymbol;
 }
 
-function changedHunksByPath(planned: PlannedHunk[]): Map<string, PlannedHunk[]> {
-  const byPath = new Map<string, PlannedHunk[]>();
-  for (const entry of planned) {
-    byPath.set(entry.file.path, [...(byPath.get(entry.file.path) ?? []), entry]);
-    if (entry.file.oldPath !== undefined) {
-      byPath.set(entry.file.oldPath, [...(byPath.get(entry.file.oldPath) ?? []), entry]);
-    }
-  }
-  return byPath;
-}
-
 function changedSymbolKeys(entry: PlannedHunk): string[] {
   return cleanStrings(entry.symbolFacts.flatMap((fact) => fact.enclosingSymbol ?? []))
     .map(normalizedSymbolKey)
@@ -1298,7 +972,7 @@ function relationshipStrengthRank(strength: HunkRelationshipStrength): number {
 }
 
 function relationshipSourceRank(source: HunkRelationshipSource): number {
-  return { planner_hint: 0, symbol_mention: 1, same_symbol: 2 }[source];
+  return { symbol_mention: 0, same_symbol: 1 }[source];
 }
 
 function normalizedSymbolKey(value: string): string {
@@ -1349,10 +1023,6 @@ function recordBoundaryRetreat(
   if (metric.boundaryRetreatChars === undefined) return;
   telemetry.event({ stage: 6, level: "debug", message: "packet_credential_boundary_retreated",
     data: { ...context, site, ...metric } });
-}
-
-function stripLocationSuffix(value: string): string {
-  return value.trim().replace(/:\d+(?:-\d+)?$/u, "");
 }
 
 function cleanStrings(values: string[]): string[] {
@@ -1432,7 +1102,7 @@ function staticSignalsForHunk(file: DiffFile, hunk: DiffHunk, signals: StaticSig
     if (signal.line === undefined) {
       // A line-less file-level signal attaches once (to the file's first
       // hunk), not to every hunk of the file (plan 89 A4) — per-hunk
-      // duplication inflated packet context and planner risk weighting.
+      // duplication inflated packet context.
       return file.hunks[0]?.id === hunk.id;
     }
     const side = signal.side ?? "RIGHT";
@@ -1477,11 +1147,7 @@ function packetKind(group: PacketGroup, planned: PlannedHunk[], file: DiffFile):
 type EffectiveDecision = {
   coverage: Exclude<CoverageLevel, "skip">;
   lenses: string[];
-  surroundingContextHints: HunkCoverageDecision["surroundingContextHints"];
   reason: string;
-  focusNotes?: string[];
-  relatedSymbols?: string[];
-  relatedFiles?: string[];
 };
 
 function effectiveDecision(
@@ -1492,10 +1158,8 @@ function effectiveDecision(
   const decision = planned.decision;
   if (!decision || decision.coverage === "skip") {
     return {
-      ...decision,
-      coverage: "normal",
+      coverage: "deep",
       lenses: defaultLensesForLanguage(planned.facts, enabledLenses),
-      surroundingContextHints: decision?.surroundingContextHints ?? [],
       reason: decision ? "planner_skip_overridden" : "default_coverage"
     };
   }
@@ -1661,7 +1325,6 @@ type PacketContextBuildResult = {
   degradation?: string;
   /** Real context loss only; a designed symbol slice is not loss (#175). */
   contextLoss: string[];
-  symbolSliced?: boolean;
 };
 
 type SymbolSourceContext = {
@@ -1777,8 +1440,7 @@ async function buildContext(
       packetSymbols: result.packetSymbols ?? (result.primarySymbol !== undefined ? [result.primarySymbol] : []),
       ...(degradation.length > 0 ? { degradation } : {}),
       contextLoss: [fallbackSourceDelivered ? undefined : result.degradation, symbolSource.loss]
-        .filter((reason): reason is string => reason !== undefined && reason.length > 0),
-      ...(symbolSource.quality === "sliced" ? { symbolSliced: true } : {})
+        .filter((reason): reason is string => reason !== undefined && reason.length > 0)
     };
   } catch (error) {
     symbolContextMetrics.outlineOnly += 1;
@@ -2292,7 +1954,6 @@ async function readChangedLineExcerpts(
       telemetry,
       path: readPath,
       source,
-      context: "symbol_excerpt",
       hunkId: fact.hunkId
     });
     if (normalized === undefined) {
@@ -2377,354 +2038,6 @@ function symbolFactScore(fact: HunkSymbolFacts): number {
     (fact.symbolKind !== undefined ? 10 : 0);
 }
 
-async function resolvePacketContextHints(
-  repoIndex: RepositoryIndex,
-  file: DiffFile,
-  hints: SurroundingContextHint[],
-  telemetry: TelemetryRecorder
-): Promise<{ content: PacketText; workerHints: SurroundingContextHint[]; emitted: Array<{ hint: SurroundingContextHint; content: PacketText }>;
-  degradation?: string }> {
-  const blocks: Array<{ hint: SurroundingContextHint; content: PacketText; recovered: boolean }> = [];
-  const workerHints: SurroundingContextHint[] = [];
-  const failures: string[] = [];
-
-  for (const hint of hints) {
-    if (hint.expectedUse !== "packet_context") {
-      workerHints.push(hint);
-      continue;
-    }
-    const hintPath = hint.path ?? file.path;
-    if (hintPath !== file.path && (hint.kind === "call_site" || hint.symbol === undefined || hint.lineRange !== undefined)) {
-      telemetry.event({ stage: 6, level: "info", message: "packet_context_hint_unresolved", file: hintPath,
-        data: { kind: hint.kind, reason: hint.reason, outcome: "outside_packet" } });
-      workerHints.push(toToolLookupHint(hint));
-      continue;
-    }
-    try {
-      const resolved = await resolvePacketContextHint(repoIndex, hint, hintPath, telemetry);
-      if (resolved === undefined) {
-        telemetry.event({ stage: 6, level: "warn", message: "packet_context_hint_unresolved", file: hintPath,
-          data: { kind: hint.kind, reason: hint.reason, outcome: "not_resolved" } });
-        workerHints.push(toToolLookupHint(hint));
-        continue;
-      }
-      blocks.push({ hint, ...resolved });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      telemetry.event({
-        stage: 6,
-        level: "warn",
-        message: "packet_context_hint_unresolved",
-        file: hintPath,
-        data: { kind: hint.kind, reason: hint.reason, outcome: "error", error: message }
-      });
-      failures.push(`${hintPath}: ${hint.reason}`);
-      workerHints.push(toToolLookupHint(hint));
-    }
-  }
-
-  const hasRecovered = blocks.some(block => block.recovered);
-  const ordered = hasRecovered
-    ? [...blocks.filter(block => block.recovered), ...blocks.filter(block => !block.recovered)] : blocks;
-  const admitted: typeof blocks = [];
-  if (hasRecovered) {
-    let used = 0;
-    for (const block of ordered) {
-      const extra = block.content.decisionText.length + (admitted.length ? 2 : 0);
-      if (used + extra > MAX_HINT_CONTEXT_CHARS) {
-        workerHints.push(toToolLookupHint(block.hint));
-        telemetry.event({ stage: 6, level: "info", message: "packet_context_hint_unresolved", file: block.hint.path ?? file.path,
-          data: { kind: block.hint.kind, reason: block.hint.reason, outcome: "hint_budget" } });
-      } else { admitted.push(block); used += extra; }
-    }
-  } else admitted.push(...ordered);
-  const content = truncatePacketText(joinPacketText(admitted.map(block => block.content), "\n\n"), MAX_HINT_CONTEXT_CHARS);
-  recordBoundaryRetreat(telemetry, "hintContext", content, { path: file.path });
-  const emitted: typeof blocks = [];
-  for (const block of admitted) {
-    if (!content.decisionText.includes(block.content.decisionText) || block.content.decisionText.endsWith(CONTEXT_CUT_MARKER.trimStart())) {
-      if (hasRecovered) workerHints.push(toToolLookupHint(block.hint));
-      telemetry.event({ stage: 6, level: "info", message: "packet_context_hint_unresolved", file: block.hint.path ?? file.path,
-        data: { kind: block.hint.kind, reason: block.hint.reason, outcome: "hint_budget" } });
-    } else {
-      emitted.push(block);
-    }
-  }
-  return {
-    content,
-    emitted,
-    workerHints,
-    ...(failures.length > 0 ? { degradation: `planner packet_context hint(s) unresolved: ${failures.slice(0, 3).join("; ")}` } : {})
-  };
-}
-
-async function resolvePacketContextHint(
-  repoIndex: RepositoryIndex,
-  hint: SurroundingContextHint,
-  path: string,
-  telemetry: TelemetryRecorder
-): Promise<{ content: PacketText; recovered: boolean } | undefined> {
-  if (hint.lineRange !== undefined) {
-    const normalized = normalizeStage6ReadRange({
-      startLine: hint.lineRange[0],
-      endLine: Math.min(hint.lineRange[1], hint.lineRange[0] + MAX_HINT_CONTEXT_LINES - 1),
-      telemetry,
-      path,
-      source: { kind: "head" },
-      context: "planner_hint",
-      reason: hint.reason
-    });
-    if (normalized === undefined) {
-      return undefined;
-    }
-    const result = await withRepositoryToolCallContext(
-      repoIndex.tools,
-      { stage: 6, initiator: "harness" },
-      () => repoIndex.tools.readRange(path, normalized.startLine, normalized.endLine, { kind: "head" })
-    );
-    return { content: renderHintContextBlock(hint, path, `${normalized.startLine}-${normalized.endLine}`, result.text, result.meta.deliveredLineRange), recovered: false };
-  }
-  const symbol = hint.symbol;
-  if (symbol !== undefined) {
-    if (hint.kind === "call_site") {
-      const content = await resolveCallSiteContextHint(repoIndex, hint, path, symbol, telemetry);
-      return content === undefined ? undefined : { content, recovered: false };
-    }
-    const result = await withRepositoryToolCallContext(
-      repoIndex.tools,
-      { stage: 6, initiator: "harness" },
-      () => repoIndex.tools.readSymbol(path, { symbolName: symbol }, { kind: "head" })
-    );
-    if (result.text !== undefined && result.text.trim().length > 0 && !result.meta.degraded && result.meta.precision === "syntactic"
-      && (result.meta.lookupStatus === undefined || result.meta.lookupStatus === "found")) {
-      if (result.meta.truncated) telemetry.event({ stage: 6, level: "info", message: "packet_context_hint_unresolved", file: path,
-        data: { kind: hint.kind, reason: hint.reason, outcome: "symbol_truncated" } });
-      const content = renderHintContextBlock(hint, path, symbol, result.text, result.meta.deliveredLineRange);
-      return { content: result.meta.truncated && !content.decisionText.endsWith(CONTEXT_CUT_MARKER.trimStart())
-        ? truncatePacketText(joinPacketText([content, packetText(CONTEXT_CUT_MARKER)], ""), MAX_HINT_CONTEXT_CHARS)
-        : content, recovered: false };
-    }
-    const fallback = await withRepositoryToolCallContext(
-      repoIndex.tools, { stage: 6, initiator: "harness" },
-      () => repoIndex.tools.findDefinition(symbol, { source: { kind: "head" } })
-    );
-    const definition = fallback.definitions[0];
-    // #256 records files that could hide another definition even when the
-    // returned list contains exactly one syntactic hit.
-    const candidateMeta = fallback.meta as ToolResultMeta & { unparsedCandidatePaths?: string[]; incompleteCandidatePaths?: string[] };
-    if (fallback.definitions.length !== 1 || fallback.meta.precision !== "syntactic" || fallback.meta.degraded
-      || fallback.meta.truncated || fallback.meta.discoveryLimited || fallback.meta.deliveryStatus !== "full"
-      || candidateMeta.unparsedCandidatePaths?.some(candidate => !isProsePath(candidate) && !/\.adoc$/iu.test(candidate))
-      || (candidateMeta.incompleteCandidatePaths?.length ?? 0) > 0
-      || definition?.text === undefined || definition.text.trim().length === 0
-      || definition.totalLines === undefined || definition.deliveredLineRange === undefined) return undefined;
-    const [first, last] = definition.deliveredLineRange;
-    const lines = definition.text.split("\n");
-    if (lines.length !== last - first + 1) return undefined;
-    const text = [`Planner packet context (${hint.kind}) for ${definition.symbol.path}:${symbol}`, `Reason: ${hint.reason}`,
-      renderSourceBlockHeader(definition.symbol.path, "head", definition.deliveredLineRange, definition.totalLines),
-      ...lines.map((line, index) => numberSourceLine(line, first + index))].join("\n");
-    const body = lines.map((line, index) => numberSourceLine(line, first + index)).join("\n");
-    return { content: packetSource(text, body, definition.symbol.path, "head", definition.deliveredLineRange), recovered: true };
-  }
-  return undefined;
-}
-
-async function resolveCallSiteContextHint(
-  repoIndex: RepositoryIndex,
-  hint: SurroundingContextHint,
-  path: string,
-  symbol: string,
-  telemetry: TelemetryRecorder
-): Promise<PacketText | undefined> {
-  const scopedMentions = await findCallSiteMentions(repoIndex, symbol, { pathGlob: path });
-  const scopedSelected = selectCallSiteCallerSymbols(scopedMentions.results, symbol, path);
-  const needsRepoWideFallback = scopedSelected.length === 0;
-  const mentions = needsRepoWideFallback ? await findCallSiteMentions(repoIndex, symbol) : scopedMentions;
-  const selected = needsRepoWideFallback ? selectCallSiteCallerSymbols(mentions.results, symbol, path) : scopedSelected;
-  if (selected.length === 0) {
-    const warning = callSiteHintWarning(mentions.results, symbol, path, needsRepoWideFallback ? "repo" : "same_file") ??
-      (needsRepoWideFallback ? callSiteHintWarning(scopedMentions.results, symbol, path, "same_file") : undefined);
-    if (warning !== undefined) {
-      telemetry.event({
-        stage: 6,
-        level: "warn",
-        message: "planner_context_hint_warning",
-        file: path,
-        data: {
-          path,
-          symbol,
-          kind: hint.kind,
-          resultCount: warning.resultCount,
-          searchScope: warning.searchScope,
-          warning: warning.reason,
-          reason: hint.reason
-        }
-      });
-    }
-    telemetry.event({
-      stage: 6,
-      level: "debug",
-      message: "packet_context_call_site_hint_empty",
-      file: path,
-      data: {
-        path,
-        symbol,
-        resultCount: mentions.results.length,
-        includedCount: 0,
-        searchScope: needsRepoWideFallback ? "repo" : "same_file",
-        reason: "no distinct caller symbols found"
-      }
-    });
-    return undefined;
-  }
-
-  const blocks: PacketText[] = [];
-  let failedReads = 0;
-  for (const caller of selected.slice(0, CALL_SITE_CONTEXT_SYMBOL_LIMIT)) {
-    const result = await withRepositoryToolCallContext(
-      repoIndex.tools,
-      { stage: 6, initiator: "harness" },
-      () => repoIndex.tools.readSymbol(caller.path, { line: caller.lineRange[0] }, { kind: "head" })
-    );
-    if (result.text === undefined || result.text.trim().length === 0) {
-      failedReads += 1;
-      continue;
-    }
-    blocks.push(renderHintContextBlock(
-      hint,
-      caller.path,
-      `${caller.name}:${caller.lineRange[0]}-${caller.lineRange[1]}`,
-      result.text,
-      result.meta.deliveredLineRange
-    ));
-  }
-
-  if (blocks.length === 0) {
-    telemetry.event({
-      stage: 6,
-      level: "warn",
-      message: "packet_context_call_site_hint_degraded",
-      file: path,
-      data: {
-        path,
-        symbol,
-        resultCount: mentions.results.length,
-        includedCount: 0,
-        searchScope: needsRepoWideFallback ? "repo" : "same_file",
-        reason: "caller symbol mentions were found but caller bodies could not be read",
-        failedReads
-      }
-    });
-    return undefined;
-  }
-
-  telemetry.event({
-    stage: 6,
-    level: "debug",
-    message: "packet_context_call_site_hint_resolved",
-    file: path,
-    data: {
-      path,
-      symbol,
-      resultCount: mentions.results.length,
-      includedCount: blocks.length,
-      searchScope: needsRepoWideFallback ? "repo" : "same_file",
-      reason: hint.reason
-    }
-  });
-  if (mentions.meta.degraded || mentions.meta.truncated || selected.length > blocks.length || selected.length > CALL_SITE_CONTEXT_SYMBOL_LIMIT) {
-    telemetry.event({
-      stage: 6,
-      level: "warn",
-      message: "packet_context_call_site_hint_degraded",
-      file: path,
-      data: {
-        path,
-        symbol,
-        resultCount: mentions.results.length,
-        includedCount: blocks.length,
-        searchScope: needsRepoWideFallback ? "repo" : "same_file",
-        reason: mentions.meta.degradationReason ?? "call-site context was bounded",
-        truncated: mentions.meta.truncated === true || selected.length > CALL_SITE_CONTEXT_SYMBOL_LIMIT,
-        omittedCount: mentions.meta.omittedCount ?? Math.max(0, selected.length - CALL_SITE_CONTEXT_SYMBOL_LIMIT),
-        failedReads
-      }
-    });
-  }
-
-  return truncatePacketText(joinPacketText(blocks, "\n\n"), MAX_HINT_CONTEXT_CHARS);
-}
-
-function findCallSiteMentions(
-  repoIndex: RepositoryIndex,
-  symbol: string,
-  options: { pathGlob?: string } = {}
-): Promise<{ results: SearchResult[]; meta: ToolResultMeta }> {
-  return withRepositoryToolCallContext(
-    repoIndex.tools,
-    { stage: 6, initiator: "harness" },
-    () => repoIndex.tools.findSymbolMentions(symbol, {
-      source: { kind: "head" },
-      contextMode: "symbols",
-      maxResults: CALL_SITE_MENTION_LOOKUP_LIMIT,
-      ...(options.pathGlob !== undefined ? { pathGlob: options.pathGlob } : {})
-    })
-  );
-}
-
-function selectCallSiteCallerSymbols(results: SearchResult[], symbol: string, hintPath: string): SymbolRef[] {
-  const callers = results
-    .map((result) => result.enclosingSymbol)
-    .filter((caller): caller is SymbolRef => caller !== undefined)
-    .filter((caller) => !isSelfSymbol(caller, symbol, hintPath));
-  const deduped = new Map<string, SymbolRef>();
-  for (const caller of callers.sort((a, b) => callSiteCallerScore(a, hintPath) - callSiteCallerScore(b, hintPath) || a.path.localeCompare(b.path) || a.lineRange[0] - b.lineRange[0])) {
-    const key = `${caller.path}:${caller.name}:${caller.lineRange[0]}-${caller.lineRange[1]}`;
-    if (!deduped.has(key)) {
-      deduped.set(key, caller);
-    }
-  }
-  return [...deduped.values()];
-}
-
-function callSiteCallerScore(caller: SymbolRef, hintPath: string): number {
-  if (caller.path === hintPath) {
-    return 0;
-  }
-  if (caller.path.split("/").slice(0, -1).join("/") === hintPath.split("/").slice(0, -1).join("/")) {
-    return 1;
-  }
-  return 2;
-}
-
-function isSelfSymbol(caller: SymbolRef, symbol: string, hintPath: string): boolean {
-  return caller.path === hintPath && bareSymbolName(caller.name) === bareSymbolName(symbol);
-}
-
-function callSiteHintWarning(
-  results: SearchResult[],
-  symbol: string,
-  hintPath: string,
-  searchScope: "same_file" | "repo"
-): { reason: string; resultCount: number; searchScope: "same_file" | "repo" } | undefined {
-  const enclosingSymbols = results
-    .map((result) => result.enclosingSymbol)
-    .filter((caller): caller is SymbolRef => caller !== undefined);
-  if (enclosingSymbols.length === 0 && results.length > 0) {
-    return { reason: "call_site_hint_without_enclosing_symbols", resultCount: results.length, searchScope };
-  }
-  if (enclosingSymbols.length > 0 && enclosingSymbols.every((caller) => isSelfSymbol(caller, symbol, hintPath))) {
-    return { reason: "call_site_hint_self_only", resultCount: results.length, searchScope };
-  }
-  return undefined;
-}
-
-function bareSymbolName(symbol: string): string {
-  const match = /[A-Za-z_$][\w$]*$/u.exec(symbol.trim());
-  return match?.[0] ?? symbol.trim();
-}
-
 function normalizeStage6ReadRange(input: {
   startLine: number;
   endLine: number;
@@ -2732,9 +2045,7 @@ function normalizeStage6ReadRange(input: {
   telemetry: TelemetryRecorder;
   path: string;
   source: SourceSelector;
-  context: "symbol_excerpt" | "planner_hint";
   hunkId?: string;
-  reason?: string;
 }): { startLine: number; endLine: number } | undefined {
   const invalidReason = invalidStage6RangeReason(input.startLine, input.endLine, input.maxLine);
   if (invalidReason !== undefined) {
@@ -2744,14 +2055,13 @@ function normalizeStage6ReadRange(input: {
       message: "stage6_read_range_skipped",
       file: input.path,
       data: {
-        context: input.context,
+        context: "symbol_excerpt",
         path: input.path,
         source: input.source.kind,
         startLine: input.startLine,
         endLine: input.endLine,
         ...(input.maxLine !== undefined ? { maxLine: input.maxLine } : {}),
         ...(input.hunkId !== undefined ? { hunkId: input.hunkId } : {}),
-        ...(input.reason !== undefined ? { reason: input.reason } : {}),
         invalidReason
       }
     });
@@ -2765,15 +2075,14 @@ function normalizeStage6ReadRange(input: {
       message: "stage6_read_range_clamped",
       file: input.path,
       data: {
-        context: input.context,
+        context: "symbol_excerpt",
         path: input.path,
         source: input.source.kind,
         startLine: input.startLine,
         requestedEndLine: input.endLine,
         endLine,
         maxLine: input.maxLine,
-        ...(input.hunkId !== undefined ? { hunkId: input.hunkId } : {}),
-        ...(input.reason !== undefined ? { reason: input.reason } : {})
+        ...(input.hunkId !== undefined ? { hunkId: input.hunkId } : {})
       }
     });
   }
@@ -2797,28 +2106,6 @@ function invalidStage6RangeReason(startLine: number, endLine: number, maxLine: n
     return "startLine is after known range end";
   }
   return undefined;
-}
-
-function renderHintContextBlock(
-  hint: SurroundingContextHint,
-  path: string,
-  locator: string,
-  text: string,
-  range?: [number, number]
-): PacketText {
-  const body = text.trimEnd();
-  return truncatePacketText(
-    packetSource([
-      `Planner packet context (${hint.kind}) for ${path}:${locator}`,
-      `Reason: ${hint.reason}`,
-      body
-    ].filter((part) => part.length > 0).join("\n"), body, path, "head", range, text),
-    MAX_HINT_CONTEXT_CHARS
-  );
-}
-
-function toToolLookupHint(hint: SurroundingContextHint): SurroundingContextHint {
-  return { ...hint, expectedUse: "tool_lookup" };
 }
 
 function renderContext(result: Awaited<ReturnType<RepositoryToolsHost["buildPacketContext"]>>, symbolSource: PacketText): PacketText {
@@ -2934,19 +2221,10 @@ function routedPacketLenses(input: {
   attentionNotes: string[];
   coverage: Exclude<CoverageLevel, "skip">;
   reviewPriority: ReviewPriority;
-  reviewProfile: ReviewProfile;
   telemetry: TelemetryRecorder;
 }): string[] {
   const initial = boundedLensUnion(input.lenses, input.language, input.file.path, input.telemetry);
-  const kept = initial.filter((lens) => {
-    if (lens === "core/tests") {
-      return shouldKeepTestsLens(input);
-    }
-    if (lens === "core/code-review") {
-      return shouldKeepCodeReviewLens(input);
-    }
-    return true;
-  });
+  const kept = initial.filter((lens) => lens !== "core/tests" || shouldKeepTestsLens(input));
   if (kept.length === 0) {
     return initial.slice(0, 1);
   }
@@ -2957,7 +2235,7 @@ function routedPacketLenses(input: {
       level: "info",
       message: "packet_lenses_pruned",
       file: input.file.path,
-      data: { kept, dropped, reviewProfile: input.reviewProfile }
+      data: { kept, dropped }
     });
   }
   return kept;
@@ -2978,9 +2256,6 @@ function shouldKeepTestsLens(input: {
   if (input.planned.some((entry) => entry.staticSignals.some((signal) => signal.lensHint === "core/tests" || signal.category === "testing"))) {
     return true;
   }
-  if (input.planned.some((entry) => entry.decision?.surroundingContextHints.some((hint) => hint.kind === "test"))) {
-    return true;
-  }
   if (input.attentionNotes.some((note) => /\btests?|coverage|regression\b/iu.test(note))) {
     return true;
   }
@@ -2988,27 +2263,6 @@ function shouldKeepTestsLens(input: {
     input.coverage === "deep" &&
     !isMechanicalPacket(input.planned);
   return importantUntestedBehavior || input.reviewPriority === "critical";
-}
-
-function shouldKeepCodeReviewLens(input: {
-  file: DiffFile;
-  facts: FileFacts;
-  planned: PlannedHunk[];
-  attentionNotes: string[];
-  coverage: Exclude<CoverageLevel, "skip">;
-  reviewPriority: ReviewPriority;
-  reviewProfile: ReviewProfile;
-}): boolean {
-  if (input.facts.testStatus === "test" || input.file.status === "deleted") {
-    return true;
-  }
-  if (input.reviewPriority === "critical" || input.reviewPriority === "high" || input.coverage === "deep") {
-    return true;
-  }
-  if (input.attentionNotes.length > 0) {
-    return true;
-  }
-  return !isMechanicalPacket(input.planned) && input.reviewProfile !== "simple";
 }
 
 function boundedLensUnion(lenses: string[], language: string, filePath: string, telemetry: TelemetryRecorder): string[] {
@@ -3075,53 +2329,6 @@ function defaultLensesForLanguage(facts: FileFacts, enabled: string[]): string[]
 function maxReviewPriority(priorities: ReviewPriority[]): ReviewPriority {
   const order: Record<ReviewPriority, number> = { critical: 0, high: 1, normal: 2, low: 3 };
   return [...priorities].sort((a, b) => order[a] - order[b])[0] ?? "normal";
-}
-
-export function toolBudget(coverage: Exclude<CoverageLevel, "skip">, profile: ReviewProfile): ToolBudget {
-  if (profile === "simple") {
-    return { maxInvestigationRounds: 0, maxResultChars: 0 };
-  }
-  const baseByProfile = profile === "investigate"
-    ? {
-        light: { maxInvestigationRounds: 2, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
-        normal: { maxInvestigationRounds: 2, maxResultChars: 96_000, maxDiscoveryResultChars: 4_000 },
-        deep: { maxInvestigationRounds: 6, maxResultChars: 160_000, maxDiscoveryResultChars: 4_000 }
-      }
-    : {
-        light: { maxInvestigationRounds: 1, maxResultChars: 48_000, maxDiscoveryResultChars: 2_000 },
-        normal: { maxInvestigationRounds: 2, maxResultChars: 80_000, maxDiscoveryResultChars: 4_000 },
-        deep: { maxInvestigationRounds: 3, maxResultChars: 120_000, maxDiscoveryResultChars: 4_000 }
-      };
-  return baseByProfile[coverage];
-}
-
-function packetReviewProfile(input: {
-  coverage: Exclude<CoverageLevel, "skip">;
-  reviewPriority: ReviewPriority;
-  planned: PlannedHunk[];
-  attentionNotes: string[];
-  hintCount: number;
-  hasRelatedChangedContext: boolean;
-  hasOmittedChangedLines: boolean;
-  strongRelatedContext: boolean;
-}): ReviewProfile {
-  if (
-    input.coverage === "deep" ||
-    input.reviewPriority === "critical" ||
-    input.reviewPriority === "high" ||
-    input.hintCount > 0 ||
-    input.attentionNotes.length > 0 ||
-    input.strongRelatedContext
-  ) {
-    return "investigate";
-  }
-  if (
-    input.coverage === "light" ||
-    isMechanicalPacket(input.planned)
-  ) {
-    return input.hasRelatedChangedContext || input.hasOmittedChangedLines ? "standard" : "simple";
-  }
-  return "standard";
 }
 
 function isMechanicalPacket(planned: PlannedHunk[]): boolean {

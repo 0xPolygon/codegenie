@@ -8,7 +8,7 @@ import { classifyChangedFiles, filterDiffFiles } from "../src/git/file-classifie
 import { resolveReviewInput } from "../src/git/review-input-resolver.js";
 import { defaultFakeLenses } from "../src/llm/fake-runner.js";
 import { buildReviewPackets } from "../src/pipeline/packet-builder.js";
-import { buildPlannerDossier, defaultPlan } from "../src/pipeline/planner.js";
+import { buildPlannerDossier, deterministicPlan } from "../src/pipeline/planner.js";
 import { LanguageAdapterRegistry } from "../src/repo/language-adapter.js";
 import { candidateTestPaths } from "../src/repo/likely-tests.js";
 import { buildRepositoryIndex } from "../src/repo/repository-index.js";
@@ -60,7 +60,7 @@ describe("Plan 98 JavaScript vertical slice", () => {
       telemetry,
       { lenses: lenses.enabledLenses() }
     );
-    const plan = defaultPlan(dossier, lenses.enabledLenses(), "JavaScript structural fixture");
+    const plan = deterministicPlan(dossier, lenses.enabledLenses());
     const packets = await buildReviewPackets(plan, kept, facts, index, telemetry, {
       config: defaultConfig,
       enabledLenses: lenses.enabledLenses().map((lens) => lens.id)

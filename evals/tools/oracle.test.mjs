@@ -1183,8 +1183,8 @@ test('lead-dev 4739 live-path preflight: HTTP/1.1 fetcher, fake-upstream wire pi
   const envS9 = await buildCaseEnvironment(caseById.get('cd-04-stage9-overview-empty'), 'current', dist);
   const envS7 = await buildCaseEnvironment(caseById.get('cd-06-stage7-overview-empty'), 'current', dist);
   assert.deepEqual(envS9.budget, STAGE9_VERIFIER_TOOL_BUDGET);
-  assert.equal(envS7.budget.maxInvestigationRounds, 2);
-  assert.equal(envS7.budget.maxResultChars, 80_000);
+  assert.equal(envS7.budget.maxInvestigationRounds, 6);
+  assert.equal(envS7.budget.maxResultChars, 160_000);
   assert.equal(envS7.budget.maxDiscoveryResultChars, 4_000);
 
   // 3. Stored OpenRouter key fallback via CODEGENIE_HOME (strictly isolated tmpdir)

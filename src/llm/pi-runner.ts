@@ -251,9 +251,9 @@ export function createPiRunner(opts: CreateRunnerOptions): LlmRunner | Promise<L
   return buildPiRunner(opts, adapter, resolution, resolveStageModelsSync(opts, resolution, resolve));
 }
 
-type StageName = "plan" | "review" | "verify" | "compose";
+type StageName = "review" | "verify" | "compose";
 type StageSelection = { model: PiModelRef; reasoning: NonNullable<CreateRunnerOptions["llmConfig"]["reasoning"]>; explicitReasoning: boolean };
-const MODEL_STAGES: Array<[StageName, ReviewStage]> = [["plan", 5], ["review", 7], ["verify", 9], ["compose", 10]];
+const MODEL_STAGES: Array<[StageName, ReviewStage]> = [["review", 7], ["verify", 9], ["compose", 10]];
 
 function stageModelRequest(model: string): ModelRequest {
   const slash = model.indexOf("/");
@@ -310,7 +310,7 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
   if ("failure" in resolution && !stages) {
     throw globalModelError(runnerOpts, resolution.failure);
   }
-  const defaultModel = "model" in resolution ? resolution.model : stages!.get(5)!.model;
+  const defaultModel = "model" in resolution ? resolution.model : stages!.get(7)!.model;
   const recoveryObligations = new Map<string, { original: Record<string, unknown>; id: string; structuredRequestId: string; removedUnexpectedFields?: ReturnType<typeof focusedRepairDiagnostics>["removedUnexpectedFields"] }>();
   let obligationSequence = 0;
   const recoveryNamespace = randomUUID();
@@ -745,16 +745,6 @@ function buildPiRunner(runnerOpts: CreateRunnerOptions, adapter: PiCompletionAda
           candidateDrafted = candidateDrafted || submitCalls.some(submitCallHasFindings);
           const submitDisciplineError = submitResponseDisciplineError(request, activeSubmit.name, submitCalls);
           if (submitDisciplineError !== undefined) {
-            if (request.stage === 5 && submitCalls.every(isTrustedSubmitCall)) {
-              request.schemaRepair?.recoverInvalidSubmit?.(schemaRepairInput({
-                request,
-                submitToolName: activeSubmit.name,
-                error: submitDisciplineError,
-                submitCalls,
-                extraToolNames: toolCalls.map((toolCall) => toolCall.name),
-                schemaRepairUsed
-              }));
-            }
             scheduleModelRepair({
               submitToolName: activeSubmit.name,
               submitCalls,
@@ -3413,7 +3403,7 @@ function queueSchemaRepair(input: {
   input.opts.telemetry.event(definedRecord({
     stage: input.request.stage,
     level: "warn",
-    message: input.request.stage === 5 ? "planner_schema_repair_scheduled" : "schema_repair_scheduled",
+    message: "schema_repair_scheduled",
     workerId: input.request.telemetryContext?.workerId,
     packetId: input.request.telemetryContext?.packetId,
     data: definedRecord({
@@ -3920,7 +3910,7 @@ function finalArgumentTelemetry(
   "submitTool" | "finalArgumentState" | "finalArgumentErrorKind" | "finalArgumentRepairKind" | "finalArgumentCorrelationId"
 > | Record<string, never> {
   const calls = toolCallsNamed(message, submitTool);
-  if ((stage === 5 || stage === 10) && calls.length !== 1) {
+  if (stage === 10 && calls.length !== 1) {
     return {};
   }
   const call = calls[0];
@@ -4061,14 +4051,13 @@ function submitResponseDisciplineError(
   submitToolName: string,
   submitCalls: PiSubmitCall[]
 ): string | undefined {
-  if (request.stage !== 5 && request.stage !== 10) {
+  if (request.stage !== 10) {
     return undefined;
   }
   if (submitCalls.length === 1) {
     return undefined;
   }
-  const stageName = request.stage === 5 ? "planner" : "composer";
-  return `Stage ${request.stage} ${stageName} responses must call ${submitToolName} exactly once; received ${submitCalls.length} ${submitToolName} call${submitCalls.length === 1 ? "" : "s"}.`;
+  return `Stage 10 composer responses must call ${submitToolName} exactly once; received ${submitCalls.length} ${submitToolName} call${submitCalls.length === 1 ? "" : "s"}.`;
 }
 
 function isCacheableProviderResponse(

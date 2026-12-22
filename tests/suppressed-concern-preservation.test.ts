@@ -1104,8 +1104,7 @@ function fakePromptBuilder() {
 function fakePlan(): ReviewPlan {
   return {
     diffUnderstanding: {
-      declaredIntent: "Update service.ts",
-      inferredBehavior: "Changes exported lines in service.ts"
+      declaredIntent: "Update service.ts"
     },
     coverage: []
   };
