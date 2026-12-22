@@ -37,7 +37,7 @@ import * as reviewRunner from "../src/pipeline/review-runner.js";
 import type { ReviewResult } from "../src/types.js";
 import { CodegenieError } from "../src/util/errors.js";
 import { createPiRunner } from "../src/llm/pi-runner.js";
-import { SubmitPacketReviewSchema } from "../src/llm/schemas.js";
+import { SCHEMA_VERSIONS, SubmitPacketReviewSchema } from "../src/llm/schemas.js";
 import { renderCodegenieError } from "../src/cli/render-error.js";
 import { nullTelemetry } from "./helpers/git.js";
 
@@ -972,7 +972,7 @@ describe("github-action entrypoint", () => {
             stage: 9,
             role: "verifier",
             submitTool: "submit_verdict",
-            submitSchemaVersion: 5,
+            submitSchemaVersion: SCHEMA_VERSIONS.submit_verdict,
             attempt: "repair",
             classification: "schema_invalid",
             issues: [
@@ -1021,6 +1021,7 @@ describe("github-action entrypoint", () => {
       structuredSubmitFailure: {
         stage: 9,
         submitTool: "submit_verdict",
+        submitSchemaVersion: SCHEMA_VERSIONS.submit_verdict,
         attempt: "repair",
         classification: "schema_invalid",
         issues: expect.arrayContaining([
