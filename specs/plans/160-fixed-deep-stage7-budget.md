@@ -6,7 +6,7 @@ Ticket #700. Parent: Plan 159 (#686). Base for the build: `peter/plan-159-fixed-
 
 This amendment adds one run after the DeepSeek comparison. It changes nothing in the sections below.
 
-**Why.** The DeepSeek paired draw passed every line of the pass rule (joint sheet `4212034f`). Stage 9, one draw per arm: 41 known bugs against master's 40, 6 important against 5, 11 unsupported against 10, and $3.82 against $3.21 for Stages 7 to 9. That is level with master, not better: 8 known bugs won and 7 lost. A change has to hold on both models, so Opus is next.
+**Why.** The DeepSeek paired draw passed every line of the pass rule (joint sheet `4212034f`). Stage 9, one draw per arm: 41 known bugs against master's 40, 6 important against 5, 11 unsupported against 10, and $3.82 against $3.22 for Stages 7 to 9. That is level with master, not better: 8 known bugs won and 7 lost. A change has to hold on both models, so Opus is next.
 
 **What runs.**
 - Opus 5.5 at high effort on its pinned route: OpenRouter restricted to Amazon Bedrock with fallbacks off, as in every settled Opus call of Plan 152.
@@ -37,8 +37,8 @@ This amendment adds one run after the DeepSeek comparison. It changes nothing in
 
 **What this subset cannot show.**
 - It has no packet that had no tools in master. The full Opus set has 12.
-- It has 19 of the 132 packets B upgrades. What the deep treatment does to formerly light packets, in unsupported findings and in cost, is reported and not settled.
-- 14 of its 33 packets are already deep in master: 42%, against 16% of the full set. It leans toward packets where only the planner's notes change.
+- It has 19 of the 132 packets B upgrades. What the deep treatment does to upgraded packets, in unsupported findings and in cost, is reported and not settled.
+- 14 of its 33 packets are already deep in master: 42%, against 16% of the full set. These 14 keep the same budget, but B drops the planner's notes, and their lenses, available tools and verifier guidance can still change: 11 of the 14 change lenses.
 - It was chosen from where past findings were, so its counts do not estimate the whole set.
 - Opus tokens per PR stay a projection, because the subset holds 3 of the largest PR's 32 files. The projection for that PR is 17.95M tokens, 28.66M under stress, against the 32M default. DeepSeek measured 32.52M there in B, so the default limit rises with the change either way.
 - It says nothing about published output, and one draw cannot show a small loss or gain.
