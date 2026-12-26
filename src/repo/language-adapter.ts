@@ -162,7 +162,7 @@ export function importLikeScan(content: string): string[] {
 
 export function fileStem(filePath: string): string {
   const base = filePath.split("/").pop() ?? filePath;
-  return base.replace(/\.(?:test|spec)?\.?[cm]?[tj]sx?$/u, "").replace(/\.[^.]+$/u, "");
+  return base.replace(/(?:\.(?:test|spec)\.[cm]?[tj]sx?|\.[^.]+)$/u, "");
 }
 
 export function isLineInside(symbol: SymbolRef, line: number): boolean {
